@@ -325,7 +325,7 @@ namespace IsvsMcp
             var list = new List<KeyValuePair<string, string>>();
             var body = Body(expr);
             if (body.Length == 0) return list;
-            if (Regex.IsMatch(body, @"(GetJobTimeOut(Elapsed|Remaining)|SetJobTimeOut|GetJobTimedOut)\s*\(", RegexOptions.IgnoreCase) &&
+            if (Regex.IsMatch(body, @"\b(GetJobTimeOut(Elapsed|Remaining)|SetJobTimeOut|GetJobTimedOut)\s*\(", RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(body.Trim(), @"^(GetJobTimeOut(Elapsed|Remaining)|SetJobTimeOut|GetJobTimedOut)\s*\([^()]*\)$", RegexOptions.IgnoreCase))
                 list.Add(new KeyValuePair<string, string>("error", "Job-timer functions must be the whole formula of their cell (Vision Suite rejects e.g. GetJobTimeOutElapsed(A1)-B2): put the timer in its own cell and do the arithmetic in another"));
             foreach (Match m in TimerCallRx.Matches(body))

@@ -1,0 +1,50 @@
+/* In-Sight presentation tokens. Does not style the imported spreadsheet. */
+:root {
+  --yellow: #ffcc00; --yellow-hover: #e6b800; --black: #111214; --white: #fff;
+  --bg: #f5f5f2; --fg: #18191b; --muted: #62656a; --line: #dedfdb;
+  --card: #fff; --hover: #ededea; --accent: var(--yellow); --charcoal: var(--black);
+  --ok: #176c46; --ok-bg: #e8f3ed; --warn: #885a00; --warn-bg: #fff4cf;
+  --fail: #b33030; --fail-bg: #fceeee; --todo: #62656a; --focus: #1264b7;
+  --btn: var(--yellow); --btn-fg: var(--black); --btn2: var(--card); --btn2-fg: var(--fg);
+  --font-display: 'Space Grotesk', 'Segoe UI Variable Display', system-ui, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
+  --radius-control: 6px; --radius-panel: 10px; --radius-small: 3px;
+  --shadow-panel: 0 2px 8px #11121406; --shadow-popover: 0 12px 32px #11121414;
+  --motion-fast: 120ms; --motion-standard: 180ms; --ease-standard: cubic-bezier(.2,.8,.2,1);
+  --content-max: 1120px; --control-height: 44px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161719; --fg: #f5f5f2; --muted: #b1b4b8; --line: #383a3d;
+  --card: #202225; --hover: #2c2f33; --ok: #75d5a3; --ok-bg: #17372a;
+  --warn: #ffd56c; --warn-bg: #3e3218; --fail: #ff9797; --fail-bg: #43272a;
+  --todo: #b1b4b8; --focus: #89beff;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 14px/1.5 var(--font-body); color: var(--fg); background: var(--bg); }
+button, select, input { font: inherit; }
+button, select { min-height: var(--control-height); border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--fg); background: var(--card); }
+button { padding: 10px 16px; cursor: pointer; font-weight: 600; transition: background var(--motion-fast), border-color var(--motion-fast); }
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--muted); }
+button.primary { background: var(--yellow); color: var(--black); border-color: var(--yellow); }
+button.primary:hover:not(:disabled) { background: var(--yellow-hover); border-color: var(--yellow-hover); }
+button:disabled, select:disabled { opacity: .5; cursor: not-allowed; }
+:where(button, select, input, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+select { width: 100%; min-width: 0; padding: 10px 34px 10px 12px; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2362656a' stroke-width='1.5'/%3E%3C/svg%3E"); background-position: right 12px center; background-repeat: no-repeat; }
+details > summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 12px; font-weight: 600; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: ''; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); margin-left: auto; margin-right: 4px; flex: 0 0 7px; }
+details[open] > summary::after { transform: rotate(225deg); }
+.eyebrow { font: 500 10px/1.4 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+.brand-strip { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+.cognex-logo { display: block; width: 116px; height: auto; }
+.cognex-plate { display: inline-flex; align-items: center; padding: 9px 12px; background: #fff; border-radius: 2px; }
+.product-icon { width: 64px; height: 64px; object-fit: contain; }
+.muted { color: var(--muted); }
+.table-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-x: contain; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+@media (forced-colors: active) { button, select, .badge, .icon { border: 1px solid ButtonText; } }

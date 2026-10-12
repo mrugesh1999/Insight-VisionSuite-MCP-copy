@@ -30,3 +30,7 @@ Claude-Generated/
 Thumbs.db
 desktop.ini
 __pycache__/
+obj/
+artifacts/
+node_modules/
+

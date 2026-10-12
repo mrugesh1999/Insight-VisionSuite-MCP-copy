@@ -1,4 +1,6 @@
-# In-Sight Vision Suite connector for Claude
+# In-Sight Vision Suite MCP
+
+<p><img src="packaging/icon.png" width="80" alt="In-Sight Vision Suite MCP industrial aperture logo"></p>
 
 Build, test and document **Cognex In-Sight spreadsheet jobs** by talking to Claude.
 
@@ -10,7 +12,7 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 4. Runs it on every test image.
 5. Hands you a job report with results, inspection times and screenshots.
 
-Everything runs on your PC. Nothing is uploaded, and your job files are only ever written by Vision Suite.
+The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no network service or telemetry. Your AI host (for example, Claude Desktop) controls what conversation and tool content is sent to its model provider.
 
 <p align="center"><a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a></p>
 
@@ -29,8 +31,6 @@ Everything runs on your PC. Nothing is uploaded, and your job files are only eve
 
 <p align="center">
   <a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a>
-  &nbsp;
-  <a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip"><img src="docs/images/button-install-zip.svg" height="48" alt="Installer for Claude Desktop + Claude Code (.zip)"></a>
 </p>
 
 - **Claude Desktop:** click **Install for Claude Desktop**, then open the downloaded file. Claude Desktop shows the
@@ -58,15 +58,14 @@ everything:
 - an emulator for your camera model, connected and Offline
 - your project folder, its job and test images
 
-Then:
+Then follow the single next-step button:
 
-1. **Camera model**: choose the customer's camera. Spreadsheet jobs need a 3800, 3900, 6900 Controller, 8900 or L38;
-   the 2800 and Advantage are EasyBuilder-only.
-2. **Project folder**: click **Browse…** and pick the one folder holding the customer's job(s) and images. The newest
-   job and the image folder are found automatically. If there is no job yet, Claude builds a **new job from scratch**.
-3. Click **Get everything ready**. The connector starts Vision Suite, starts the 26.2 emulator for that camera,
-   connects the spreadsheet editor, opens the job and loads a test image. Don't touch Vision Suite while it works.
-4. Click **Start working →** and tell Claude what you need.
+1. Choose the **Camera model**.
+2. Click **Choose project folder →** and select the folder with your job and test images.
+3. Click **Prepare workspace →**. Vision Suite and the emulator start, and the editor connects. Leave Vision Suite untouched while it works.
+4. When the checks pass, the same button becomes **Start working →**. Continue in the chat.
+
+The newest job and image folder are selected automatically. Open **Job & test images** to change them, or choose **New job**. Checks stay collapsed when ready; any blockers open automatically. **Check again** is inside the checks section.
 
 Your choices are remembered for next time. In Claude Code the same checklist appears as text; ask Claude to "get
 everything ready".
@@ -111,7 +110,16 @@ contains:
 - the settings and the Cognex functions used
 - screenshots and maintenance notes
 
-![Job report](docs/images/job-report.png)
+![Branded job report with image results and inspection times](docs/images/job-report.png)
+
+*Presentation preview using synthetic demo data and illustrative timings, not a new measured inspection run.*
+
+Reports use the official Cognex logo, embedded typography, clear PASS/FAIL labels, and expandable technical detail. **Open report** is the main action in the chat; **More** holds package and refresh options. Fonts and images work offline. Printing expands all report sections.
+
+<details>
+<summary>Quick Start on a narrow screen</summary>
+<p><img src="docs/images/quick-start-mobile.png" width="320" alt="Quick Start stacked for a narrow chat panel"></p>
+</details>
 
 Then iterate: *"make it stricter"*, *"why did image 3 fail?"*, *"speed it up"*. Each change is rebuilt and re-tested
 the same way.
@@ -166,7 +174,15 @@ including the signed job, so it's easy to e-mail.
   - If Vision Suite rejects something or a check fails, it is reset to a clean job and nothing is saved.
   - Existing files are never overwritten without a backup.
 - **Only your folders.** The connector reads and writes only inside the folders you choose.
-- **Offline only.** It works on your PC with Vision Suite and the emulator (or a camera), and sends nothing anywhere.
+- **Local connector.** Vision Suite control, file access and report generation run on your PC. Your chosen AI host has its own model hosting and data-handling policy.
+
+## Design and presentation
+
+- [Design system](design.md): typography, Cognex palette, components, responsive behavior, tokens, references, accessibility and report rules.
+- [Latest reference mockup](docs/design/reference-mockup.png) and [industrial product logo](docs/branding/insight-industrial-logo.png).
+- [Presentation checks](tests/presentation/README.md): reproduce report fixtures, UI checks and screenshots.
+
+The visual refresh covers Claude widgets and generated reports. The imported spreadsheet layout, formulas, inspection behavior and signing workflow are unchanged. Screenshots above reflect this source revision; released installers update when a new release is built.
 
 ## More
 
@@ -182,3 +198,4 @@ including the signed job, so it's easy to e-mail.
 
 This is a private, internal repository. Ask the repository owner for access, and keep customer images and jobs out of
 it.
+

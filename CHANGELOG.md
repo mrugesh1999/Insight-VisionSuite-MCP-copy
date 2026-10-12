@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — presentation refresh
+
+- Industrial aperture product icon and official Cognex branding for the widgets and reports.
+- One primary Quick Start action, concise copy, expandable job overrides and checks.
+- Report summary metrics, responsive tables, technical disclosures and print styles; all visual assets embedded for offline use.
+- Shared tokens, a complete `design.md`, refreshed README screenshots, and focused presentation CI.
+- Imported spreadsheets, formulas, inspection execution and job signing are unchanged.
+
 ## 1.0.1 – 2026-10-12
 
 - **Install buttons** in the README. They always download the newest release (`releases/latest/download/...`); the
@@ -64,3 +72,4 @@ Every build and test run writes, next to the job:
 ### Removed
 - `create_job`. It wrote unsigned `.jobx` files that Vision Suite refuses to open. Use `import_to_vision_suite`.
 - Developer-only commands.
+

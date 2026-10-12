@@ -68,7 +68,7 @@ namespace IsvsMcp
             IList<ImageRun> runs, Func<string, string> functionSummary, string designPath, string sheetPng, string legend)
         {
             int section = 0;
-            Func<string, string> h2 = t => "<h2>" + (++section) + ". " + H(t) + "</h2>";
+            Func<string, string> h2 = t => "<h2><span class=\"section-no\">" + (++section).ToString("00") + "</span>" + H(t) + "</h2>";
             var a = JobArchive.Load(jobPath);
             Sheet sheet;
             if (!a.Sheets.TryGetValue("Inspection", out sheet)) sheet = a.Sheets.Values.First();
@@ -80,40 +80,32 @@ namespace IsvsMcp
             var sb = new StringBuilder();
             sb.Append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
             sb.Append("<title>").Append(H(title)).Append("</title><style>");
-            sb.Append(@"
-:root{--ink:#1e1e1e;--muted:#5a5a5a;--line:#dcdcdc;--band:#f2f2f2;--accent:#ffcc00;--dark:#1e1e1e;--pass:#1f8a3a;--fail:#c62828;--low:#e07b00;--edge:#7a7a7a}
-*{box-sizing:border-box}body{margin:0;font:15px/1.55 'Segoe UI',Arial,sans-serif;color:var(--ink);background:#fff}
-header{background:var(--dark);color:#fff;padding:28px 40px 22px;border-bottom:6px solid var(--accent)}
-header h1{margin:0 0 6px;font-size:26px;color:var(--accent)}header .meta{color:#d8d8d8;font-size:13px}
-main{max-width:1100px;margin:0 auto;padding:10px 40px 60px}
-h2{font-size:20px;margin:34px 0 10px;padding-bottom:6px;border-bottom:3px solid var(--accent)}
-h3{font-size:16px;margin:22px 0 6px}
-table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:14px}
-th{background:#404040;color:#fff;text-align:left;padding:7px 10px;font-weight:600}
-td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafafa}
-td.num{text-align:right;font-variant-numeric:tabular-nums}code{background:var(--band);padding:1px 5px;border-radius:3px;font-size:13px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
-.card{border:1px solid var(--line);border-left:5px solid var(--accent);padding:10px 14px;border-radius:4px}
-.card b{display:block;font-size:22px}.card span{color:var(--muted);font-size:13px}
-.pass{color:var(--pass);font-weight:700}.fail{color:var(--fail);font-weight:700}.low{color:var(--low);font-weight:700}.edge{color:var(--edge);font-weight:700}
-figure{margin:14px 0}figure img{max-width:100%;border:1px solid var(--line)}figcaption{color:var(--muted);font-size:13px}
-.note{background:#fff8d6;border-left:5px solid var(--accent);padding:10px 14px;margin:12px 0}
-ol.walk>li{margin:0 0 10px}ol.walk .what{color:var(--muted)}ol.walk ul{margin:4px 0 0;padding-left:20px}ol.walk .note2{color:var(--muted);font-size:13.5px}
-footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin-top:40px;padding-top:12px}
-@media print{header{-webkit-print-color-adjust:exact;print-color-adjust:exact}h2{break-after:avoid}figure,table{break-inside:avoid}}
-@media (max-width:640px){header,main{padding-left:16px;padding-right:16px}}");
+            sb.Append(Presentation.Styles());
             sb.Append("</style></head><body>");
-
-            // header
-            sb.Append("<header><h1>").Append(H(title)).Append("</h1><div class=\"meta\">");
-            sb.Append(H(displayPath)).Append(" &nbsp;|&nbsp; ").Append(H(string.Format(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd HH:mm}", File.GetLastWriteTime(jobPath))));
-            sb.Append(" &nbsp;|&nbsp; signature: ").Append(a.HasSignature ? "present (saved by Vision Suite)" : "NONE");
+            sb.Append("<div class=\"report-brand\">").Append(Presentation.Logo()).Append("<span class=\"eyebrow\">In-Sight Vision Suite MCP</span></div>");
+            sb.Append("<header class=\"report-cover\"><div class=\"cover-inner\"><div class=\"cover-heading\"><div><div class=\"eyebrow\">Inspection / Job report</div><h1>").Append(H(title)).Append("</h1></div>").Append(Presentation.Mark()).Append("</div>");
+            sb.Append("<div class=\"meta\"><span><b>Job</b> ").Append(H(Path.GetFileName(jobPath))).Append("</span><span><b>Saved</b> ")
+              .Append(H(File.GetLastWriteTime(jobPath).ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture))).Append("</span><span><b>Signature</b> ")
+              .Append(a.HasSignature ? "Present" : "Not present").Append("</span>");
             var iw = acq == null ? null : Json.AsString(acq["imageWidth"] ?? acq["width"]);
-            if (!string.IsNullOrEmpty(iw)) sb.Append(" &nbsp;|&nbsp; image width ").Append(H(iw));
-            sb.Append("</div></header><main>");
+            if (!string.IsNullOrEmpty(iw)) sb.Append("<span><b>Image width</b> ").Append(H(iw)).Append(" px</span>");
+            sb.Append("</div></div></header><main>");
 
             // high-level breakdown
-            sb.Append(h2("Overview")).Append(Prose(summary));
+            sb.Append(h2("Inspection summary"));
+            if (runs != null && runs.Count > 0)
+            {
+                var passed = runs.Count(r => ResultState(r) == "pass");
+                var failed = runs.Count(r => ResultState(r) == "fail");
+                var unknown = runs.Count - passed - failed;
+                sb.Append("<div class=\"cards\"><div class=\"card\"><b>").Append(runs.Count).Append("</b><span>Test images</span></div>")
+                  .Append("<div class=\"card\"><b class=\"pass\">").Append(passed).Append("</b><span>Passed</span></div>")
+                  .Append("<div class=\"card\"><b class=\"fail\">").Append(failed).Append("</b><span>Failed</span></div>")
+                  .Append("<div class=\"card\"><b class=\"unknown\">").Append(unknown).Append("</b><span>Not reported</span></div></div>");
+                sb.Append("<p class=\"hint\">Recorded test-image outcomes.</p>");
+            }
+            else sb.Append("<div class=\"note\">No test runs recorded. Run the test images to add results and inspection times.</div>");
+            sb.Append("<div class=\"summary-text\">").Append(Prose(summary)).Append("</div>");
             if (runs != null && runs.Count > 0)
             {
                 Func<ImageRun, string, string> v = (r, k) => { string x; return r.Results.TryGetValue(k, out x) ? x : ""; };
@@ -132,18 +124,18 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                     var paren = t.IndexOf("  (", StringComparison.Ordinal);
                     return paren > 0 ? t.Substring(0, paren) : t;
                 };
-                sb.Append("<h3>Results on the test images</h3><table><tr><th>Image</th>").Append(hasPass ? "<th>Result</th>" : "");
+                sb.Append("<h3>Image results</h3><table><tr><th>Image</th>").Append(hasPass ? "<th>Result</th>" : "");
                 foreach (var k in keys) sb.Append("<th>").Append(H(label(k))).Append("</th>");
                 sb.Append("<th>Total time</th></tr>");
                 foreach (var r in runs)
                 {
                     sb.Append("<tr><td>").Append(H(r.Name)).Append("</td>");
-                    if (hasPass) sb.Append("<td class=\"").Append(v(r, "Result_Pass") == "1" ? "pass\">PASS" : "fail\">FAIL").Append("</td>");
+                    if (hasPass) sb.Append("<td><span class=\"result-chip ").Append(ResultState(r)).Append("\">").Append(ResultState(r) == "pass" ? "PASS" : ResultState(r) == "fail" ? "FAIL" : "NOT REPORTED").Append("</span></td>");
                     foreach (var k in keys) sb.Append("<td class=\"num\">").Append(H(Num(v(r, k)))).Append("</td>");
                     sb.Append("<td class=\"num\">").Append(H(Ms(v(r, "Speed_TotalMs")))).Append("</td></tr>");
                 }
                 sb.Append("</table>");
-                var times = runs.Select(r => Json.AsDouble(v(r, "Speed_TotalMs"), double.NaN)).Where(t => !double.IsNaN(t)).ToList();
+                var times = runs.Select(r => Json.AsDouble(v(r, "Speed_TotalMs"), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
                 if (times.Count > 0)
                 {
                     sb.Append("<div class=\"cards\"><div class=\"card\"><b>").Append(times.Max().ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>slowest total inspection time</span></div>")
@@ -159,23 +151,23 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                         .OrderBy(k => order.ContainsKey(k) ? order[k] : int.MaxValue).ToList();
                     if (parts.Count > 0)
                     {
-                        sb.Append("<h3>Where the time goes (average)</h3><table><tr><th>Step</th><th>Time</th><th>Share of the total</th></tr>");
+                        sb.Append("<details class=\"report-details\"><summary>Timing breakdown</summary><p>Average recorded time per step.</p><table><tr><th>Step</th><th>Time</th><th>Share of the total</th></tr>");
                         var total = times.Average();
                         foreach (var k in parts)
                         {
-                            var vals = runs.Select(r => Json.AsDouble(v(r, k), double.NaN)).Where(t => !double.IsNaN(t)).ToList();
+                            var vals = runs.Select(r => Json.AsDouble(v(r, k), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
                             if (vals.Count == 0) continue;
                             var avg = vals.Average();
                             sb.Append("<tr><td>").Append(H(label(k))).Append("</td><td class=\"num\">").Append(avg.ToString("0.0", CultureInfo.InvariantCulture)).Append(" ms</td><td class=\"num\">")
                               .Append(total > 0 ? (100 * avg / total).ToString("0", CultureInfo.InvariantCulture) + " %" : "").Append("</td></tr>");
                         }
-                        sb.Append("</table>");
+                        sb.Append("</table></details>");
                     }
                 }
             }
 
             // walkthrough: one entry per coloured section bar, described from what is under it
-            sb.Append(h2("How the job works, step by step")).Append("<p>The sheet reads top to bottom. Each item below is one coloured bar in the sheet and what sits under it.</p><ol class=\"walk\">");
+            sb.Append("<details class=\"report-details\"><summary>How the job works</summary><p>Spreadsheet sections, in execution order.</p><ol class=\"walk\">");
             var sections = cells.Where(IsSection).OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
             // a bar across the whole sheet (its yellow band reaches column L+) splits the sheet; the settings bar (left) and
             // the result / speed bars (right) share rows, so their blocks are limited to their own side
@@ -239,11 +231,13 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                 sb.Append("<figure><img alt=\"Spreadsheet layout\" src=\"data:image/png;base64,").Append(Convert.ToBase64String(File.ReadAllBytes(sheetPng)))
                   .Append("\"><figcaption>The top of the spreadsheet as laid out in Vision Suite (formulas show the function they call).</figcaption></figure>");
 
+            sb.Append("</details>");
+
             // settings
             var settings = named.Where(c => c.Name.StartsWith("Setting", StringComparison.OrdinalIgnoreCase)).OrderBy(c => c.Row).ToList();
             if (settings.Count > 0)
             {
-                sb.Append(h2("Settings you can change")).Append("<table><tr><th>Setting</th><th>Cell</th><th>Value</th><th>Allowed</th><th>Unit</th></tr>");
+                sb.Append("<details class=\"report-details\"><summary>Settings</summary><table><tr><th>Setting</th><th>Cell</th><th>Value</th><th>Allowed</th><th>Unit</th></tr>");
                 foreach (var c in settings)
                 {
                     var st = c.State as JsonObject;
@@ -251,18 +245,18 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                       .Append(H(st != null && st.Has("value") ? Json.AsString(st["value"]) : c.ResultSummary(20))).Append("</td><td>")
                       .Append(H(st != null && st.Has("min") ? Json.AsString(st["min"]) + " to " + Json.AsString(st["max"]) : "")).Append("</td><td>").Append(H(TextRightOf(sheet, c))).Append("</td></tr>");
                 }
-                sb.Append("</table>");
+                sb.Append("</table></details>");
             }
 
             // results and speed
             var results = named.Where(c => c.Name.StartsWith("Result", StringComparison.OrdinalIgnoreCase) || c.Name.StartsWith("Speed", StringComparison.OrdinalIgnoreCase) || c.Name.StartsWith("Model", StringComparison.OrdinalIgnoreCase)).OrderBy(c => c.Row).ToList();
             if (results.Count > 0)
             {
-                sb.Append(h2("Results and speed reported by the job")).Append("<p>These cells are named, so a PLC, HMI or report can read them by name. Values are from the image loaded when the job was saved.</p>");
+                sb.Append("<details class=\"report-details\"><summary>Named outputs</summary><p>Saved-image values for PLC and HMI integration. These are not live readings.</p>");
                 sb.Append("<table><tr><th>Meaning</th><th>Name</th><th>Cell</th><th>Value</th></tr>");
                 foreach (var c in results)
                     sb.Append("<tr><td>").Append(H(TextLeftOf(sheet, c))).Append("</td><td><code>").Append(H(c.Name)).Append("</code></td><td>").Append(c.Address).Append("</td><td class=\"num\">").Append(H(c.ResultSummary(24))).Append("</td></tr>");
-                sb.Append("</table>");
+                sb.Append("</table></details>");
             }
 
             // Cognex functions used
@@ -274,7 +268,7 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                     if (!uses.TryGetValue(f, out l)) uses[f] = l = new List<string>();
                     l.Add(c.Address);
                 }
-            sb.Append(h2("Cognex In-Sight functions used")).Append("<p>Every tool in the job is a standard In-Sight spreadsheet function (no scripts or custom code).</p>");
+            sb.Append("<details class=\"report-details\"><summary>Function reference</summary><p>Cognex In-Sight functions found in this job.</p>");
             sb.Append("<table><tr><th>Function</th><th>Cells</th><th>What it does (In-Sight help)</th></tr>");
             foreach (var kv in uses.OrderByDescending(k => IsVisionTool(k.Key)).ThenBy(k => k.Key))
             {
@@ -283,13 +277,13 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
                 sb.Append("<tr><td><code>").Append(H(kv.Key)).Append("</code></td><td>").Append(kv.Value.Count == 1 ? kv.Value[0] : kv.Value.Count + " cells (" + kv.Value[0] + " ...)").Append("</td><td>")
                   .Append(H(functionSummary == null ? "" : functionSummary(kv.Key))).Append(label.Length > 0 && kv.Value.Count <= 4 ? "<br><span style=\"color:var(--muted)\">In this job: " + H(label) + "</span>" : "").Append("</td></tr>");
             }
-            sb.Append("</table>");
+            sb.Append("</table></details>");
 
             // screenshots
             var shots = (runs ?? new List<ImageRun>()).Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
             if (shots.Count > 0)
             {
-                sb.Append(h2("What the job shows in Vision Suite"));
+                sb.Append(h2("Inspection evidence"));
                 foreach (var r in shots)
                 {
                     var bytes = File.ReadAllBytes(r.ScreenshotPath);
@@ -301,24 +295,39 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
             }
 
             // maintenance
-            sb.Append(h2("Looking after the job")).Append(Prose(maintenance));
-            sb.Append("<div class=\"note\">The job file was saved and signed by In-Sight Vision Suite. Edit it only in Vision Suite: a .jobx changed by any other tool no longer opens.</div>");
+            sb.Append(h2("Maintenance")).Append(Prose(maintenance));
+            sb.Append("<div class=\"note\">Edit .jobx files in Vision Suite. Re-run test images after changing settings, lighting, or camera position.</div>");
 
             // files
-            sb.Append("<h3>Files</h3><ul><li>Job: <code>").Append(H(displayPath)).Append("</code></li>");
+            sb.Append("<details class=\"report-details\"><summary>Package files</summary><ul><li>Job: <code>").Append(H(displayPath)).Append("</code></li>");
             if (designPath != null) sb.Append("<li>Design (source of every cell): <code>").Append(H(designPath)).Append("</code></li>");
             sb.Append("<li>This report, the sheet picture, screenshots and a .zip of everything: <code>Claude-Docs\\").Append(H(Path.GetFileNameWithoutExtension(jobPath))).Append("</code> next to the job</li>");
-            sb.Append("<li>Per-image result copies: <code>Claude-Runs</code> next to the job</li><li>Backups made before each build: <code>Claude-Backups</code> next to the job</li></ul>");
-            sb.Append("<footer>Generated by the In-Sight Vision Suite connector for Claude on ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
-              .Append(". ").Append(cells.Count).Append(" cells.</footer></main></body></html>");
+            sb.Append("<li>Per-image result copies: <code>Claude-Runs</code> next to the job</li><li>Backups made before each build: <code>Claude-Backups</code> next to the job</li></ul></details>");
+            sb.Append("<footer>").Append(Presentation.Logo()).Append("<div><p>In-Sight Vision Suite MCP · Generated ")
+              .Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)).Append(" · ").Append(cells.Count)
+              .Append(" cells.</p><p>Cognex and In-Sight are trademarks of Cognex Corporation.</p></div></footer></main>");
+            // Expand disclosures for PDF/print, then restore the reader's view.
+            sb.Append("<script>(function(){var closed=[];addEventListener('beforeprint',function(){closed=Array.from(document.querySelectorAll('details:not([open])'));closed.forEach(function(d){d.open=true;});});addEventListener('afterprint',function(){closed.forEach(function(d){d.open=false;});});})();</script></body></html>");
 
             Directory.CreateDirectory(Path.GetDirectoryName(outPath));
-            File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(false));
+            // Keep wide technical tables scrollable inside narrow chat cards. Headers repeat on printed pages.
+            var html = Regex.Replace(sb.ToString(), "<table><tr>(.*?)</tr>", "<div class=\"table-scroll\" role=\"region\" aria-label=\"Report data table\" tabindex=\"0\"><table><thead><tr>$1</tr></thead><tbody>", RegexOptions.Singleline)
+                .Replace("</table>", "</tbody></table></div>");
+            File.WriteAllText(outPath, html, new UTF8Encoding(false));
             return outPath;
+        }
+
+        // Display semantics only: absent or non-binary results are not failed inspections.
+        static string ResultState(ImageRun run)
+        {
+            string value;
+            if (!run.Results.TryGetValue("Result_Pass", out value)) return "unknown";
+            return value == "1" ? "pass" : value == "0" ? "fail" : "unknown";
         }
 
         static string Num(string v)
         {
+            if (string.IsNullOrWhiteSpace(v)) return "—";
             double d;
             if (!double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return v;
             return Math.Abs(d - Math.Round(d)) < 1e-9 ? d.ToString("0", CultureInfo.InvariantCulture) : d.ToString("0.##", CultureInfo.InvariantCulture);
@@ -326,6 +335,7 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
 
         static string Ms(string v)
         {
+            if (string.IsNullOrWhiteSpace(v)) return "—";
             double d;
             return double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d.ToString("0", CultureInfo.InvariantCulture) + " ms" : v;
         }
@@ -336,3 +346,4 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);margin
         }
     }
 }
+

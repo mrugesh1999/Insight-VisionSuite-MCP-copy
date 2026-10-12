@@ -1,0 +1,32 @@
+name: Presentation checks
+on:
+  push:
+    branches: [main, 'design/**']
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: presentation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  presentation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Check committed offline assets
+        run: python3 scripts/sync-ui-assets.py --check
+      - name: Compile and exercise production report renderer (C# 5)
+        run: dotnet run --project tests/presentation/ReportHarness.csproj -- artifacts/presentation
+      - name: Install browser test tooling (development only)
+        run: |
+          npm install --prefix tests/presentation --no-save --no-package-lock playwright@1.56.1
+          ./tests/presentation/node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise widgets and capture responsive screenshots
+        run: node tests/presentation/widgets.cjs

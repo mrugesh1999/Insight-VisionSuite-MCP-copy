@@ -40,6 +40,7 @@ $src = Get-ChildItem (Join-Path $here 'src') -Filter *.cs | ForEach-Object { $_.
 $resources = @()
 $resources += Get-ChildItem (Join-Path $here 'docs') -Filter *.md | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.docs.$($_.Name)" }
 $resources += Get-ChildItem (Join-Path $here 'ui') -Filter *.html | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.ui.$($_.Name)" }
+$resources += Get-ChildItem (Join-Path $here 'ui/assets') -File | Where-Object { $_.Extension -in '.css', '.png', '.woff2' } | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.assets.$($_.Name)" }
 
 $cscArgs = @(
     '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/utf8output',
@@ -65,3 +66,4 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed (csc exit code $LASTEXITCODE)." }
 '@ | Set-Content -Path "$exe.config" -Encoding UTF8
 
 Write-Host "Built $exe"
+

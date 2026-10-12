@@ -1,0 +1,32 @@
+# build output
+bin/
+dist/
+*.exe
+*.exe.config
+*.pdb
+
+# customer data never belongs in this repository
+*.jobx
+*.job
+*.cxd
+*.cxdx
+*.bmp
+*.tif
+*.tiff
+Accounts/
+
+# what the connector writes next to jobs (e.g. when the demo is built inside the repo)
+Claude-Runs/
+Claude-Backups/
+Claude-Docs/
+Claude-Designs/
+Claude-Generated/
+
+# editors / OS
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+__pycache__/

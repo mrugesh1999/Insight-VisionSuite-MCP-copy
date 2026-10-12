@@ -1,0 +1,609 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+
+namespace IsvsMcp
+{
+    /// <summary>
+    /// End-to-end import of a cell block into In-Sight Vision Suite, using only the clicks a user would make:
+    /// (1) back up the job that is open (Save Job As, so Vision Suite signs the backup), (2) open the base job,
+    /// (3) paste the block at its top-left cell, (4) Save Job As the new file. Vision Suite and the firmware
+    /// validate, apply and sign the job exactly as for a manual edit. Every step is logged for the user.
+    /// </summary>
+    public static class VisionSuiteImport
+    {
+        public sealed class Plan
+        {
+            public string BaseJob;          // job to open first (null = keep the job that is open)
+            public bool StartBlank;         // File > New Job instead of opening BaseJob
+            public string Frame;            // filmstrip frame to show before pasting (the training image)
+            public string ImagePath;        // image file to load before pasting (preferred over Frame)
+            public Func<Action<string>, string> Verify;   // returns null when the built job checks out, else the reason
+            public readonly List<ThenStep> Then = new List<ThenStep>();
+            public string SaveAs;           // full output path
+            public bool Overwrite;
+            public string BackupPath;       // where to save the currently open job first (null = no backup)
+            public bool DiscardCurrent;     // the user said the open job may be discarded (no backup needed)
+            /// <summary>The block as paste parts (top-left cell → CopyBufferObject). Normally one part: a 6,000-cell,
+            /// 930 KB block pastes fine in one go. "WebException: NotFound" on a paste means Vision Suite rejected a
+            /// cell's content (bad cell name, unsupported function form), not the size — fix the content.</summary>
+            public readonly List<KeyValuePair<string, JsonObject>> Chunks = new List<KeyValuePair<string, JsonObject>>();
+            public string FirstCell;        // a non-empty pasted cell, used to see the paste land
+            public string EditorDir;
+            public readonly List<KeyValuePair<string, JsonObject>> Extras = new List<KeyValuePair<string, JsonObject>>(); // single cells outside the block
+            public Action<string> OnStep;   // progress for the user (each logged step)
+        }
+
+        public sealed class ThenStep
+        {
+            public string Note;
+            public List<KeyValuePair<string, JsonObject>> Cells;
+            public int WaitMs;
+        }
+
+        /// <summary>Largest serialized CopyBufferObject sent in one paste. Default: everything in one paste; set
+        /// ISVS_MCP_PASTE_BYTES (e.g. 100000) to split a block into row bands, which helps pin down a rejected cell.</summary>
+        public static int ChunkBytes
+        {
+            get
+            {
+                int v;
+                var env = Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES");
+                return env != null && int.TryParse(env, out v) && v > 1000 ? v : 8000000;
+            }
+        }
+
+        /// <summary>Selects a cell: near the top via the grid itself (a real cell selection, fast for low rows),
+        /// further down via the formula bar's address box.</summary>
+        private static void Select(AutomationElement main, AutomationElement display, string address)
+        {
+            int c, r;
+            CellAddr.TryParse(address, out c, out r);
+            if (r <= 40) { VisionSuiteUi.BringToFront(main); VisionSuiteUi.SelectCell(display, address); }
+            else VisionSuiteUi.GoToCell(main, address);
+        }
+
+        /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most ChunkBytes each.</summary>
+        public static List<KeyValuePair<string, JsonObject>> SplitIntoChunks(IList<Cell> block, int c0, int r0, int c1, int r1)
+        {
+            var chunks = new List<KeyValuePair<string, JsonObject>>();
+            var byRow = block.GroupBy(c => c.Row).ToDictionary(g => g.Key, g => g.ToList());
+            int start = r0; long size = 0;
+            var cur = new List<Cell>();
+            Action<int> emit = end =>
+            {
+                var range = CellAddr.Format(c0, start) + ":" + CellAddr.Format(c1, end);
+                chunks.Add(new KeyValuePair<string, JsonObject>(CellAddr.Format(c0, start), VisionSuiteBridge.BuildCopyBuffer(cur.ToList(), range)));
+            };
+            for (int row = r0; row <= r1; row++)
+            {
+                List<Cell> rowCells;
+                if (!byRow.TryGetValue(row, out rowCells)) rowCells = new List<Cell>();
+                long rs = rowCells.Sum(c => (long)Json.Write(c.Raw).Length + 1);
+                if (size > 0 && size + rs > ChunkBytes) { emit(row - 1); start = row; cur.Clear(); size = 0; }
+                cur.AddRange(rowCells);
+                size += rs;
+            }
+            emit(r1);
+            return chunks;
+        }
+
+        public static void Run(Plan plan, StringBuilder log)
+        {
+            var sw = Stopwatch.StartNew();
+            Action<string> step = s =>
+            {
+                log.AppendLine(string.Format("[{0,5:0.0}s] {1}", sw.Elapsed.TotalSeconds, s));
+                if (plan.OnStep != null) plan.OnStep(s);
+            };
+
+            var main = VisionSuiteUi.MainWindow();
+            var status = VisionSuiteUi.Status();
+            if (status.Str("spreadsheetEditor") != "open") throw new ToolException("The Vision Suite spreadsheet editor is not open. Open the emulator or camera in Vision Suite first.");
+            if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase))
+                throw new ToolException("Vision Suite is " + (status.Str("runMode") ?? "not Offline") + ". Editing needs Offline — put the sensor Offline (it stops inspecting) and try again.");
+            var open = VisionSuiteUi.Dialogs();
+            if (open.Count > 0) throw new ToolException("Vision Suite has a dialog open ('" + open[0].Current.Name + "'). Close it and try again.");
+            VisionSuiteUi.BringToFront(main);
+            step("Vision Suite ready (Offline). Open job: " + (CurrentJobTitle(main) ?? "?"));
+
+            if (plan.BackupPath != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(plan.BackupPath));
+                SaveJobAs(main, plan.BackupPath, false, step);
+                step("Backed up the job that was open to " + plan.BackupPath);
+            }
+
+            bool mayClear = plan.BackupPath != null || plan.DiscardCurrent;
+            if (plan.StartBlank)
+            {
+                NewJob(main, mayClear, step);
+                step("New blank job (only A0 = AcquireImage)");
+            }
+            else if (plan.BaseJob != null)
+            {
+                OpenJob(main, plan.BaseJob, mayClear, step);
+                step("Opened base job " + Path.GetFileName(plan.BaseJob));
+            }
+            if (!string.IsNullOrEmpty(plan.ImagePath)) step(OpenImage(main, plan.ImagePath));
+            else if (!string.IsNullOrEmpty(plan.Frame)) step(RunFrame(main, plan.Frame));
+
+            try
+            {
+                PasteAll(main, plan, step);
+                foreach (var t in plan.Then)
+                {
+                    PasteCells(main, plan, t.Cells, "for step '" + t.Note + "'");
+                    Thread.Sleep(t.WaitMs);
+                    step("Then: " + t.Note);
+                }
+                if (plan.Verify != null)
+                {
+                    var why = plan.Verify(step);
+                    if (why != null) throw new ToolException("Verification failed, the job was NOT saved: " + why);
+                    step("Verification passed");
+                }
+            }
+            catch (ToolException ex)
+            {
+                // A rejected paste can be half-applied. Never leave that in Vision Suite: go back to a clean job.
+                if (plan.BaseJob == null && !plan.StartBlank) throw;
+                try
+                {
+                    var d = VisionSuiteUi.Dialogs().FirstOrDefault();
+                    if (d != null) PressSafest(d);
+                    if (plan.StartBlank) NewJob(main, true, step); else OpenJob(main, plan.BaseJob, true, step);
+                    step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
+                }
+                catch (Exception) { }
+                throw new ToolException(ex.Message + " Nothing was saved.");
+            }
+            Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
+            SaveJobAs(main, plan.SaveAs, plan.Overwrite, step);
+            step("Saved and signed by Vision Suite: " + plan.SaveAs);
+        }
+
+        /// <summary>Pastes single cells (each its own one-cell CopyBufferObject at its own address).</summary>
+        private static void PasteCells(AutomationElement main, Plan plan, List<KeyValuePair<string, JsonObject>> cells, string when)
+        {
+            var display = VisionSuiteUi.Display(main);
+            foreach (var x in cells)
+            {
+                VisionSuiteBridge.PutOnClipboard(plan.EditorDir, x.Value, "In-Sight cell " + x.Key);
+                Select(main, display, x.Key);
+                var before = Handles();
+                VisionSuiteUi.PasteAtSelection(main);
+                FailOnNewDialog(before, 1200, "after pasting " + x.Key + " " + when);
+            }
+        }
+
+        private static void PasteAll(AutomationElement main, Plan plan, Action<string> step)
+        {
+            var display = VisionSuiteUi.Display(main);
+            int cellsPasted = 0;
+            var pasteWatch = Stopwatch.StartNew();
+            foreach (var chunk in plan.Chunks.Concat(plan.Extras))
+            {
+                var range = Json.AsString(chunk.Value["range"]);
+                var n = ((List<object>)chunk.Value["cells"]).Count;
+                VisionSuiteBridge.PutOnClipboard(plan.EditorDir, chunk.Value, "In-Sight cells " + range);
+                // Select the anchor first (Paste is disabled while no cell is selected), then wait until Vision Suite
+                // is no longer busy from opening the job or applying the previous part, then paste.
+                Select(main, display, chunk.Key);
+                var before = Handles();
+                VisionSuiteUi.PasteAtSelection(main);
+                var how = "Paste button";
+                FailOnNewDialog(before, 1200, "after pasting " + range);
+                cellsPasted += n;
+                if (plan.Chunks.Count + plan.Extras.Count <= 4 || n < 3) step("Pasted " + range + " (" + n + " cells, via " + how + ")");
+            }
+            step("Pasted " + cellsPasted + " cells in " + (plan.Chunks.Count + plan.Extras.Count) + " paste(s), " + (pasteWatch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s");
+            if (plan.FirstCell != null)
+            {
+                Select(main, display, plan.FirstCell);
+                if (!WaitFor(15000, () => !VisionSuiteUi.CellText(display, plan.FirstCell).EndsWith("(Empty)")))
+                    throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty). Nothing was saved.");
+                step("Paste landed: " + Cell.Clip(VisionSuiteUi.CellText(display, plan.FirstCell), 90));
+            }
+        }
+
+        // ------------------------------------------------------------------ steps
+
+        public static void OpenJob(AutomationElement main, string path, bool mayClearCurrent, Action<string> step)
+        {
+            var before = Handles();
+            VisionSuiteUi.Invoke(main, "Toolbar_InSightRuntime_OpenJob");
+            var dlg = WaitNewDialog(before, 15000);
+            if (dlg == null) throw new ToolException("Vision Suite did not show the Open Job dialog.");
+            SetFileName(dlg, path);
+            if (!VisionSuiteUi.PressButton(dlg, "Open")) throw new ToolException("Open button not found in the Open Job dialog.");
+            step("Open Job dialog: " + path);
+
+            var title = Path.GetFileNameWithoutExtension(path);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 90000)
+            {
+                Thread.Sleep(300);
+                try
+                {
+                var d = PendingMessage("Open");
+                if (d != null)
+                {
+                    if (IsProgress(d)) continue; // "Loading Job" progress window
+                    var text = VisionSuiteUi.DialogText(d);
+                    if (text.IndexOf("clear all data", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        if (!mayClearCurrent)
+                        {
+                            VisionSuiteUi.PressButton(d, "No");
+                            throw new ToolException("Vision Suite asked to clear the job that is open; answered No because it was not backed up. Nothing changed.");
+                        }
+                        VisionSuiteUi.PressButton(d, "Yes");
+                        step("Vision Suite: \"" + text + "\" → Yes");
+                        continue;
+                    }
+                    PressSafest(d);
+                    throw new ToolException("Vision Suite: " + (d.Current.Name + ": " + text).Trim());
+                }
+                var cur = CurrentJobTitle(main);
+                if (cur != null && cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); return; }
+                }
+                catch (ElementNotAvailableException) { } // a window closed while we looked at it
+            }
+            throw new ToolException("Timed out waiting for Vision Suite to open " + Path.GetFileName(path) + ".");
+        }
+
+        /// <summary>
+        /// Loads an image file as the current image (Vision Suite's Open Image), so the job runs on exactly that
+        /// file. Selecting a Record/Playback frame does not reliably change the image of a freshly created job.
+        /// </summary>
+        public static string OpenImage(AutomationElement main, string imagePath)
+        {
+            if (!File.Exists(imagePath)) throw new ToolException("Image not found: " + imagePath);
+            long before = ImageFingerprint();
+            var handles = Handles();
+            VisionSuiteUi.BringToFront(main);
+            // File > Open Image (the toolbar button of the same name can stay disabled on a new job)
+            InvokeMenuItemByName(main, "File", "Open Image");
+            var dlg = WaitNewDialog(handles, 15000);
+            if (dlg == null) throw new ToolException("Vision Suite did not show the Open Image dialog.");
+            SetFileName(dlg, imagePath);
+            if (!VisionSuiteUi.PressButton(dlg, "Open")) throw new ToolException("Open button not found in the Open Image dialog.");
+            FailOnNewDialog(handles, 1500, "after opening the image");
+            var sw = Stopwatch.StartNew();
+            bool changed = WaitForNewImage(before, 20000);
+            return "Loaded image " + Path.GetFileName(imagePath) + (changed ? "" : " (display looked the same - it may already have been showing this image)") + " in " + sw.ElapsedMilliseconds + " ms";
+        }
+
+        /// <summary>File > New Job: a blank scratch job for experiments, so a customer's built job is never used as a test bed.</summary>
+        public static void NewJob(AutomationElement main, bool mayClearCurrent, Action<string> step)
+        {
+            var before = Handles();
+            VisionSuiteUi.Invoke(main, "Toolbar_InSightRuntime_NewJob");
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 60000)
+            {
+                Thread.Sleep(300);
+                try
+                {
+                    var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => !before.Contains(x.Current.NativeWindowHandle));
+                    if (d != null)
+                    {
+                        if (IsProgress(d)) continue;
+                        var text = VisionSuiteUi.DialogText(d);
+                        if (text.IndexOf("clear all data", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (!mayClearCurrent) { VisionSuiteUi.PressButton(d, "No"); throw new ToolException("Vision Suite asked to clear the open job; answered No. Nothing changed."); }
+                            VisionSuiteUi.PressButton(d, "Yes");
+                            step("Vision Suite: \"" + text + "\" -> Yes");
+                            continue;
+                        }
+                        PressSafest(d);
+                        throw new ToolException("Vision Suite: " + text);
+                    }
+                    var cur = CurrentJobTitle(main) ?? "";
+                    if (cur.StartsWith("[Unsaved Job]", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); return; }
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            throw new ToolException("Timed out waiting for a new blank job.");
+        }
+
+        public static void SaveJobAs(AutomationElement main, string path, bool overwrite, Action<string> step)
+        {
+            if (File.Exists(path) && !overwrite) throw new ToolException("Refusing to overwrite existing file " + path + ".");
+            var before = Handles();
+            InvokeMenuItem(main, "File", "Menu_InSightRuntime_SaveJobAs");
+            var dlg = WaitNewDialog(before, 15000);
+            if (dlg == null) throw new ToolException("Vision Suite did not show the Save Job As dialog.");
+            var oldStamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+            SetFileName(dlg, path);
+            if (!VisionSuiteUi.PressButton(dlg, "Save")) throw new ToolException("Save button not found in the Save Job As dialog.");
+
+            var title = Path.GetFileNameWithoutExtension(path);
+            var sw = Stopwatch.StartNew();
+            long lastSize = -1; int stable = 0;
+            while (sw.ElapsedMilliseconds < 90000)
+            {
+                Thread.Sleep(300);
+                AutomationElement d;
+                try { d = PendingMessage("Save"); }
+                catch (ElementNotAvailableException) { continue; }
+                if (d != null)
+                {
+                    try
+                    {
+                    if (d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, "Save") != null && VisionSuiteUi.FindButton(d, "Cancel") != null)
+                        continue; // file dialog still closing
+                    if (IsProgress(d)) continue; // "Saving Job" progress window
+                    var text = VisionSuiteUi.DialogText(d);
+                    if (text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("replace", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        VisionSuiteUi.PressButton(d, overwrite ? "Yes" : "No");
+                        if (!overwrite) throw new ToolException("The file already exists; not overwritten.");
+                        continue;
+                    }
+                    PressSafest(d);
+                    throw new ToolException("Vision Suite: " + (d.Current.Name + ": " + text).Trim());
+                    }
+                    catch (ElementNotAvailableException) { continue; } // the window closed while we looked at it
+                }
+                if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) == oldStamp) continue;
+                long size;
+                try { size = new FileInfo(path).Length; } catch (IOException) { continue; }
+                stable = size > 0 && size == lastSize ? stable + 1 : 0;
+                lastSize = size;
+                if (stable < 3) continue;
+                try { JobArchive.Load(path); } catch (Exception) { stable = 0; continue; }
+                var cur = CurrentJobTitle(main);
+                if (cur == null || cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase) || sw.ElapsedMilliseconds > 20000) return;
+            }
+            throw new ToolException("Timed out waiting for Vision Suite to save " + Path.GetFileName(path) + ".");
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        /// <summary>"JobName@SensorName" from the document tab, e.g. "MyJob@MySensor".</summary>
+        public static string CurrentJobTitle(AutomationElement main)
+        {
+            // The document tabs live in the window's header strip, outside the (huge) spreadsheet tree.
+            var strip = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "PART_HeaderTab"));
+            if (strip == null) return null;
+            AutomationElement fallback = null;
+            foreach (AutomationElement tab in strip.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "Cognex.Explorer.ViewModels.DocumentViewModel")))
+            {
+                var caption = tab.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Caption"));
+                if (caption == null) continue;
+                object p;
+                if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p) && ((SelectionItemPattern)p).Current.IsSelected) return caption.Current.Name;
+                if (fallback == null) fallback = caption;
+            }
+            return fallback == null ? null : fallback.Current.Name;
+        }
+
+        public static void InvokeMenuItem(AutomationElement main, string menuName, string itemId)
+        {
+            var menu = VisionSuiteUi.TopMenu(main, menuName);
+            object p;
+            if (!menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) throw new ToolException("Menu '" + menuName + "' cannot be opened.");
+            ((ExpandCollapsePattern)p).Expand();
+            AutomationElement item = null;
+            WaitFor(3000, () => (item = menu.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, itemId))) != null);
+            if (item == null) { try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { } throw new ToolException("Menu item " + itemId + " not found."); }
+            if (!item.Current.IsEnabled) { try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { } throw new ToolException("Menu item " + item.Current.Name + " is disabled."); }
+            object ip;
+            if (!item.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("Menu item " + item.Current.Name + " cannot be clicked via UI Automation.");
+            ((InvokePattern)ip).Invoke();
+        }
+
+        /// <summary>Clicks a menu item that has no AutomationId, by its caption.</summary>
+        public static void InvokeMenuItemByName(AutomationElement main, string menuName, string itemName)
+        {
+            var menu = VisionSuiteUi.TopMenu(main, menuName);
+            object p;
+            if (!menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) throw new ToolException("Menu '" + menuName + "' cannot be opened.");
+            ((ExpandCollapsePattern)p).Expand();
+            AutomationElement item = null;
+            WaitFor(3000, () => (item = menu.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+                new PropertyCondition(AutomationElement.NameProperty, itemName)))) != null);
+            if (item == null || !item.Current.IsEnabled)
+            {
+                try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { }
+                throw new ToolException("Menu item " + menuName + " > " + itemName + (item == null ? " not found." : " is disabled."));
+            }
+            object ip;
+            if (!item.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("Menu item " + itemName + " cannot be clicked via UI Automation.");
+            ((InvokePattern)ip).Invoke();
+        }
+
+        private static void SetFileName(AutomationElement fileDialog, string path)
+        {
+            var edit = fileDialog.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
+                                new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
+                                new PropertyCondition(AutomationElement.NameProperty, "File name:"))));
+            object p;
+            if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out p))
+            {
+                VisionSuiteUi.Cancel(fileDialog);
+                throw new ToolException("File name box not found in the '" + fileDialog.Current.Name + "' dialog.");
+            }
+            ((ValuePattern)p).SetValue(path);
+            Thread.Sleep(200);
+            if (!string.Equals(((ValuePattern)p).Current.Value, path, StringComparison.OrdinalIgnoreCase))
+            {
+                VisionSuiteUi.Cancel(fileDialog);
+                throw new ToolException("Could not type the file name into the '" + fileDialog.Current.Name + "' dialog.");
+            }
+        }
+
+        /// <summary>Dismisses an unexpected dialog with the least destructive button available.</summary>
+        private static void PressSafest(AutomationElement d)
+        {
+            if (!VisionSuiteUi.PressButton(d, "Cancel", "No", "OK", "Close")) VisionSuiteUi.Cancel(d);
+        }
+
+        private static List<int> Handles()
+        {
+            var list = new List<int>();
+            foreach (var d in VisionSuiteUi.Dialogs())
+                try { list.Add(d.Current.NativeWindowHandle); } catch (ElementNotAvailableException) { }
+            return list;
+        }
+
+        private static AutomationElement WaitNewDialog(List<int> before, int timeoutMs)
+        {
+            return VisionSuiteUi.WaitForDialog(timeoutMs, d => !before.Contains(d.Current.NativeWindowHandle));
+        }
+
+        /// <summary>
+        /// The open Vision Suite window that needs an answer, if any. A file dialog (it has a <paramref name="fileButton"/>
+        /// and a Cancel button) can stay open behind its own question ("... already exists. Replace?"), so message boxes
+        /// are looked at before it; a file dialog on its own is just closing and is skipped.
+        /// </summary>
+        private static AutomationElement PendingMessage(string fileButton)
+        {
+            foreach (var d in VisionSuiteUi.Dialogs())
+            {
+                bool fileDialog = d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, fileButton) != null && VisionSuiteUi.FindButton(d, "Cancel") != null;
+                if (!fileDialog) return d;
+            }
+            return null;
+        }
+
+        /// <summary>A window with no buttons at all (e.g. "Loading Job") is progress, not a question.</summary>
+        private static bool IsProgress(AutomationElement d)
+        {
+            try { return VisionSuiteUi.FindButton(d, "OK", "Cancel", "Yes", "No", "Close", "Retry", "Abort", "Ignore") == null; }
+            catch (ElementNotAvailableException) { return true; }
+        }
+
+        /// <summary>After an action, watches for a new window. Progress windows (no buttons) are waited out —
+        /// a big paste shows one for a few seconds — while any real message is dismissed and reported.</summary>
+        private static void FailOnNewDialog(List<int> before, int waitMs, string when)
+        {
+            var seen = new List<int>(before);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < waitMs + 120000)
+            {
+                var d = WaitNewDialog(seen, sw.ElapsedMilliseconds < waitMs ? (int)(waitMs - sw.ElapsedMilliseconds) : 300);
+                if (d == null) return;
+                try
+                {
+                    int h = d.Current.NativeWindowHandle;
+                    if (IsProgress(d))
+                    {
+                        WaitFor(120000, () => !Handles().Contains(h)); // wait until it closes, then look again
+                        seen.Add(h);
+                        continue;
+                    }
+                    var title = d.Current.Name;
+                    var text = VisionSuiteUi.DialogText(d);
+                    PressSafest(d);
+                    throw new ToolException("Vision Suite showed a message " + when + ": " + (title + ": " + text).Trim() + " (dismissed; nothing was saved).");
+                }
+                catch (ElementNotAvailableException) { } // it closed by itself while we looked: keep watching
+            }
+        }
+
+        public static bool WaitFor(int timeoutMs, Func<bool> cond)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                try { if (cond()) return true; } catch (ElementNotAvailableException) { }
+                Thread.Sleep(250);
+            }
+            return false;
+        }
+
+        // ------------------------------------------------------------------ filmstrip
+
+        /// <summary>Selects a recorded frame in the Record/Playback filmstrip (e.g. "0013") so the job runs on it.</summary>
+        public static bool SelectFrame(AutomationElement main, string frame)
+        {
+            // The filmstrip list is small; only its own children are read (never the whole window).
+            var list = VisionSuiteUi.Locate(main, "ListViewEx");
+            var items = list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ListViewItemEx"));
+            var names = new List<string>();
+            foreach (AutomationElement it in items)
+            {
+                var label = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FrameCounterTextBlock"));
+                var name = label == null ? "" : label.Current.Name;
+                names.Add(name);
+                if (!string.Equals(name, frame, StringComparison.OrdinalIgnoreCase)) continue;
+                object p;
+                if (!it.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) throw new ToolException("Frame " + frame + " cannot be selected via UI Automation.");
+                var sel = (SelectionItemPattern)p;
+                if (sel.Current.IsSelected) return true;
+                sel.Select();
+                return false;
+            }
+            throw new ToolException("Frame '" + frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
+        }
+
+        /// <summary>Fingerprint of the In-Sight image pane (image + graphics), used to see when a new image has
+        /// been processed and drawn. Vision Suite's "Total: ... ms" readout does not refresh during playback.</summary>
+        public static long ImageFingerprint()
+        {
+            using (var bmp = VisionSuiteUi.CaptureImagePane())
+            {
+                long h = 17;
+                for (int y = 3; y < bmp.Height; y += 9)
+                    for (int x = 3; x < bmp.Width; x += 9) h = unchecked(h * 31 + bmp.GetPixel(x, y).ToArgb());
+                return h;
+            }
+        }
+
+        /// <summary>Waits until the image pane differs from <paramref name="before"/> and then stays the same for
+        /// two consecutive looks (the job finished and its graphics are drawn). Returns false on timeout.</summary>
+        public static bool WaitForNewImage(long before, int timeoutMs)
+        {
+            var sw = Stopwatch.StartNew();
+            long last = before; int same = 0; bool changed = false;
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                Thread.Sleep(250);
+                long h;
+                try { h = ImageFingerprint(); } catch (Exception) { continue; }
+                if (!changed) { changed = h != before; last = h; continue; }
+                same = h == last ? same + 1 : 0;
+                last = h;
+                if (same >= 2) return true;
+            }
+            return changed;
+        }
+
+        /// <summary>Labels of the frames in the Record/Playback filmstrip, in order.</summary>
+        public static List<string> FrameNames(AutomationElement main)
+        {
+            var list = VisionSuiteUi.Locate(main, "ListViewEx");
+            var names = new List<string>();
+            foreach (AutomationElement it in list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ListViewItemEx")))
+            {
+                var label = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FrameCounterTextBlock"));
+                if (label != null) names.Add(label.Current.Name);
+            }
+            return names;
+        }
+
+        /// <summary>Selects a frame and waits for the job to run on it and redraw. Returns a status note.</summary>
+        public static string RunFrame(AutomationElement main, string frame)
+        {
+            long before = ImageFingerprint();
+            var sw = Stopwatch.StartNew();
+            bool wasSelected = SelectFrame(main, frame);
+            if (wasSelected) return "already on frame " + frame;
+            bool ok = WaitForNewImage(before, 20000);
+            return (ok ? "ran on frame " : "frame selected but the image did not visibly change: ") + frame + " (" + sw.ElapsedMilliseconds + " ms incl. drawing)";
+        }
+
+    }
+}

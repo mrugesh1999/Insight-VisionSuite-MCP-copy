@@ -1,0 +1,559 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Automation;
+
+namespace IsvsMcp
+{
+    /// <summary>
+    /// Gets a PC ready to build jobs: checks the Cognex installation (Vision Suite, In-Sight 26.2 editor and
+    /// emulator), starts Vision Suite, starts an emulator for a chosen camera model, connects the spreadsheet
+    /// editor and opens the user's job — all through the same windows and buttons a user would use.
+    /// </summary>
+    public static class Setup
+    {
+        // ------------------------------------------------------------------ what is running
+
+        public sealed class Emulator
+        {
+            public int Pid, ParentPid;
+            public string Version, Model, Sensor, Root, Kind;
+            public bool FromVisionSuite;
+            public string Describe() { return Model + " (In-Sight " + Version + (Sensor != null ? ", " + Sensor + " sensor" : "") + ")"; }
+        }
+
+        /// <summary>In-Sight emulator processes (InSightSheets.exe) with their version, camera model and sensor size,
+        /// read from their command lines. Emulators started by Vision Suite have its ProcHost as parent.</summary>
+        public static List<Emulator> RunningEmulators()
+        {
+            var list = new List<Emulator>();
+            var hosts = new HashSet<int>(Process.GetProcessesByName("Cognex.Explorer.ProcHost").Select(p => p.Id));
+            try
+            {
+                using (var q = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name='InSightSheets.exe' OR Name='InSightSheets3D.exe'"))
+                    foreach (ManagementObject mo in q.Get())
+                    {
+                        var cmd = mo["CommandLine"] as string ?? "";
+                        var exe = mo["ExecutablePath"] as string ?? "";
+                        var e = new Emulator { Pid = Convert.ToInt32(mo["ProcessId"]), ParentPid = Convert.ToInt32(mo["ParentProcessId"]) };
+                        var m = Regex.Match(exe + " " + cmd, @"In-Sight (?:ViDi )?Emulator ([0-9][0-9.]*)", RegexOptions.IgnoreCase);
+                        e.Version = m.Success ? m.Groups[1].Value : "?";
+                        e.Model = Arg(cmd, "--cameraModel") ?? "?";
+                        e.Sensor = Arg(cmd, "--sensorSize");
+                        e.Root = Arg(cmd, "--controllerRoot");
+                        e.Kind = exe.EndsWith("InSightSheets3D.exe", StringComparison.OrdinalIgnoreCase) ? "3D" : "2D";
+                        e.FromVisionSuite = hosts.Contains(e.ParentPid);
+                        list.Add(e);
+                    }
+            }
+            catch (Exception ex) { Log.Write("Could not list emulator processes: " + ex.Message); }
+            return list;
+        }
+
+        private static string Arg(string cmd, string name)
+        {
+            var m = Regex.Match(cmd, Regex.Escape(name) + "\\s+(?:\"([^\"]*)\"|(\\S+))");
+            if (!m.Success) return null;
+            return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+        }
+
+        public static bool VisionSuiteProcessRunning() { return Process.GetProcessesByName("Cognex.Explorer").Length > 0; }
+
+        public static AutomationElement MainWindowOrNull()
+        {
+            try { return VisionSuiteUi.MainWindow(); } catch (ToolException) { return null; }
+        }
+
+        /// <summary>Same model name, ignoring "IS"/"In-Sight" prefixes, spaces, dashes and case.</summary>
+        public static string ModelKey(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var k = Regex.Replace(s.ToUpperInvariant(), @"IN-?SIGHT|EMULATOR|[\s\-_()]", "");
+            if (k.StartsWith("IS")) k = k.Substring(2);
+            return k;
+        }
+
+        /// <summary>
+        /// Spreadsheet jobs run on the In-Sight 3800, 3900, 6900 Controller, 8900 and L38 series. The 2800 series and
+        /// Advantage cameras are EasyBuilder-only, so their emulators cannot host a spreadsheet job.
+        /// </summary>
+        public static bool RunsSpreadsheet(string model)
+        {
+            var k = ModelKey(model);
+            return k.StartsWith("38") || k.StartsWith("39") || k.StartsWith("69") || k.StartsWith("89") || k.StartsWith("L38");
+        }
+
+        public const string SpreadsheetSeries = "3800, 3900, 6900 Controller, 8900 or L38";
+
+        public static bool VersionMatches(string version, string wanted)
+        {
+            if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(wanted)) return false;
+            var a = version.Split('.'); var b = wanted.Split('.');
+            return a.Length >= 2 && b.Length >= 2 && a[0] == b[0] && a[1] == b[1];
+        }
+
+        // ------------------------------------------------------------------ camera models
+
+        private static List<string> _models;
+
+        /// <summary>Camera models the installed emulator can emulate, read from its own plug-in (the CameraModel
+        /// constants of Cognex.InSight.Liger.Emulator.dll), so the list always matches the installed version.</summary>
+        public static List<string> EmulatorModels(CognexInstall install, string version)
+        {
+            if (_models != null) return _models;
+            var models = new List<string>();
+            var emu = install.Emulators.FirstOrDefault(e => VersionMatches(e.Version, version)) ?? install.Emulators.FirstOrDefault();
+            if (emu != null)
+            {
+                var dll = Path.Combine(emu.Path, "Cognex.InSight.Liger.Emulator.dll");
+                try
+                {
+                    if (File.Exists(dll))
+                    {
+                        var asm = System.Reflection.Assembly.ReflectionOnlyLoadFrom(dll);
+                        var t = asm.GetType("Cognex.Platform.CameraModel", false);
+                        if (t != null)
+                            foreach (var f in t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+                                if (f.IsLiteral && f.FieldType == typeof(string)) models.Add((string)f.GetRawConstantValue());
+                    }
+                }
+                catch (Exception ex) { Log.Write("Could not read emulator camera models: " + ex.Message); }
+            }
+            if (models.Count == 0)
+                models.AddRange(new[] { "IS2800M", "IS2801M", "IS2802M", "IS2801C", "IS2802C", "IS3801M", "IS3803M", "IS3805M", "IS3808M", "IS3812M", "IS3816M",
+                                        "IS3801C", "IS3803C", "IS3805C", "IS3808C", "IS3812C", "IS3816C", "IS3901M", "IS3905M", "IS3916M", "IS3925M",
+                                        "IS3901C", "IS3905C", "IS3916C", "IS3925C", "IS8900M", "IS8902M", "IS8905M", "IS8912M", "IS8900C", "IS8902C", "IS8905C", "IS8912C" });
+            _models = models.Distinct().Where(RunsSpreadsheet).ToList();
+            return _models;
+        }
+
+        /// <summary>The camera model Vision Suite last used for its emulator (Shell\AutoStartingEmulator.json), if any.</summary>
+        public static string LastUsedModel()
+        {
+            try
+            {
+                var p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cognex", "In-Sight Vision Suite", "Shell", "AutoStartingEmulator.json");
+                if (!File.Exists(p)) return null;
+                var o = Json.Parse(File.ReadAllText(p)) as JsonObject;
+                return o == null ? null : o.Str("AutoStartConfig");
+            }
+            catch (Exception) { return null; }
+        }
+
+        // ------------------------------------------------------------------ images
+
+        public sealed class ImageSet
+        {
+            public string Folder;
+            public List<string> Files = new List<string>();
+            public int Width, Height;
+        }
+
+        public static ImageSet Images(string path)
+        {
+            var s = new ImageSet();
+            if (File.Exists(path)) { s.Folder = Path.GetDirectoryName(path); s.Files.Add(path); }
+            else if (Directory.Exists(path))
+            {
+                s.Folder = path;
+                try { s.Files = Directory.GetFiles(path).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); }
+                catch (Exception) { }
+            }
+            if (s.Files.Count > 0)
+            {
+                try
+                {
+                    using (var fs = new FileStream(s.Files[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var img = Image.FromStream(fs, false, false)) { s.Width = img.Width; s.Height = img.Height; }
+                }
+                catch (Exception) { }
+            }
+            return s;
+        }
+
+        // ------------------------------------------------------------------ a project folder
+
+        public sealed class Project
+        {
+            public string Folder;
+            public List<string> Jobs = new List<string>();                                       // newest first
+            public List<KeyValuePair<string, int>> ImageFolders = new List<KeyValuePair<string, int>>();  // most images first
+        }
+
+        static readonly string[] SkipFolders = { "Claude-Runs", "Claude-Backups", "Claude-Docs", "Claude-Designs", "Claude-Generated", ".git" };
+
+        /// <summary>Finds the jobs (.jobx) and the folders holding images inside a project folder (a few levels deep,
+        /// skipping the connector's own Claude-* folders).</summary>
+        public static Project ScanProject(string folder)
+        {
+            var p = new Project { Folder = folder };
+            var jobs = new List<string>();
+            var imgs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int seen = 0;
+            Action<string, int> walk = null;
+            walk = (dir, depth) =>
+            {
+                string[] files;
+                try { files = Directory.GetFiles(dir); } catch (Exception) { return; }
+                foreach (var f in files)
+                {
+                    if (++seen > 30000) return;
+                    if (f.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) jobs.Add(f);
+                    else if (ImageTools.IsImage(f)) imgs[dir] = (imgs.ContainsKey(dir) ? imgs[dir] : 0) + 1;
+                }
+                if (depth >= 4) return;
+                string[] subs;
+                try { subs = Directory.GetDirectories(dir); } catch (Exception) { return; }
+                foreach (var d in subs)
+                    if (!SkipFolders.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)) walk(d, depth + 1);
+            };
+            if (Directory.Exists(folder)) walk(folder, 0);
+            p.Jobs = jobs.OrderByDescending(f => { try { return File.GetLastWriteTimeUtc(f); } catch (Exception) { return DateTime.MinValue; } }).Take(25).ToList();
+            p.ImageFolders = imgs.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key.Length).Take(25).ToList();
+            return p;
+        }
+
+        public static bool IsInside(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder)) return false;
+            var f = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+            return Path.GetFullPath(path).StartsWith(f, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // ------------------------------------------------------------------ starting things
+
+        /// <summary>Starts In-Sight Vision Suite (if it is not running) and waits for its main window.</summary>
+        public static string StartVisionSuite(CognexInstall install, Action<string> say)
+        {
+            if (MainWindowOrNull() != null) return "Vision Suite was already running.";
+            if (install.VisionSuiteExe == null) throw new ToolException("In-Sight Vision Suite is not installed on this PC. Install it (with the In-Sight 26.2 editor and emulator) from cognex.com, then try again.");
+            var sw = Stopwatch.StartNew();
+            if (!VisionSuiteProcessRunning())
+            {
+                say("Starting In-Sight Vision Suite");
+                Process.Start(new ProcessStartInfo(install.VisionSuiteExe) { WorkingDirectory = Path.GetDirectoryName(install.VisionSuiteExe), UseShellExecute = true });
+            }
+            else say("Vision Suite is starting up; waiting for its window");
+            AutomationElement main = null;
+            while (sw.ElapsedMilliseconds < 180000 && (main = MainWindowOrNull()) == null) Thread.Sleep(1000);
+            if (main == null) throw new ToolException("Vision Suite did not show its main window within 3 minutes. Check for a message on screen (license, update) and try again.");
+            // give the home page a moment to list devices
+            VisionSuiteImport.WaitFor(15000, () => HeaderTab(main, "HomeViewModel") != null);
+            Thread.Sleep(2000);
+            return "Started Vision Suite (" + (sw.ElapsedMilliseconds / 1000) + " s).";
+        }
+
+        private static AutomationElement HeaderTab(AutomationElement main, string viewModel)
+        {
+            var strip = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "PART_HeaderTab"));
+            if (strip == null) return null;
+            foreach (AutomationElement t in strip.FindAll(TreeScope.Children, Condition.TrueCondition))
+                if ((t.Current.Name ?? "").EndsWith(viewModel, StringComparison.Ordinal)) return t;
+            return null;
+        }
+
+        private static List<AutomationElement> DocumentTabs(AutomationElement main)
+        {
+            var strip = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "PART_HeaderTab"));
+            if (strip == null) return new List<AutomationElement>();
+            return strip.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "Cognex.Explorer.ViewModels.DocumentViewModel")).Cast<AutomationElement>().ToList();
+        }
+
+        private static void SelectTab(AutomationElement tab)
+        {
+            object p;
+            if (tab != null && tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+            Thread.Sleep(600);
+        }
+
+        private static AutomationElement SelectedTab(AutomationElement main)
+        {
+            var strip = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "PART_HeaderTab"));
+            if (strip == null) return null;
+            foreach (AutomationElement t in strip.FindAll(TreeScope.Children, Condition.TrueCondition))
+            {
+                object p;
+                if (t.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p) && ((SelectionItemPattern)p).Current.IsSelected) return t;
+            }
+            return null;
+        }
+
+        private static AutomationElement HomeView(AutomationElement main)
+        {
+            SelectTab(HeaderTab(main, "HomeViewModel"));
+            AutomationElement hv = null;
+            VisionSuiteImport.WaitFor(10000, () => (hv = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "HomeViewUserControl"))) != null);
+            if (hv == null) throw new ToolException("Vision Suite's Home page did not appear.");
+            return hv;
+        }
+
+        private static AutomationElement Child(AutomationElement parent, string id, int timeoutMs = 8000, TreeScope scope = TreeScope.Children)
+        {
+            AutomationElement e = null;
+            VisionSuiteImport.WaitFor(timeoutMs, () => (e = parent.FindFirst(scope, new PropertyCondition(AutomationElement.AutomationIdProperty, id))) != null);
+            return e;
+        }
+
+        private static void Click(AutomationElement e, string what)
+        {
+            if (e == null) throw new ToolException("Vision Suite control not found: " + what + ".");
+            object p;
+            if (!e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) throw new ToolException("Vision Suite control cannot be clicked: " + what + ".");
+            ((InvokePattern)p).Invoke();
+        }
+
+        /// <summary>Text of a combo box item (WPF items are often named after their view-model type; the visible
+        /// text is in a child TextBlock).</summary>
+        private static string ItemText(AutomationElement item)
+        {
+            var texts = item.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))
+                .Cast<AutomationElement>().Select(t => t.Current.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            if (texts.Count > 0) return string.Join(" ", texts.ToArray());
+            return item.Current.Name ?? "";
+        }
+
+        /// <summary>Opens a combo box, picks the first item whose text matches, closes it. Returns the picked text, or
+        /// null (and the available texts in <paramref name="options"/>).</summary>
+        private static string PickComboItem(AutomationElement combo, Func<string, bool> match, out List<string> options)
+        {
+            options = new List<string>();
+            if (combo == null) return null;
+            object ecp;
+            if (!combo.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out ecp)) return null;
+            var ec = (ExpandCollapsePattern)ecp;
+            ec.Expand();
+            Thread.Sleep(500);
+            string picked = null;
+            try
+            {
+                foreach (AutomationElement it in combo.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)))
+                {
+                    var text = ItemText(it);
+                    options.Add(text);
+                    if (picked != null || !match(text)) continue;
+                    object sp;
+                    if (it.TryGetCurrentPattern(SelectionItemPattern.Pattern, out sp)) { ((SelectionItemPattern)sp).Select(); picked = text; }
+                }
+            }
+            finally { try { ec.Collapse(); } catch (Exception) { } }
+            Thread.Sleep(400);
+            return picked;
+        }
+
+        private static AutomationElement OpenEmulatorWindow(AutomationElement main, Action<string> say)
+        {
+            var existing = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "EmulatorSettings_Window"));
+            if (existing != null) return existing;
+            var hv = HomeView(main);
+            VisionSuiteUi.BringToFront(main);
+            Click(Child(hv, "SettingsMenu"), "Home > Settings (gear) button");
+            AutomationElement item = null;
+            VisionSuiteImport.WaitFor(6000, () =>
+            {
+                foreach (AutomationElement pop in main.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "Popup")))
+                {
+                    item = pop.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "EmulatorMenuItem"));
+                    if (item != null) return true;
+                }
+                return false;
+            });
+            Click(item, "Settings > Emulator menu item");
+            say("Opened Vision Suite's Emulator window");
+            var win = Child(main, "EmulatorSettings_Window", 15000);
+            if (win == null) throw new ToolException("Vision Suite's Emulator Configuration window did not open.");
+            return win;
+        }
+
+        private static void CloseWindow(AutomationElement win)
+        {
+            try
+            {
+                var close = win.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "CloseButton"));
+                if (close != null) { Click(close, "Close"); return; }
+                object p;
+                if (win.TryGetCurrentPattern(WindowPattern.Pattern, out p)) ((WindowPattern)p).Close();
+            }
+            catch (ElementNotAvailableException) { }
+        }
+
+        /// <summary>
+        /// Starts an In-Sight emulator from Vision Suite's own Emulator window (Home > gear > Emulator): picks the
+        /// emulator version (26.2 by default), the camera series and model, presses Start and waits for it to run.
+        /// Refuses to replace an emulator that is already running (that would close an open job).
+        /// </summary>
+        public static string StartEmulator(CognexInstall install, string version, string model, Action<string> say)
+        {
+            if (string.IsNullOrEmpty(model)) throw new ToolException("Choose the camera model to emulate (e.g. IS3812M).");
+            if (!RunsSpreadsheet(model))
+                throw new ToolException(model + " cannot run spreadsheet jobs (the 2800 series and Advantage are EasyBuilder-only). Choose a " + SpreadsheetSeries + " model, e.g. IS3812M.");
+            if (!install.Emulators.Any(e => VersionMatches(e.Version, version)))
+                throw new ToolException("The In-Sight " + version + " emulator is not installed (installed: " + string.Join(", ", install.Emulators.Select(e => e.Version).ToArray()) +
+                                        "). Install In-Sight " + version + " for Vision Suite from cognex.com.");
+            var running = RunningEmulators().Where(e => e.FromVisionSuite).ToList();
+            var same = running.FirstOrDefault(e => ModelKey(e.Model) == ModelKey(model) && VersionMatches(e.Version, version));
+            if (same != null) return "The emulator was already running: " + same.Describe() + ".";
+            if (running.Count > 0)
+                throw new ToolException("Vision Suite is already running an emulator: " + running[0].Describe() + ". To switch to " + model + " " + version +
+                                        ", save your job, then in Vision Suite open Home > gear (Settings) > Emulator > Stop, and run this again.");
+
+            var main = VisionSuiteUi.MainWindow();
+            var before = SelectedTab(main);
+            var win = OpenEmulatorWindow(main, say);
+            try
+            {
+                Func<List<AutomationElement>> combos = () => win.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)).Cast<AutomationElement>().ToList();
+                List<string> opts;
+                // 1. version (the Series box only appears once an In-Sight version is chosen)
+                var versionBox = combos().FirstOrDefault(c => c.Current.AutomationId == "EmulatorSelectorCombobox");
+                var majorMinor = string.Join(".", version.Split('.').Take(2).ToArray());
+                var v = PickComboItem(versionBox, t => t.Contains("ver: " + majorMinor) && t.IndexOf("ViDi", StringComparison.OrdinalIgnoreCase) < 0, out opts);
+                if (v == null) throw new ToolException("Emulator version " + version + " is not offered by Vision Suite (offered: " + string.Join(" | ", opts.ToArray()) + ").");
+                say("Emulator version: " + v);
+                Thread.Sleep(800);
+                // 2. series: In-Sight 2800 / 3800 / 3900 / 6900 Controller / 8900 / L38 / Advantage
+                var key = ModelKey(model);
+                var digits = Regex.Match(key, @"\d{2}").Value;
+                var seriesKey = key.StartsWith("L") ? "L38" : key.StartsWith("ADV") ? "ADV" : digits.Length == 2 ? digits + "00" : key;
+                var seriesBox = combos().FirstOrDefault(c => string.IsNullOrEmpty(c.Current.AutomationId));
+                if (seriesBox != null)
+                {
+                    var s = PickComboItem(seriesBox, t => ModelKey(t).Contains(seriesKey), out opts);
+                    if (s == null) throw new ToolException("No camera series for " + model + " (offered: " + string.Join(" | ", opts.ToArray()) + ").");
+                    say("Series: " + s);
+                    Thread.Sleep(800);
+                }
+                // 3. model
+                var modelBox = combos().FirstOrDefault(c => c.Current.AutomationId == "SelectEmulator_ComboBox");
+                var tail = Regex.Match(key, @"\d.*$").Value;
+                var mPicked = PickComboItem(modelBox, t => ModelKey(t) == key, out opts) ??
+                              (tail.Length >= 3 ? PickComboItem(modelBox, t => ModelKey(t).EndsWith(tail), out opts) : null);
+                if (mPicked == null) throw new ToolException("Camera model " + model + " is not offered for In-Sight " + version + " (offered: " + string.Join(" | ", opts.ToArray()) + ").");
+                say("Camera model: " + mPicked);
+                var start = Child(win, "StartStop_Button", 5000, TreeScope.Descendants);
+                if (start == null || !start.Current.IsEnabled) throw new ToolException("The emulator Start button is not available.");
+                Click(start, "Start");
+                say("Starting the " + model + " emulator (" + version + ")");
+                var sw = Stopwatch.StartNew();
+                Emulator up = null;
+                while (sw.ElapsedMilliseconds < 150000)
+                {
+                    Thread.Sleep(1500);
+                    up = RunningEmulators().FirstOrDefault(e => ModelKey(e.Model) == key);
+                    if (up != null) break;
+                    var msg = VisionSuiteUi.Dialogs().FirstOrDefault(d => { try { return d.Current.AutomationId != "EmulatorSettings_Window"; } catch (ElementNotAvailableException) { return false; } });
+                    if (msg != null)
+                    {
+                        string text;
+                        try { text = msg.Current.Name + ": " + VisionSuiteUi.DialogText(msg); } catch (ElementNotAvailableException) { continue; }
+                        throw new ToolException("Vision Suite showed a message while starting the emulator: " + text);
+                    }
+                }
+                if (up == null) throw new ToolException("The emulator did not start within 2.5 minutes.");
+                // let it register on the network so the Home page lists it
+                Thread.Sleep(4000);
+                return "Started the emulator: " + up.Describe() + " in " + (sw.ElapsedMilliseconds / 1000) + " s.";
+            }
+            finally
+            {
+                CloseWindow(win);
+                if (before != null) { try { SelectTab(before); } catch (ElementNotAvailableException) { } }
+            }
+        }
+
+        /// <summary>The device the spreadsheet editor is connected to ("job@device" tab), or null.</summary>
+        public static string ConnectedJob(AutomationElement main)
+        {
+            try { return VisionSuiteImport.CurrentJobTitle(main); } catch (Exception) { return null; }
+        }
+
+        /// <summary>
+        /// Connects Vision Suite's spreadsheet editor to the running emulator (Home > device "(This PC)" >
+        /// Spreadsheet Connect), unless a spreadsheet is already open. Returns what happened and the device's firmware.
+        /// </summary>
+        public static string ConnectSpreadsheet(Action<string> say, out string firmware)
+        {
+            firmware = null;
+            var main = VisionSuiteUi.MainWindow();
+            var docs = DocumentTabs(main);
+            if (docs.Count > 0 && VisionSuiteUi.Locate(main, "Root", required: false) != null)
+            {
+                SelectTab(docs[0]);
+                return "The spreadsheet editor was already open: " + ConnectedJob(main) + ".";
+            }
+            var hv = HomeView(main);
+            VisionSuiteUi.BringToFront(main);
+            AutomationElement device = null;
+            var sw = Stopwatch.StartNew();
+            bool refreshed = false;
+            say("Waiting for the emulator to appear in Vision Suite's device list");
+            while (sw.ElapsedMilliseconds < 90000)
+            {
+                try
+                {
+                    hv = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "HomeViewUserControl")) ?? HomeView(main);
+                    var list = hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ExplorerMain_DeviceList"));
+                    if (list != null)
+                        foreach (AutomationElement g in list.FindAll(TreeScope.Children, Condition.TrueCondition))
+                        {
+                            if ((g.Current.Name ?? "").IndexOf("Emulator", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            foreach (AutomationElement it in g.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)))
+                                if (device == null || ItemText(it).IndexOf("This PC", StringComparison.OrdinalIgnoreCase) >= 0) device = it;
+                        }
+                }
+                catch (ElementNotAvailableException) { device = null; }
+                if (device != null) break;
+                if (!refreshed && sw.ElapsedMilliseconds > 15000)
+                {
+                    var r = hv == null ? null : hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "RefreshMenu"));
+                    if (r != null) { Click(r, "Refresh"); refreshed = true; say("Refreshing Vision Suite's device list"); }
+                }
+                Thread.Sleep(1500);
+            }
+            if (device == null) throw new ToolException("No emulator is listed on Vision Suite's Home page. Start the emulator first.");
+            var name = ItemText(device);
+            object sp;
+            if (device.TryGetCurrentPattern(SelectionItemPattern.Pattern, out sp)) ((SelectionItemPattern)sp).Select();
+            AutomationElement info = null;
+            VisionSuiteImport.WaitFor(8000, () => (info = hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "TargetConfigurationView"))) != null);
+            if (info != null)
+            {
+                var fw = info.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>()
+                    .Select(t => t.Current.Name ?? "").FirstOrDefault(t => t.StartsWith("Firmware Version", StringComparison.OrdinalIgnoreCase));
+                if (fw != null) firmware = fw.Substring(fw.IndexOf(':') + 1).Trim();
+            }
+            var connect = Child(info ?? hv, "ConnectSpreadsheet", 8000, TreeScope.Descendants);
+            Click(connect, "Spreadsheet Connect");
+            say("Connecting the spreadsheet editor to " + name);
+            var before = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
+            sw.Restart();
+            while (sw.ElapsedMilliseconds < 150000)
+            {
+                Thread.Sleep(1500);
+                var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => { try { return !before.Contains(x.Current.NativeWindowHandle); } catch (ElementNotAvailableException) { return false; } });
+                if (d != null)
+                {
+                    try
+                    {
+                        if (VisionSuiteUi.FindButton(d, "OK", "Cancel", "Yes", "No", "Close") != null)
+                            throw new ToolException("Vision Suite asked something while connecting: " + d.Current.Name + ": " + VisionSuiteUi.DialogText(d) + " - answer it in Vision Suite, then run the check again.");
+                    }
+                    catch (ElementNotAvailableException) { }
+                }
+                VisionSuiteUi.ForgetElements();
+                if (DocumentTabs(main).Count > 0 && VisionSuiteUi.Locate(main, "Root", required: false) != null)
+                {
+                    VisionSuiteImport.WaitFor(30000, () => VisionSuiteUi.Locate(main, "SpreadsheetEditor_StatusBar", required: false) != null);
+                    Thread.Sleep(3000);
+                    return "Connected the spreadsheet editor to " + name + " (" + (sw.ElapsedMilliseconds / 1000) + " s): " + ConnectedJob(main) + ".";
+                }
+            }
+            throw new ToolException("The spreadsheet editor did not open within 2.5 minutes.");
+        }
+    }
+}

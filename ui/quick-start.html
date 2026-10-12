@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In-Sight Quick Start</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1e1e1e; --muted: #5f6368; --line: #e4e4e4; --card: #f6f6f6; --hover: #efefef;
+    --accent: #ffcc00; --charcoal: #1e1e1e; --ok: #1f8a3a; --warn: #b26a00; --fail: #c62828; --todo: #6b6b6b;
+    --btn: #1e1e1e; --btn-fg: #ffffff; --btn2: #ffffff; --btn2-fg: #1e1e1e; --focus: #0b63ce;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1d1d1d; --fg: #ececec; --muted: #a9a9a9; --line: #393939; --card: #262626; --hover: #303030;
+    --ok: #4cc26b; --warn: #f0a83a; --fail: #ff6b6b; --todo: #a0a0a0;
+    --btn: #ffcc00; --btn-fg: #1e1e1e; --btn2: #2b2b2b; --btn2-fg: #ececec; --focus: #7db2ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body { font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+  header { background: var(--charcoal); color: var(--accent); padding: 11px 14px; border-bottom: 4px solid var(--accent);
+           display: flex; align-items: center; gap: 10px; }
+  header h1 { margin: 0; font-size: 15px; flex: 1; }
+  header h1 span { color: #fff; font-weight: 400; }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #444; color: #fff; white-space: nowrap; }
+  .badge.ready { background: var(--ok); } .badge.notready { background: #8a5a00; }
+  .iconbtn { background: transparent; border: 1px solid #555; color: #ddd; padding: 3px 8px; font-size: 12px; }
+  main { padding: 12px 14px 14px; }
+  .demo { background: #fff8d6; color: #5a4500; border-left: 4px solid var(--accent); padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+  :root[data-theme="dark"] .demo { background: #3a3215; color: #f3dd8a; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 12px 0 8px; }
+  .grid { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; }
+  .grid label { color: var(--muted); font-size: 13px; }
+  .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 9px; border: 1px solid var(--line);
+          border-radius: 6px; background: var(--card); font-size: 13px; direction: rtl; text-align: left; }
+  .path.empty { color: var(--muted); direction: ltr; font-style: italic; }
+  select { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; font-size: 13px; }
+  button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--btn2); color: var(--btn2-fg); cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  button.primary { background: var(--btn); color: var(--btn-fg); border-color: var(--btn); font-weight: 600; }
+  button:disabled, select:disabled { opacity: .5; cursor: default; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  /* in-chat folder browser */
+  .browser { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .browser .bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .browser .where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: 12.5px; }
+  .browser ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+  .browser li { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); cursor: pointer; }
+  .browser li:first-child { border-top: 0; }
+  .browser li:hover { background: var(--hover); }
+  .browser .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .browser .count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .browser .count b { color: var(--ok); font-weight: 600; }
+  .browser .foot { display: flex; gap: 8px; align-items: center; padding: 8px; border-top: 1px solid var(--line); background: var(--card); }
+  .browser .foot .info { flex: 1; font-size: 12.5px; color: var(--muted); }
+  /* checks */
+  ul.checks { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  ul.checks li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 10px; border-top: 1px solid var(--line); }
+  ul.checks li:first-child { border-top: 0; }
+  .icon { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+  .ok .icon { background: var(--ok); } .warn .icon { background: var(--warn); } .fail .icon { background: var(--fail); } .todo .icon { background: var(--todo); }
+  .label { font-weight: 600; }
+  .detail { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .fix { font-size: 12.5px; margin-top: 2px; }
+  .warn .fix { color: var(--warn); } .fail .fix { color: var(--fail); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .status { margin-top: 10px; font-size: 13px; color: var(--muted); min-height: 1.4em; }
+  .status.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  pre.log { white-space: pre-wrap; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12px; max-height: 160px; overflow: auto; display: none; margin: 10px 0 0; }
+  @media (max-width: 520px) { .grid { grid-template-columns: minmax(0, 1fr) auto; } .grid label { grid-column: 1 / -1; margin-bottom: -4px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>In-Sight Vision Suite <span>&middot; Quick start</span></h1>
+  <span id="badge" class="badge">checking&hellip;</span>
+  <button id="expand" class="iconbtn" title="Show larger" hidden>Expand</button>
+</header>
+<main>
+  <div id="demo" class="demo" hidden>Preview with sample data. In Claude Desktop, ask Claude for the <b>quick start</b> - this panel then appears in the chat.</div>
+
+  <h2>Your setup</h2>
+  <div class="grid">
+    <label for="model">Camera model</label>
+    <div><select id="model"></select>
+      <div class="hint">Spreadsheet cameras: 3800 &middot; 3900 &middot; 6900 Controller &middot; 8900 &middot; L38</div></div>
+    <span></span>
+
+    <label>Project folder</label>
+    <div class="path empty" id="project">not chosen</div>
+    <button id="browse">Browse&hellip;</button>
+
+    <div class="browser" id="browser" hidden>
+      <div class="bar">
+        <button id="up" title="Up one folder">&uarr; Up</button>
+        <button id="places" title="Starting places">Places</button>
+        <div class="where" id="where"></div>
+      </div>
+      <ul id="folders"></ul>
+      <div class="foot">
+        <span class="info" id="hereInfo"></span>
+        <button id="closeBrowser">Cancel</button>
+        <button id="useFolder" class="primary">Use this folder</button>
+      </div>
+    </div>
+
+    <label for="job">Job</label>
+    <select id="job"></select>
+    <span></span>
+
+    <label for="images">Test images</label>
+    <select id="images"></select>
+    <span></span>
+  </div>
+
+  <h2>Checks</h2>
+  <ul class="checks" id="checks"><li class="todo"><span class="icon">&bull;</span><span>Checking this PC&hellip;</span><span></span></li></ul>
+
+  <div class="actions">
+    <button id="ready" class="primary">Get everything ready</button>
+    <button id="recheck">Check again</button>
+    <button id="startWork">Start working &rarr;</button>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <pre id="log" class="log"></pre>
+</main>
+<script>
+(function () {
+  "use strict";
+  var pending = {}, nextId = 1, hostOk = false, busy = false, state = null, host = {}, browsePath = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---- MCP Apps bridge: JSON-RPC 2.0 over postMessage with the Claude app ----
+  function post(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params, timeoutMs) {
+    var id = nextId++;
+    post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+      setTimeout(function () { if (pending[id]) { delete pending[id]; reject(new Error("No answer to " + method)); } }, timeoutMs || 15000);
+    });
+  }
+  function notify(method, params) { post({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  window.addEventListener("message", function (ev) {
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && !m.method) {
+      var p = pending[m.id];
+      if (!p) return;
+      delete pending[m.id];
+      if (m.error) p.reject(new Error(m.error.message || "error")); else p.resolve(m.result);
+      return;
+    }
+    switch (m.method) {
+      case "ui/notifications/tool-result": render(m.params); break;
+      case "ui/notifications/host-context-changed": applyContext(m.params); break;
+      case "ui/resource-teardown": if (m.id !== undefined) post({ jsonrpc: "2.0", id: m.id, result: {} }); break;
+      default: if (m.id !== undefined && m.method) post({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Not supported: " + m.method } });
+    }
+  });
+  function applyContext(ctx) {
+    if (!ctx) return;
+    for (var k in ctx) host[k] = ctx[k];
+    if (ctx.theme) document.documentElement.setAttribute("data-theme", ctx.theme === "dark" ? "dark" : "light");
+    var modes = host.availableDisplayModes || [];
+    $("expand").hidden = !(hostOk && modes.indexOf("fullscreen") >= 0);
+    $("expand").textContent = host.displayMode === "fullscreen" ? "Back to chat" : "Expand";
+  }
+  function sizeChanged() {
+    if (hostOk) notify("ui/notifications/size-changed", { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.documentElement.scrollHeight) });
+  }
+
+  // ---- calling the connector's tools through the Claude app ----
+  function callTool(name, args) {
+    return request("tools/call", { name: name, arguments: args || {} }, 15 * 60 * 1000).then(function (r) {
+      var sc = r && r.structuredContent;
+      if (sc && sc.task && sc.task.running) {
+        setStatus("Still working: " + (sc.task.step || "") + " (" + sc.task.seconds + " s)", true);
+        return callTool("wait_for_task", { task_id: sc.task.id, wait_seconds: 40 });
+      }
+      return r;
+    });
+  }
+  function textOf(r) { return ((r && r.content) || []).filter(function (c) { return c.type === "text"; }).map(function (c) { return c.text; }).join("\n"); }
+  function preview() { setStatus("This is a preview - in Claude Desktop the buttons work.", false); return Promise.resolve(); }
+  function run(label, args) {
+    if (busy) return Promise.resolve();
+    if (!hostOk) return preview();
+    setBusy(true); setStatus(label, true);
+    return callTool("quick_start", args).then(function (r) {
+      setBusy(false);
+      var sc = r && r.structuredContent;
+      if (sc && sc.checks) render(r);
+      showLog((sc && sc.message) || (r && r.isError ? textOf(r) : ""));
+      setStatus(r && r.isError ? "Stopped - see the details below." : "Done.", false);
+      return r;
+    }, function (e) { setBusy(false); setStatus("Could not reach the connector: " + e.message, false); });
+  }
+
+  // ---- rendering ----
+  var ICON = { ok: "\u2713", warn: "!", fail: "\u2715", todo: "\u2022" };
+  var ACTION = {
+    start_vision_suite: ["Start", function () { return run("Starting Vision Suite\u2026", { action: "start_vision_suite" }); }],
+    start_emulator: ["Start emulator", function () { return run("Starting the " + $("model").value + " emulator\u2026", { action: "start_emulator", emulator_model: $("model").value }); }],
+    connect: ["Connect", function () { return run("Connecting the spreadsheet editor\u2026", { action: "connect" }); }],
+    open_job: ["Open", function () { return run("Opening the job in Vision Suite\u2026", { action: "open_job" }); }],
+    stop_leftover_emulators: ["Stop them", function () { return run("Stopping leftover emulators\u2026", { action: "stop_leftover_emulators" }); }],
+    choose_project: ["Browse\u2026", function () { openBrowser(); }],
+    choose_job: ["Browse\u2026", function () { openBrowser(); }],
+    choose_images: ["Browse\u2026", function () { openBrowser(); }]
+  };
+  function seriesOf(model) {
+    var m = /^ISL38/.test(model) ? "L38" : (model.match(/^IS(\d\d)/) || [])[1];
+    return m === "L38" ? "In-Sight L38" : m === "69" ? "In-Sight 6900 Controller" : m ? "In-Sight " + m + "00" : "Other";
+  }
+  function fillSelect(sel, items, current, emptyText) {
+    sel.innerHTML = "";
+    if (!items || items.length === 0) { var o = document.createElement("option"); o.value = ""; o.textContent = emptyText; sel.appendChild(o); sel.value = ""; return; }
+    items.forEach(function (it) { var o = document.createElement("option"); o.value = it.path; o.textContent = it.label + (it.count ? "  (" + it.count + " images)" : ""); sel.appendChild(o); });
+    if (current) sel.value = current;
+  }
+  function render(result) {
+    var sc = result && result.structuredContent;
+    if (!sc || !sc.checks) return;
+    state = sc;
+    var b = $("badge");
+    b.textContent = sc.ready ? "Ready" : "Not ready yet";
+    b.className = "badge " + (sc.ready ? "ready" : "notready");
+    var c = sc.choices || {};
+    var sel = $("model"), groups = {};
+    sel.innerHTML = "";
+    (sc.models || []).forEach(function (m) { var g = seriesOf(m); (groups[g] = groups[g] || []).push(m); });
+    Object.keys(groups).forEach(function (g) {
+      var og = document.createElement("optgroup"); og.label = g;
+      groups[g].forEach(function (m) { var o = document.createElement("option"); o.value = m; o.textContent = m; og.appendChild(o); });
+      sel.appendChild(og);
+    });
+    if (c.emulatorModel) sel.value = c.emulatorModel;
+    var pr = $("project");
+    if (c.projectFolder) { pr.textContent = c.projectFolder; pr.title = c.projectFolder; pr.className = "path"; }
+    else { pr.textContent = "not chosen"; pr.title = ""; pr.className = "path empty"; }
+    var jobs = [{ path: "new", label: "New job \u2013 built from scratch" }].concat(sc.jobs || []);
+    fillSelect($("job"), jobs, c.newJob ? "new" : c.jobFile, "");
+    fillSelect($("images"), sc.imageFolders, c.imageFolder, c.projectFolder ? "no images in the project folder" : "choose the project folder first");
+
+    var ul = $("checks");
+    ul.innerHTML = "";
+    sc.checks.forEach(function (ch) {
+      var li = document.createElement("li"); li.className = ch.state;
+      var icon = document.createElement("span"); icon.className = "icon"; icon.textContent = ICON[ch.state] || "\u2022";
+      var body = document.createElement("div");
+      var label = document.createElement("div"); label.className = "label"; label.textContent = ch.label; body.appendChild(label);
+      if (ch.detail) { var d = document.createElement("div"); d.className = "detail"; d.textContent = ch.detail; body.appendChild(d); }
+      if (ch.state !== "ok" && ch.fix) { var f = document.createElement("div"); f.className = "fix"; f.textContent = ch.fix; body.appendChild(f); }
+      var act = document.createElement("span");
+      var a = ch.action && ACTION[ch.action];
+      if (a) { var btn = document.createElement("button"); btn.textContent = a[0]; btn.onclick = a[1]; btn.disabled = busy; act.appendChild(btn); }
+      li.appendChild(icon); li.appendChild(body); li.appendChild(act);
+      ul.appendChild(li);
+    });
+    sizeChanged();
+  }
+  function setBusy(on) {
+    busy = on;
+    Array.prototype.forEach.call(document.querySelectorAll("main button, main select"), function (el) { el.disabled = on; });
+  }
+  function setStatus(text, spinning) { var s = $("status"); s.textContent = text || ""; s.className = "status" + (spinning ? " busy" : ""); }
+  function showLog(text) { var l = $("log"); l.textContent = text || ""; l.style.display = text ? "block" : "none"; sizeChanged(); }
+
+  // ---- in-chat folder browser (no separate window) ----
+  function openBrowser() {
+    if (!hostOk) return preview();
+    $("browser").hidden = false;
+    var start = state && state.choices && state.choices.projectFolder;
+    browse(start ? parentOf(start) : null);
+  }
+  function parentOf(p) { var i = p.replace(/[\\\/]+$/, "").lastIndexOf("\\"); return i > 2 ? p.substring(0, i) : p; }
+  function browse(path) {
+    var ul = $("folders");
+    ul.innerHTML = "<li><span class='fname'>Loading\u2026</span></li>";
+    sizeChanged();
+    return request("tools/call", { name: "browse_folders", arguments: path ? { path: path } : {} }, 60000).then(function (r) {
+      var sc = (r && r.structuredContent) || {};
+      if (r && r.isError) { ul.innerHTML = ""; var li0 = document.createElement("li"); li0.textContent = textOf(r); ul.appendChild(li0); return; }
+      browsePath = sc.path || null;
+      $("where").textContent = browsePath || "Starting places";
+      $("where").title = browsePath || "";
+      $("up").disabled = !sc.parent;
+      $("up").onclick = function () { browse(sc.parent); };
+      $("useFolder").disabled = !browsePath;
+      var here = sc.here;
+      $("hereInfo").textContent = browsePath ? (here ? "Inside: " + here.jobs + " job(s), " + here.images + " image(s)" : "") : "Pick a starting place";
+      ul.innerHTML = "";
+      (sc.folders || []).forEach(function (f) {
+        var li = document.createElement("li");
+        var name = document.createElement("span"); name.className = "fname"; name.textContent = "\uD83D\uDCC1 " + f.name;
+        var cnt = document.createElement("span"); cnt.className = "count";
+        if (f.jobs || f.images) cnt.innerHTML = (f.jobs ? "<b>" + f.jobs + " job" + (f.jobs > 1 ? "s" : "") + "</b> " : "") + (f.images ? f.images + " images" : "");
+        li.appendChild(name); li.appendChild(cnt);
+        li.onclick = function () { browse(f.path); };
+        ul.appendChild(li);
+      });
+      if (!(sc.folders || []).length) ul.innerHTML = "<li><span class='fname' style='color:var(--muted)'>No sub-folders</span></li>";
+      sizeChanged();
+    }, function (e) { ul.innerHTML = ""; var li = document.createElement("li"); li.textContent = "Could not list folders: " + e.message; ul.appendChild(li); });
+  }
+  $("browse").addEventListener("click", openBrowser);
+  $("places").addEventListener("click", function () { browse(null); });
+  $("closeBrowser").addEventListener("click", function () { $("browser").hidden = true; sizeChanged(); });
+  $("useFolder").addEventListener("click", function () {
+    if (!browsePath) return;
+    $("browser").hidden = true;
+    run("Using " + browsePath + "\u2026", { action: "check", project_folder: browsePath });
+  });
+
+  $("model").addEventListener("change", function () { run("Saving the camera model\u2026", { action: "remember", emulator_model: $("model").value }); });
+  $("job").addEventListener("change", function () { if ($("job").value) run("Saving the job choice\u2026", { action: "remember", job_file: $("job").value }); });
+  $("images").addEventListener("change", function () { if ($("images").value) run("Saving the image folder\u2026", { action: "remember", image_folder: $("images").value }); });
+  $("recheck").addEventListener("click", function () { run("Checking\u2026", { action: "check" }); });
+  $("ready").addEventListener("click", function () { run("Getting everything ready - please don't touch Vision Suite\u2026", { action: "ready", emulator_model: $("model").value }); });
+  $("expand").addEventListener("click", function () {
+    request("ui/request-display-mode", { mode: host.displayMode === "fullscreen" ? "inline" : "fullscreen" }).then(function (r) {
+      if (r && r.mode) { host.displayMode = r.mode; applyContext({}); }
+    }, function () {});
+  });
+  $("startWork").addEventListener("click", function () {
+    var c = (state && state.choices) || {};
+    var text = "Quick start is done (" + (state && state.ready ? "everything is ready" : "some checks still need attention") + "). " +
+      "Camera model " + (c.emulatorModel || "?") + ", In-Sight " + (c.emulatorVersion || "26.2") +
+      (c.projectFolder ? ", project folder " + c.projectFolder : "") + (c.newJob ? ", a NEW job built from scratch" : c.jobFile ? ", job " + c.jobFile : "") +
+      (c.imageFolder ? ", test images " + c.imageFolder : "") +
+      ". What would you like to build or check?";
+    if (!hostOk) return preview();
+    request("ui/message", { role: "user", content: [{ type: "text", text: text }] }).then(function () { setStatus("Sent to the chat.", false); },
+      function () { setStatus("Type in the chat to continue.", false); });
+  });
+
+  // ---- start ----
+  var SAMPLE = { structuredContent: { ready: true,
+    choices: { emulatorModel: "IS3812M", emulatorVersion: "26.2.0", projectFolder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check",
+               jobFile: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\Demo-Ring-Check.jobx", imageFolder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\images" },
+    jobs: [{ path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\Demo-Ring-Check.jobx", label: "Demo-Ring-Check.jobx" }],
+    imageFolders: [{ path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\images", label: "images", count: 4 }],
+    models: ["IS3801M","IS3805M","IS3812M","IS3816M","IS3905M","IS3916M","IS6900X-2","IS8902M","IS8912M","ISL38-50"],
+    checks: [
+      { label: "In-Sight Vision Suite installed", state: "ok", detail: "version 3.1.0.0" },
+      { label: "In-Sight 26.2 spreadsheet editor installed", state: "ok", detail: "26.2.0" },
+      { label: "In-Sight 26.2 emulator installed", state: "ok", detail: "26.2.0" },
+      { label: "Vision Suite running", state: "ok" },
+      { label: "Emulator running (IS3812M, 26.2)", state: "ok", detail: "IS3812M (In-Sight 26.2.0, 4096x3000 sensor)" },
+      { label: "Spreadsheet editor connected", state: "ok", detail: "Demo-Ring-Check@MY-PC" },
+      { label: "Editor in use is 26.2", state: "ok", detail: "In-Sight 26.2.0" },
+      { label: "Offline (editing allowed)", state: "ok", detail: "Offline" },
+      { label: "No Vision Suite message waiting", state: "ok" },
+      { label: "Project folder", state: "ok", detail: "Accounts/Demo-Ring-Check: 1 job(s), 4 image(s) in 1 folder(s)" },
+      { label: "Job", state: "ok", detail: "Accounts/Demo-Ring-Check/Demo-Ring-Check.jobx (open in Vision Suite)" },
+      { label: "Test images", state: "ok", detail: "Accounts/Demo-Ring-Check/images: 4 image(s), 4096x3000 (matches the IS3812M sensor)" }
+    ] } };
+  function demo() { $("demo").hidden = /screenshot/.test(location.hash); render(SAMPLE); setStatus("", false); }
+
+  if (window.parent === window) demo();
+  else {
+    request("ui/initialize", { appInfo: { name: "isvs-quick-start", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }, protocolVersion: "2026-01-26" }, 4000)
+      .then(function (r) {
+        hostOk = true;
+        applyContext((r && r.hostContext) || {});
+        notify("ui/notifications/initialized", {});
+        sizeChanged();
+        setTimeout(function () { if (!state) run("Checking this PC\u2026", { action: "check" }); }, 1500);
+      }, function () { demo(); });
+  }
+  if (window.ResizeObserver) new ResizeObserver(sizeChanged).observe(document.body);
+})();
+</script>
+</body>
+</html>

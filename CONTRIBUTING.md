@@ -1,0 +1,87 @@
+# Contributing
+
+Thanks for helping improve the connector. Changes go through pull requests to `main`.
+
+## Build
+
+```powershell
+.\build.ps1          # writes bin\isvs-mcp.exe (C# 5 / .NET Framework 4.8, compiler built into Windows)
+```
+
+No Visual Studio, SDK or package manager is needed. Keep it that way: no NuGet packages, and only APIs that ship with
+.NET Framework 4.8. The compiler is C# 5, so there's no string interpolation (`$"..."`), `?.`, `nameof` or
+expression-bodied members.
+
+If the build says the exe is in use, Claude is running it: quit Claude Desktop from the tray, or build elsewhere with
+`.\build.ps1 -OutDir <folder>`.
+
+## Try your change
+
+1. **Format regression**: `bin\isvs-mcp.exe --selftest` must report `0 failed`.
+2. **One tool**:
+
+   ```powershell
+   bin\isvs-mcp.exe --call <tool> '{"...": "..."}'
+   bin\isvs-mcp.exe --call <tool> @args.json
+   ```
+
+   This runs a tool from the command line and waits for long work. Set `ISVS_MCP_SAVE_IMAGES=<folder>` to keep the
+   images it returns.
+3. **End to end**: build and run the demo (`examples/demo-ring-check`) and check the job report. Use a scratch project
+   folder, never a customer's job.
+4. **In Claude Desktop**:
+   1. Run `install.cmd`.
+   2. Restart Claude Desktop.
+   3. Type *quick start*.
+
+   For quick UI iterations, open `ui/quick-start.html` in a browser; it shows sample data.
+
+## Where things are
+
+See [docs/architecture.md](docs/architecture.md). In short:
+
+| Path | Contents |
+|---|---|
+| `src/McpServer.cs` | the MCP protocol (stdio, tools, resources, prompts, progress) |
+| `src/Toolbox*.cs` | the tools |
+| `src/Setup.cs` | quick start: checks, starting Vision Suite and the emulator |
+| `src/JobLayout.cs` | the layout template |
+| `src/VisionSuiteUi.cs`, `src/VisionSuiteImport.cs` | driving Vision Suite (UI Automation) |
+| `src/Formula.cs` | In-Sight formula and naming rules (validation) |
+| `src/JobDocument.cs`, `src/JobPackage.cs` | job report and package |
+| `ui/*.html` | the in-chat panels (MCP Apps), embedded into the exe at build time |
+| `docs/*.md` | guides; `spreadsheet-primer.md` and `design-files.md` are also served to Claude as resources |
+
+## Ground rules
+
+- **Never write, edit or sign `.jobx` files.** Only Vision Suite writes jobs. Don't add code that extracts keys or
+  forges signatures.
+- **Automate like a person.** Click the same buttons and menus. Back up before changing anything, and reset to a clean
+  job on failure.
+- **Keep UI Automation fast.** Never search the whole window with `TreeScope.Descendants`, because the cell grid has
+  ~15,600 elements. Add a route to `VisionSuiteUi.Routes` instead.
+- **Report speed.** Jobs built by the connector always name `Speed_TotalMs`, and tools that run jobs report it.
+- **No customer data in the repository.** That means images, jobs, account names and screenshots of real parts. The
+  demo uses synthetic images; regenerate them with `examples/demo-ring-check/make_images.py`.
+- **Write for people.** Tool descriptions, messages and docs should be plain English that an application engineer can
+  follow without reading code.
+
+## Pull requests
+
+- One topic per pull request. Describe what changed, why, and how you tested it, e.g. *selftest ok, demo built and
+  run*.
+- Update the docs and `CHANGELOG.md` when behaviour changes.
+- Screenshots in `docs/images` come from the demo. Re-capture them with `scripts/capture-html.ps1` and
+  `isvs-mcp.exe --vs capture`.
+
+## Releases
+
+1. Bump `ServerVersion` in `src/Toolbox.cs`.
+2. Update `CHANGELOG.md`.
+3. Run `scripts\package.ps1`. It writes `dist\insight-vision-suite-<version>.mcpb` (Claude Desktop extension) and
+   `dist\insight-vision-suite-mcp-<version>-windows.zip` (program + `install.cmd`).
+4. Create a GitHub release and attach both files:
+
+   ```
+   gh release create v<version> dist\* --title "v<version>" --notes-file <notes>
+   ```

@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "insight-vision-suite",
+  "display_name": "In-Sight Vision Suite",
+  "version": "0.0.0",
+  "description": "Build, test and document Cognex In-Sight spreadsheet jobs with Claude, in In-Sight Vision Suite on this PC.",
+  "long_description": "Claude studies your images, designs the inspection with standard Cognex In-Sight functions, builds the job inside In-Sight Vision Suite (which signs it), runs it on your test images and writes a job report. Starts Vision Suite and the In-Sight 26.2 emulator for you. Windows only; needs In-Sight Vision Suite with the In-Sight 26.2 editor and emulator. Everything runs locally.",
+  "author": { "name": "Franco Presta" },
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/isvs-mcp.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/isvs-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "quick_start", "description": "Check this PC and get Vision Suite, the 26.2 emulator and the project folder ready (in-chat panel)." },
+    { "name": "import_to_vision_suite", "description": "Build a Claude-designed job in Vision Suite, check it on the image and save it signed." },
+    { "name": "vision_suite_run_images", "description": "Run the job on every test image: PASS/FAIL, results and total inspection time." },
+    { "name": "document_job", "description": "Job report and package: overview, results, speed, screenshots, design file, .zip." },
+    { "name": "preview_sheet", "description": "Picture of a designed spreadsheet before it is built." },
+    { "name": "analyze_image", "description": "Measure parts in the customer's images to choose regions and thresholds." }
+  ],
+  "tools_generated": true,
+  "prompts_generated": true,
+  "keywords": ["cognex", "in-sight", "machine vision", "vision suite", "spreadsheet"],
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

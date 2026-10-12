@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+
+namespace IsvsMcp
+{
+    /// <summary>
+    /// Everything about one job in one place, next to the job:
+    ///
+    ///   &lt;job folder&gt;\Claude-Docs\&lt;Job&gt;\
+    ///       &lt;Job&gt;.html              the report: overview, results and speed per test image, step-by-step
+    ///                                walkthrough, settings, Cognex functions, screenshots, maintenance
+    ///       &lt;Job&gt;-sheet.png         picture of the spreadsheet layout
+    ///       &lt;Job&gt;.design.json       the design (layout template) the job was built from - re-import or adapt it
+    ///       screenshots\*.png        the job running on each test image
+    ///       runs.json                named results per test image
+    ///       &lt;Job&gt;-package.zip       all of the above plus the signed .jobx, to download or e-mail
+    ///
+    /// The design is also kept in &lt;job folder&gt;\Claude-Designs\ so it can be reused for the next job.
+    /// </summary>
+    public static class JobPackage
+    {
+        public static string Folder(string jobPath)
+        {
+            return Path.Combine(Path.GetDirectoryName(jobPath), "Claude-Docs", Path.GetFileNameWithoutExtension(jobPath));
+        }
+
+        public static string DesignPath(string jobPath)
+        {
+            return Path.Combine(Path.GetDirectoryName(jobPath), "Claude-Designs", Path.GetFileNameWithoutExtension(jobPath) + ".design.json");
+        }
+
+        /// <summary>Keeps the design a job was built from (the import request, layout and all).</summary>
+        public static string SaveDesign(string jobPath, JsonObject design)
+        {
+            var copy = new JsonObject();
+            copy["about_this_file"] = "Design of " + Path.GetFileName(jobPath) + ", saved by the In-Sight Vision Suite connector for Claude on " +
+                                      DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ". Re-build it with import_to_vision_suite spec_file=<this file>, or ask Claude to adapt it.";
+            foreach (var kv in design)
+                if (kv.Key != "spec_file" && kv.Key != "dry_run" && kv.Key != "about_this_file") copy[kv.Key] = kv.Value;
+            var path = DesignPath(jobPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, Json.Write(copy, true), new UTF8Encoding(false));
+            return path;
+        }
+
+        /// <summary>A small edit of an existing job (start_from='open'): its cells replace the same addresses in the
+        /// saved design's hand-placed cells, so the design keeps rebuilding the job as it is now.</summary>
+        public static string MergePatch(string jobPath, JsonObject patch)
+        {
+            var path = DesignPath(jobPath);
+            if (!File.Exists(path)) return SaveDesign(jobPath, patch);
+            var design = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject ?? new JsonObject();
+            var add = (patch.Arr("cells") ?? new List<object>()).OfType<JsonObject>().ToList();
+            var addrs = new HashSet<string>(add.Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
+            var cells = (design.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Where(c => !addrs.Contains(CellAddr.Normalize(c.Str("cell")))).Cast<object>().ToList();
+            cells.AddRange(add.Cast<object>());
+            design["cells"] = cells;
+            var log = design.Arr("edits") ?? new List<object>();
+            log.Add(Json.Obj("at", DateTime.Now.ToString("s"), "cells", string.Join(",", addrs.ToArray())));
+            design["edits"] = log;
+            return SaveDesign(jobPath, design);
+        }
+
+        /// <summary>Forgets earlier test-image results (the job was rebuilt, so they no longer apply).</summary>
+        public static void ClearRuns(string jobPath)
+        {
+            var dir = Folder(jobPath);
+            try
+            {
+                var runs = Path.Combine(dir, "runs.json");
+                if (File.Exists(runs)) File.Delete(runs);
+                var shots = Path.Combine(dir, "screenshots");
+                if (Directory.Exists(shots)) foreach (var f in Directory.GetFiles(shots, "*.png")) File.Delete(f);
+            }
+            catch (Exception ex) { Log.Write("Could not clear old runs: " + ex.Message); }
+        }
+
+        /// <summary>Stores one test image's named results and screenshot.</summary>
+        public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng)
+        {
+            var dir = Folder(jobPath);
+            Directory.CreateDirectory(Path.Combine(dir, "screenshots"));
+            var safe = string.Concat(image.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+            string shot = null;
+            if (screenshotPng != null && screenshotPng.Length > 1000)
+            {
+                shot = Path.Combine(dir, "screenshots", safe + ".png");
+                File.WriteAllBytes(shot, screenshotPng);
+            }
+            var runsPath = Path.Combine(dir, "runs.json");
+            var all = File.Exists(runsPath) ? Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject() : new JsonObject();
+            var entry = new JsonObject();
+            foreach (var kv in results) entry[kv.Key] = kv.Value;
+            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + safe + ".png");
+            File.WriteAllText(runsPath, Json.Write(all, true), new UTF8Encoding(false));
+        }
+
+        public static List<JobDocument.ImageRun> LoadRuns(string jobPath)
+        {
+            var list = new List<JobDocument.ImageRun>();
+            var dir = Folder(jobPath);
+            var runsPath = Path.Combine(dir, "runs.json");
+            if (!File.Exists(runsPath)) return list;
+            var all = Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject;
+            if (all == null) return list;
+            foreach (var kv in all)
+            {
+                var o = kv.Value as JsonObject;
+                if (o == null) continue;
+                var run = new JobDocument.ImageRun { Name = kv.Key };
+                var res = o.Obj("results");
+                if (res != null) foreach (var r in res) run.Results[r.Key] = Json.AsString(r.Value);
+                var shot = o.Str("screenshot");
+                if (shot != null) run.ScreenshotPath = Path.Combine(dir, shot.Replace('/', '\\'));
+                list.Add(run);
+            }
+            return list;
+        }
+
+        /// <summary>Builds (or refreshes) the package. Text fields fall back to the design's "about"/"maintenance".</summary>
+        public static JsonObject Build(Toolbox tb, string jobPath, string title, string summary, string maintenance)
+        {
+            var name = Path.GetFileNameWithoutExtension(jobPath);
+            var dir = Folder(jobPath);
+            Directory.CreateDirectory(dir);
+            JsonObject design = null;
+            var designPath = DesignPath(jobPath);
+            if (File.Exists(designPath)) { try { design = Json.Parse(File.ReadAllText(designPath, Encoding.UTF8)) as JsonObject; } catch (Exception) { } }
+            var layout = design == null ? null : design.Obj("layout");
+            title = title ?? (design == null ? null : design.Str("title")) ?? (layout == null ? null : layout.Str("title")) ?? name;
+            summary = summary ?? (design == null ? null : design.Str("about")) ??
+                      "This In-Sight spreadsheet job was designed by Claude and built in In-Sight Vision Suite, which also saved and signed it. " +
+                      "Every tool in it is a standard Cognex In-Sight function. The sections below explain what each part of the sheet does, which settings " +
+                      "are safe to change, what the job reports and how fast it runs.";
+            maintenance = maintenance ?? (design == null ? null : design.Str("maintenance")) ??
+                          "- Change settings only in the yellow boxes of STEP 1; they are named Setting_* so they can also be set from an HMI or PLC.\n" +
+                          "- After changing the part, lighting or camera position, run the test images again (ask Claude: run the job on the test images) and compare the results and times with this report.\n" +
+                          "- Keep this package with the job: the design file rebuilds the job from scratch if it is ever lost.";
+            var legend = design == null ? null : design.Str("legend");
+
+            // picture of the sheet
+            var sheetPng = Path.Combine(dir, name + "-sheet.png");
+            int lastRow = 60;
+            try
+            {
+                var a = JobArchive.Load(jobPath);
+                Sheet sh;
+                if (!a.Sheets.TryGetValue("Inspection", out sh)) sh = a.Sheets.Values.First();
+                // show the top of the sheet (title, settings, results, steps) and the first rows of any table
+                var firstTable = sh.Cells.Where(c => c.Style.Contains("rgba(64,64,64") && c.IsText).Select(c => c.Row).DefaultIfEmpty(55).Min();
+                lastRow = Math.Min(Math.Max(firstTable + 8, 20), 70);
+                File.WriteAllBytes(sheetPng, SheetPreview.Render(sh, 0, lastRow, 0, 23, 2000));
+            }
+            catch (Exception ex) { Log.Write("Sheet picture failed: " + ex.Message); sheetPng = null; }
+
+            if (File.Exists(designPath)) File.Copy(designPath, Path.Combine(dir, name + ".design.json"), true);
+            var runs = LoadRuns(jobPath);
+            var html = Path.Combine(dir, name + ".html");
+            JobDocument.Write(jobPath, tb.Cfg.Display(jobPath), html, title, summary, maintenance, runs, f =>
+            {
+                try { return tb.Help.SummaryOf(f); } catch (Exception) { return ""; }
+            }, File.Exists(designPath) ? tb.Cfg.Display(designPath) : null, sheetPng, legend);
+
+            // one file to download: the folder plus the signed job
+            var zip = Path.Combine(dir, name + "-package.zip");
+            var tmp = Path.Combine(Path.GetTempPath(), "isvs-pkg-" + Guid.NewGuid().ToString("N") + ".zip");
+            using (var z = ZipFile.Open(tmp, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(jobPath, Path.GetFileName(jobPath), CompressionLevel.Optimal);
+                foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    if (string.Equals(f, zip, StringComparison.OrdinalIgnoreCase)) continue;
+                    z.CreateEntryFromFile(f, f.Substring(dir.Length + 1).Replace('\\', '/'), CompressionLevel.Optimal);
+                }
+            }
+            if (File.Exists(zip)) File.Delete(zip);
+            File.Move(tmp, zip);
+
+            return Json.Obj("folder", dir, "report", html, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
+        }
+
+        /// <summary>Where a job's package files are (for the in-chat job report panel).</summary>
+        public static JsonObject Paths(string jobPath)
+        {
+            var dir = Folder(jobPath);
+            var name = Path.GetFileNameWithoutExtension(jobPath);
+            return Json.Obj("job", jobPath, "folder", dir, "report", Path.Combine(dir, name + ".html"), "zip", Path.Combine(dir, name + "-package.zip"),
+                            "design", File.Exists(DesignPath(jobPath)) ? DesignPath(jobPath) : null);
+        }
+
+        /// <summary>Text + links for a tool result.</summary>
+        public static ToolResult Describe(Toolbox tb, JsonObject pkg, ToolResult r, bool withPicture)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Job package (open it, or download the .zip):");
+            sb.AppendLine("  Report:  " + Json.AsString(pkg["report"]));
+            if (pkg["sheet"] != null) sb.AppendLine("  Sheet picture:  " + Json.AsString(pkg["sheet"]));
+            if (pkg["design"] != null) sb.AppendLine("  Design (layout template, reusable):  " + Json.AsString(pkg["design"]));
+            sb.AppendLine("  Everything incl. the signed job (.zip):  " + Json.AsString(pkg["zip"]));
+            sb.AppendLine("  Folder:  " + Json.AsString(pkg["folder"]) + "   (" + Json.AsInt(pkg["runs"]) + " test image(s) in the report)");
+            sb.Append("Offer to open the report (open_path) or send these files to the user if your app can attach files.");
+            r.Text(sb.ToString());
+            var job = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Json.AsString(pkg["folder"]))), Path.GetFileName(Json.AsString(pkg["folder"])) + ".jobx");
+            var st = r.Structured ?? new JsonObject();
+            foreach (var kv in Paths(job)) st[kv.Key] = kv.Value;
+            r.Structured = st;
+            r.FileLink(Json.AsString(pkg["report"]), "Job report (HTML, opens in any browser)");
+            r.FileLink(Json.AsString(pkg["zip"]), "Job package: report, design, screenshots and the signed .jobx");
+            if (withPicture && pkg["sheet"] != null && File.Exists(Json.AsString(pkg["sheet"])))
+                r.Image(File.ReadAllBytes(Json.AsString(pkg["sheet"])), "image/png");
+            return r;
+        }
+    }
+}

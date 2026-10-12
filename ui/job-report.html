@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In-Sight Job Report</title>
+<style>
+  :root { --bg: #ffffff; --fg: #1e1e1e; --muted: #5f6368; --line: #e4e4e4; --card: #f6f6f6; --accent: #ffcc00; --charcoal: #1e1e1e;
+          --btn2: #ffffff; --btn2-fg: #1e1e1e; --focus: #0b63ce; --fail: #c62828; }
+  :root[data-theme="dark"] { --bg: #1d1d1d; --fg: #ececec; --muted: #a9a9a9; --line: #393939; --card: #262626; --btn2: #2b2b2b; --btn2-fg: #ececec; --focus: #7db2ff; --fail: #ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body { font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+  .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; background: var(--charcoal); border-bottom: 4px solid var(--accent); }
+  .top h1 { margin: 0; font-size: 14px; color: var(--accent); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top h1 span { color: #fff; font-weight: 400; }
+  button { font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 6px; border: 1px solid #555; background: #2c2c2c; color: #eee; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: #999; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { padding: 14px 16px; color: var(--muted); }
+  .msg.err { color: var(--fail); white-space: pre-wrap; }
+  .msg.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #frame { max-height: 680px; overflow: auto; border-bottom: 1px solid var(--line); background: #fff; }
+  body.full #frame { max-height: none; }
+  pre.text { white-space: pre-wrap; margin: 0; padding: 12px 14px; font-size: 12.5px; background: var(--card); max-height: 360px; overflow: auto; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1 id="title">Job report <span>&middot; In-Sight Vision Suite</span></h1>
+  <button id="open" disabled title="Open the report in your browser">Open in browser</button>
+  <button id="files" disabled title="Show the package (.zip, design, screenshots) in File Explorer">Show files</button>
+  <button id="refresh" disabled title="Rebuild the report from the job">Refresh</button>
+  <button id="expand" hidden>Expand</button>
+</div>
+<div id="msg" class="msg busy">Waiting for the job&hellip;</div>
+<div id="frame" hidden></div>
+<pre id="text" class="text" hidden></pre>
+<script>
+(function () {
+  "use strict";
+  var pending = {}, nextId = 1, hostOk = false, host = {}, current = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function post(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params, timeoutMs) {
+    var id = nextId++;
+    post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+      setTimeout(function () { if (pending[id]) { delete pending[id]; reject(new Error("No answer to " + method)); } }, timeoutMs || 15000);
+    });
+  }
+  function notify(method, params) { post({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  window.addEventListener("message", function (ev) {
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && !m.method) {
+      var p = pending[m.id];
+      if (!p) return;
+      delete pending[m.id];
+      if (m.error) p.reject(new Error(m.error.message || "error")); else p.resolve(m.result);
+      return;
+    }
+    switch (m.method) {
+      case "ui/notifications/tool-result": handleResult(m.params); break;
+      case "ui/notifications/host-context-changed": applyContext(m.params); break;
+      case "ui/resource-teardown": if (m.id !== undefined) post({ jsonrpc: "2.0", id: m.id, result: {} }); break;
+      default: if (m.id !== undefined && m.method) post({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Not supported: " + m.method } });
+    }
+  });
+  function applyContext(ctx) {
+    if (!ctx) return;
+    for (var k in ctx) host[k] = ctx[k];
+    if (ctx.theme) document.documentElement.setAttribute("data-theme", ctx.theme === "dark" ? "dark" : "light");
+    var modes = host.availableDisplayModes || [];
+    $("expand").hidden = !(hostOk && modes.indexOf("fullscreen") >= 0);
+    $("expand").textContent = host.displayMode === "fullscreen" ? "Back to chat" : "Expand";
+    document.body.className = host.displayMode === "fullscreen" ? "full" : "";
+  }
+  function sizeChanged() { if (hostOk) notify("ui/notifications/size-changed", { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.documentElement.scrollHeight) }); }
+  function textOf(r) { return ((r && r.content) || []).filter(function (c) { return c.type === "text"; }).map(function (c) { return c.text; }).join("\n"); }
+  function say(text, cls) { var m = $("msg"); m.hidden = !text; m.textContent = text || ""; m.className = "msg" + (cls ? " " + cls : ""); sizeChanged(); }
+
+  // A long Vision Suite job hands back a task id: keep waiting for it here.
+  function handleResult(r) {
+    var sc = r && r.structuredContent;
+    if (sc && sc.task && sc.task.running) {
+      say("Vision Suite is working: " + (sc.task.step || "") + " (" + sc.task.seconds + " s). Please don't touch it.", "busy");
+      request("tools/call", { name: "wait_for_task", arguments: { task_id: sc.task.id, wait_seconds: 40 } }, 120000).then(handleResult,
+        function (e) { say("Lost track of the task: " + e.message, "err"); });
+      return;
+    }
+    if (sc && sc.job) { current = sc; loadReport(sc.job); }
+    else {
+      say(r && r.isError ? "The tool stopped:" : "", r && r.isError ? "err" : "");
+      var t = $("text"); t.textContent = textOf(r); t.hidden = !t.textContent;
+      sizeChanged();
+    }
+  }
+
+  function loadReport(job) {
+    say("Loading the job report…", "busy");
+    request("tools/call", { name: "job_report_view", arguments: { job: job } }, 120000).then(function (r) {
+      var sc = r && r.structuredContent;
+      if (!sc || !sc.html) { say(textOf(r) || "No report.", "err"); return; }
+      current = sc;
+      showHtml(sc.html);
+      $("title").innerHTML = "";
+      $("title").appendChild(document.createTextNode(sc.title || "Job report"));
+      var s = document.createElement("span"); s.textContent = " · job report"; $("title").appendChild(s);
+      ["open", "files", "refresh"].forEach(function (id) { $(id).disabled = false; });
+      say("");
+    }, function (e) { say("Could not load the report: " + e.message, "err"); });
+  }
+
+  // The report is the connector's own page: shown in a shadow root so its styles stay inside the card.
+  function showHtml(html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var css = Array.prototype.map.call(doc.querySelectorAll("style"), function (s) { return s.textContent; }).join("\n")
+      .replace(/:root/g, ":host").replace(/(^|[}\s,])body\s*\{/g, "$1.report-body{");
+    var holder = $("frame");
+    holder.hidden = false;
+    var shadow = holder.shadowRoot || holder.attachShadow({ mode: "open" });
+    shadow.innerHTML = "";
+    var style = document.createElement("style"); style.textContent = css + "\n.report-body{display:block}";
+    var body = document.createElement("div"); body.className = "report-body";
+    Array.prototype.forEach.call(doc.body.childNodes, function (n) { body.appendChild(document.importNode(n, true)); });
+    shadow.appendChild(style); shadow.appendChild(body);
+    holder.scrollTop = 0;
+    sizeChanged();
+  }
+
+  $("open").addEventListener("click", function () { if (current && current.report) request("tools/call", { name: "open_path", arguments: { path: current.report } }, 30000); });
+  $("files").addEventListener("click", function () { if (current) request("tools/call", { name: "open_path", arguments: { path: current.zip || current.folder, reveal: true } }, 30000); });
+  $("refresh").addEventListener("click", function () {
+    if (!current || !current.job) return;
+    say("Rebuilding the report…", "busy");
+    request("tools/call", { name: "document_job", arguments: { job: current.job } }, 180000).then(function () { loadReport(current.job); },
+      function (e) { say("Could not rebuild: " + e.message, "err"); });
+  });
+  $("expand").addEventListener("click", function () {
+    request("ui/request-display-mode", { mode: host.displayMode === "fullscreen" ? "inline" : "fullscreen" }).then(function (r) {
+      if (r && r.mode) { host.displayMode = r.mode; applyContext({}); }
+    }, function () {});
+  });
+
+  if (window.parent === window) {
+    say("Preview: in Claude Desktop this card shows the job report of the job Claude just built, ran or documented.", "");
+  } else {
+    request("ui/initialize", { appInfo: { name: "isvs-job-report", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }, protocolVersion: "2026-01-26" }, 4000)
+      .then(function (r) { hostOk = true; applyContext((r && r.hostContext) || {}); notify("ui/notifications/initialized", {}); sizeChanged(); },
+            function () { say("Preview: open this from Claude Desktop.", ""); });
+  }
+  if (window.ResizeObserver) new ResizeObserver(sizeChanged).observe(document.body);
+})();
+</script>
+</body>
+</html>

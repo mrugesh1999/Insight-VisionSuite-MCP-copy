@@ -1,0 +1,101 @@
+# Troubleshooting
+
+Start with the built-in check, in a chat or in a command prompt:
+
+- In Claude, type **quick start**. You get a checklist of what is ready and what isn't, and buttons to fix it.
+- Or run `"%LOCALAPPDATA%\Programs\insight-vision-suite-mcp\isvs-mcp.exe" --doctor` in a command prompt.
+
+## Installing and starting
+
+**Claude doesn't show the In-Sight tools.**
+Quit Claude Desktop completely: right-click the Claude icon in the system tray (next to the clock) and choose Quit.
+Then open it again. Check *Settings > Extensions* (if you installed the `.mcpb`) or *Settings > Developer* (if you
+used `install.cmd`): **insight-vision-suite** should be listed and running.
+
+**The installer says "The connector is running".**
+Claude has the program open. Quit Claude Desktop from the tray, close Claude Code, and run `install.cmd` again.
+
+**Windows SmartScreen warns about `isvs-mcp.exe`.**
+The program isn't code-signed. Choose *More info > Run anyway*, or build it yourself from the source (`build.ps1`,
+which uses the C# compiler that ships with Windows).
+
+**The Quick Start panel doesn't appear in the chat.**
+Claude Desktop shows it. Claude Code and some other apps show the same checklist as text, and everything works the
+same way. If Claude Desktop shows only text, update Claude Desktop.
+
+## Vision Suite and the emulator
+
+**"In-Sight Vision Suite is not installed", or the 26.2 editor or emulator is missing.**
+Install In-Sight Vision Suite 3.1 or later and the In-Sight 26.2 package for Vision Suite (spreadsheet editor and
+emulator) from cognex.com, then run the check again.
+
+**"... cannot run spreadsheet jobs".**
+The In-Sight 2800 series and Advantage cameras are EasyBuilder-only. Choose a 3800, 3900, 6900 Controller, 8900 or L38
+model; it should match the customer's camera.
+
+**"Vision Suite is already running an emulator ..." (another model or version).**
+Save your job. In Vision Suite open *Home*, click the gear (Settings), choose *Emulator*, press *Stop*, then run quick
+start again.
+
+**The emulator started but the spreadsheet doesn't connect.**
+Vision Suite takes a few seconds to list a new emulator. The connector waits up to 90 s and refreshes the device
+list. If a Vision Suite message is open, answer it and run quick start again.
+
+**Vision Suite is "Online".**
+Editing needs Offline. Switch it in Vision Suite (*Sensor > Online/Offline*, or the Online button on the toolbar).
+
+## Building and testing jobs
+
+**"WebException: NotFound" from Vision Suite.**
+Vision Suite rejected a cell; the size of the paste is never the cause. The usual culprits:
+
+- a cell name with a dot
+- `GetJobTimeOutElapsed` used with a range or inside arithmetic
+- text from `If`/`Choose` passed straight into `PlotString`
+
+See [spreadsheet-primer.md](spreadsheet-primer.md). The connector resets Vision Suite to a clean job, and nothing is
+saved.
+
+**"Vision Suite is busy with ... (task ...)".**
+A long operation is still running. Claude collects it with `wait_for_task`. Don't touch Vision Suite until it
+finishes.
+
+**Claude Desktop stops waiting after about a minute.**
+That's expected: long work keeps running in the background and Claude gets a task id to wait on. Ask Claude to keep
+waiting.
+
+**"Verification failed, the job was NOT saved".**
+The job ran on the training image but a check failed: the pattern didn't train, a count was out of range, or a cell
+showed #ERR. Ask Claude to look at the details; nothing changed on disk.
+
+**"Error opening job" when opening a `.jobx`.**
+The file was changed by something other than Vision Suite, so its signature no longer matches. Rebuild it from its
+design: `Claude-Designs/<Job>.design.json`.
+
+**The result text is at the wrong corner of the image.**
+Your Vision Suite shows the image rotated 180°. Set the job's *Image shown rotated 180 deg in Vision Suite?* setting to
+1.
+
+**Screenshots are black or show the wrong part.**
+A minimised Vision Suite window can't be captured, so the connector restores it without stealing focus. If the image
+and the sheet overlap, *Change Split* (Shift+F7) on Vision Suite's image toolbar switches between side-by-side,
+stacked and overlay views. Screenshots work in all three.
+
+## Files and folders
+
+**"... is outside the configured workspace folders".**
+The connector only reads and writes inside the folders you chose. Pick the project folder in quick start (*Browse*):
+it is added automatically. You can also edit `%APPDATA%\ISVS-MCP\config.json`.
+
+**Where are the job report and package?**
+In `Claude-Docs/<Job>/`, next to the job. Ask Claude to *open the job report* or *show the job package*, or use the
+buttons in the job report panel.
+
+## Logs
+
+Claude Desktop writes the connector's log to `mcp-server-insight-vision-suite.log` in its logs folder:
+
+- standard install: `%APPDATA%\Claude\logs`
+- Microsoft Store install: `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\logs`
+
+Set the environment variable `ISVS_MCP_DEBUG=1` for extra screenshot diagnostics.

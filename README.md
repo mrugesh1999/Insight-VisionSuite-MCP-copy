@@ -35,7 +35,7 @@ The connector runs on your Windows PC, and only Vision Suite writes and signs th
 
 - **Claude Desktop:** click **Install for Claude Desktop**, then open the downloaded file. Claude Desktop shows the
   extension; click **Install**. Done.
-- **Claude Code too:** click the second button, unzip, and double-click **`install.cmd`**. It installs the program
+- **Claude Code too:** download the [Windows zip](https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip), unzip, and double-click **`install.cmd`**. It installs the program
   for your Windows user, adds it to Claude Desktop and Claude Code, and checks your PC. Then quit Claude Desktop from
   the system tray (right-click the Claude icon > Quit) and open it again.
 

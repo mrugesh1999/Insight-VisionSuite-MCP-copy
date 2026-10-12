@@ -34,7 +34,7 @@ if ($SignWith) {
     Write-Host "Signed isvs-mcp.exe ($($cert.Subject))"
 }
 
-if (Test-Path $dist) { Remove-Item (Join-Path $dist '*') -Force }
+foreach ($old in 'insight-vision-suite.mcpb', 'insight-vision-suite-mcp-windows.zip', 'SHA256SUMS.txt') { Remove-Item (Join-Path $dist $old) -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 

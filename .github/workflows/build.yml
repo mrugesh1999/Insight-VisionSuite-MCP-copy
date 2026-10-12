@@ -1,0 +1,53 @@
+name: build
+
+# Every push to main and every pull request: build the program with the C# compiler that ships with Windows,
+# check the demo design against the layout template and the In-Sight rules (no Vision Suite needed), render a
+# picture of its sheet, and package the release files. Download them from the run's "Artifacts" to test a change.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Program starts
+        shell: powershell
+        run: |
+          $v = (.\bin\isvs-mcp.exe --version).Trim()
+          if (-not $v) { throw 'isvs-mcp.exe --version printed nothing' }
+          Write-Host "isvs-mcp.exe $v"
+
+      - name: Check the demo design (layout template + In-Sight rules)
+        shell: powershell
+        env:
+          ISVS_MCP_CONFIG: ${{ runner.temp }}\isvs-mcp-config.json
+          ISVS_MCP_ROOTS: ${{ github.workspace }}\examples
+          ISVS_MCP_SAVE_IMAGES: ${{ github.workspace }}\dist\checks
+        run: |
+          New-Item -ItemType Directory -Force dist\checks | Out-Null
+          $common = '"spec_file":"demo-ring-check/demo-ring-check.design.json","image":"demo-ring-check/images/demo_01_good.png"'
+          Set-Content "$env:RUNNER_TEMP\dry.json" ('{' + $common + ',"save_as":"demo-ring-check/Demo-Ring-Check.jobx","dry_run":true}')
+          Set-Content "$env:RUNNER_TEMP\preview.json" ('{' + $common + ',"rows":"0-40","max_width":1800}')
+          .\bin\isvs-mcp.exe --call import_to_vision_suite "@$env:RUNNER_TEMP\dry.json"
+          if ($LASTEXITCODE -ne 0) { throw 'The demo design no longer validates (see the errors above).' }
+          .\bin\isvs-mcp.exe --call preview_sheet "@$env:RUNNER_TEMP\preview.json"
+          if ($LASTEXITCODE -ne 0) { throw 'preview_sheet failed.' }
+
+      - name: Package
+        shell: powershell
+        run: .\scripts\package.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: insight-vision-suite-${{ github.sha }}
+          path: dist/

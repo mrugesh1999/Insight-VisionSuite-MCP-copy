@@ -1,6 +1,42 @@
 # Contributing
 
-Thanks for helping improve the connector. Changes go through pull requests to `main`.
+Thanks for helping improve the connector. Ideas, bug reports and code are all welcome.
+
+## Getting access
+
+The repository is private. Send the maintainer your **GitHub username** to be invited, then accept the invitation from
+the e-mail or from https://github.com/notifications. No GitHub account yet? Create one at github.com; a free account is
+fine.
+
+Only want to report a problem or suggest something? Open an
+[issue](https://github.com/fpresta0607/insight-vision-suite-mcp/issues/new/choose). There are templates for bugs and
+ideas.
+
+## The workflow
+
+1. Clone and build:
+
+   ```powershell
+   git clone https://github.com/fpresta0607/insight-vision-suite-mcp.git
+   cd insight-vision-suite-mcp
+   .uild.ps1
+   ```
+
+2. Make a branch per change, e.g. `git switch -c fix/emulator-l38` or `feature/ocr-template`.
+3. Change, test (see below), commit, and push the branch.
+4. Open a **pull request** to `main`, and fill in the template's checklist.
+5. The automatic **build** check runs on every pull request:
+   - it builds the program on a clean Windows machine
+   - it checks the demo design against the layout template and the In-Sight rules
+   - it renders the demo sheet
+   - it packages the release files
+
+   Download them from the run's *Artifacts* to try your change: the `.mcpb`, the `.zip`, and a picture of the sheet
+   in `checks`.
+6. The maintainer (see `.github/CODEOWNERS`) reviews and merges. Releases are made from `main` (see the bottom of this
+   page).
+
+Keep pull requests small and about one thing. Talk about bigger ideas in an issue first.
 
 ## Build
 

@@ -39,9 +39,16 @@ namespace IsvsMcp
             try { return Help.SignatureOf(name); } catch (Exception) { return null; }
         }
 
+        /// <summary>Spreadsheet functions verified in Vision Suite whose help pages are not titled by the function name
+        /// (so the help index misses them) - known even on a PC with no saved jobs to learn from.</summary>
+        private static readonly HashSet<string> VerifiedFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Choose", "FormatString", "If", "Sum", "Max", "Min", "Round", "ErrFree", "CountError"
+        };
+
         public bool IsKnownFunction(string name)
         {
-            if (Help.FunctionNames.Contains(name)) return true;
+            if (VerifiedFunctions.Contains(name) || Help.FunctionNames.Contains(name)) return true;
             return Library.Stat(name) != null;
         }
 

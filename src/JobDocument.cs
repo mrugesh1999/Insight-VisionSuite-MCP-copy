@@ -83,7 +83,7 @@ namespace IsvsMcp
             sb.Append(Presentation.Styles());
             sb.Append("</style></head><body>");
             sb.Append("<div class=\"report-brand\">").Append(Presentation.Logo()).Append("<span class=\"eyebrow\">In-Sight Vision Suite MCP</span></div>");
-            sb.Append("<header class=\"report-cover\"><div class=\"cover-inner\"><div class=\"cover-heading\"><div><div class=\"eyebrow\">Inspection / Job report</div><h1>").Append(H(title)).Append("</h1></div>").Append(Presentation.Mark()).Append("</div>");
+            sb.Append("<header class=\"report-cover\"><div class=\"cover-inner\"><div class=\"cover-heading\"><div><div class=\"eyebrow\">Inspection report</div><h1>").Append(H(title)).Append("</h1></div>").Append(Presentation.Mark()).Append("</div>");
             sb.Append("<div class=\"meta\"><span><b>Job</b> ").Append(H(Path.GetFileName(jobPath))).Append("</span><span><b>Saved</b> ")
               .Append(H(File.GetLastWriteTime(jobPath).ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture))).Append("</span><span><b>Signature</b> ")
               .Append(a.HasSignature ? "Present" : "Not present").Append("</span>");
@@ -130,7 +130,7 @@ namespace IsvsMcp
                 foreach (var r in runs)
                 {
                     sb.Append("<tr><td>").Append(H(r.Name)).Append("</td>");
-                    if (hasPass) sb.Append("<td><span class=\"result-chip ").Append(ResultState(r)).Append("\">").Append(ResultState(r) == "pass" ? "PASS" : ResultState(r) == "fail" ? "FAIL" : "NOT REPORTED").Append("</span></td>");
+                    if (hasPass) sb.Append("<td><span class=\"result-chip ").Append(ResultState(r)).Append("\">").Append(ResultState(r) == "pass" ? "Pass" : ResultState(r) == "fail" ? "Fail" : "Not reported").Append("</span></td>");
                     foreach (var k in keys) sb.Append("<td class=\"num\">").Append(H(Num(v(r, k)))).Append("</td>");
                     sb.Append("<td class=\"num\">").Append(H(Ms(v(r, "Speed_TotalMs")))).Append("</td></tr>");
                 }
@@ -138,10 +138,10 @@ namespace IsvsMcp
                 var times = runs.Select(r => Json.AsDouble(v(r, "Speed_TotalMs"), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
                 if (times.Count > 0)
                 {
-                    sb.Append("<div class=\"cards\"><div class=\"card\"><b>").Append(times.Max().ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>slowest total inspection time</span></div>")
-                      .Append("<div class=\"card\"><b>").Append(times.Average().ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>average over ").Append(times.Count).Append(" image(s)</span></div>");
+                    sb.Append("<div class=\"cards\"><div class=\"card\"><b>").Append(times.Max().ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>Slowest inspection time</span></div>")
+                      .Append("<div class=\"card\"><b>").Append(times.Average().ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>Average across ").Append(times.Count).Append(times.Count == 1 ? " test image</span></div>" : " test images</span></div>");
                     var limit = runs.Select(r => Json.AsDouble(v(r, "Speed_LimitMs"), double.NaN)).FirstOrDefault(t => !double.IsNaN(t));
-                    if (limit > 0) sb.Append("<div class=\"card\"><b>").Append(limit.ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>time limit set in the job</span></div>");
+                    if (limit > 0) sb.Append("<div class=\"card\"><b>").Append(limit.ToString("0", CultureInfo.InvariantCulture)).Append(" ms</b><span>Time limit in job</span></div>");
                     sb.Append("</div>");
                     // where the time goes: every other Speed_*Ms value, averaged
                     var parts = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -190,14 +190,16 @@ namespace IsvsMcp
                 }
                 else if (controls.Count > 0)
                 {
-                    sb.Append("<div class=\"what\">").Append(controls.Count).Append(" setting(s) in the yellow boxes: ")
-                      .Append(H(string.Join("; ", controls.Take(8).Select(c => TextLeftOf(sheet, c)).ToArray()))).Append(controls.Count > 8 ? "; ..." : "")
-                      .Append(". See <i>Settings you can change</i>.</div>");
+                    sb.Append("<div class=\"what\">").Append(controls.Count).Append(controls.Count == 1 ? " setting in the yellow boxes." : " settings in the yellow boxes.").Append(" See <i>Settings</i>.</div><ul class=\"detail-list\">");
+                    foreach (var control in controls.Take(8)) sb.Append("<li>").Append(H(TextLeftOf(sheet, control))).Append("</li>");
+                    if (controls.Count > 8) sb.Append("<li>Additional settings are listed in Settings.</li>");
+                    sb.Append("</ul>");
                 }
                 else if (namedHere.Count > 0 && block.All(c => c.IsText || c.Name.Length > 0 || c.Col >= 11))
                 {
-                    sb.Append("<div class=\"what\">").Append(H(string.Join("; ", namedHere.Take(10).Select(c => (TextLeftOf(sheet, c).Length > 0 ? TextLeftOf(sheet, c) : c.Name)).ToArray())))
-                      .Append(". See <i>Results and speed</i>.</div>");
+                    sb.Append("<div class=\"what\">See <i>Named outputs</i> for these values.</div><ul class=\"detail-list\">");
+                    foreach (var output in namedHere.Take(10)) sb.Append("<li>").Append(H(TextLeftOf(sheet, output).Length > 0 ? TextLeftOf(sheet, output) : output.Name)).Append("</li>");
+                    sb.Append("</ul>");
                 }
                 else
                 {
@@ -212,7 +214,7 @@ namespace IsvsMcp
                             var funcs = rowCells.Where(c => !c.IsText).SelectMany(c => c.Functions()).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
                             var note = rowCells.Where(c => c.IsText && c.Expression.Length > 1).Select(c => c.Expression.Substring(1)).FirstOrDefault();
                             sb.Append("<li>").Append(H(lab.Expression.Substring(1)));
-                            if (funcs.Count > 0) sb.Append(" &ndash; <code>").Append(H(string.Join("</code>, <code>", funcs.ToArray())).Replace("&lt;/code&gt;, &lt;code&gt;", "</code>, <code>")).Append("</code>");
+                            if (funcs.Count > 0) sb.Append("<br><code>").Append(H(string.Join("</code>, <code>", funcs.ToArray())).Replace("&lt;/code&gt;, &lt;code&gt;", "</code>, <code>")).Append("</code>");
                             if (!string.IsNullOrEmpty(note)) sb.Append("<br><span class=\"note2\">").Append(H(note)).Append("</span>");
                             sb.Append("</li>");
                         }
@@ -303,8 +305,8 @@ namespace IsvsMcp
             if (designPath != null) sb.Append("<li>Design (source of every cell): <code>").Append(H(designPath)).Append("</code></li>");
             sb.Append("<li>This report, the sheet picture, screenshots and a .zip of everything: <code>Claude-Docs\\").Append(H(Path.GetFileNameWithoutExtension(jobPath))).Append("</code> next to the job</li>");
             sb.Append("<li>Per-image result copies: <code>Claude-Runs</code> next to the job</li><li>Backups made before each build: <code>Claude-Backups</code> next to the job</li></ul></details>");
-            sb.Append("<footer>").Append(Presentation.Logo()).Append("<div><p>In-Sight Vision Suite MCP · Generated ")
-              .Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)).Append(" · ").Append(cells.Count)
+            sb.Append("<footer>").Append(Presentation.Logo()).Append("<div><p>In-Sight Vision Suite MCP</p><p>Generated ")
+              .Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)).Append("</p><p>Contains ").Append(cells.Count)
               .Append(" cells.</p><p>Cognex and In-Sight are trademarks of Cognex Corporation.</p></div></footer></main>");
             // Expand disclosures for PDF/print, then restore the reader's view.
             sb.Append("<script>(function(){var closed=[];addEventListener('beforeprint',function(){closed=Array.from(document.querySelectorAll('details:not([open])'));closed.forEach(function(d){d.open=true;});});addEventListener('afterprint',function(){closed.forEach(function(d){d.open=false;});});})();</script></body></html>");
@@ -327,7 +329,7 @@ namespace IsvsMcp
 
         static string Num(string v)
         {
-            if (string.IsNullOrWhiteSpace(v)) return "—";
+            if (string.IsNullOrWhiteSpace(v)) return "Not reported";
             double d;
             if (!double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return v;
             return Math.Abs(d - Math.Round(d)) < 1e-9 ? d.ToString("0", CultureInfo.InvariantCulture) : d.ToString("0.##", CultureInfo.InvariantCulture);
@@ -335,7 +337,7 @@ namespace IsvsMcp
 
         static string Ms(string v)
         {
-            if (string.IsNullOrWhiteSpace(v)) return "—";
+            if (string.IsNullOrWhiteSpace(v)) return "Not reported";
             double d;
             return double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d.ToString("0", CultureInfo.InvariantCulture) + " ms" : v;
         }

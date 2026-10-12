@@ -65,7 +65,7 @@ Then follow the single next-step button:
 3. Click **Prepare workspace →**. Vision Suite and the emulator start, and the editor connects. Leave Vision Suite untouched while it works.
 4. When the checks pass, the same button becomes **Start working →**. Continue in the chat.
 
-The newest job and image folder are selected automatically. Open **Job & test images** to change them, or choose **New job**. Checks stay collapsed when ready; any blockers open automatically. **Check again** is inside the checks section.
+The newest job and image folder are selected automatically. Open **Job and test images** to change them, or choose **New job**. Checks stay collapsed when ready; any blockers open automatically. **Check again** is inside the checks section.
 
 Your choices are remembered for next time. In Claude Code the same checklist appears as text; ask Claude to "get
 everything ready".
@@ -114,7 +114,7 @@ contains:
 
 *Presentation preview using synthetic demo data and illustrative timings, not a new measured inspection run.*
 
-Reports use the official Cognex logo, embedded typography, clear PASS/FAIL labels, and expandable technical detail. **Open report** is the main action in the chat; **More** holds package and refresh options. Fonts and images work offline. Printing expands all report sections.
+Reports use the official Cognex logo, embedded typography, clear Pass and Fail labels, and expandable technical detail. **Open report** is the main action in the chat; **More** holds package and refresh options. Fonts and images work offline. Printing expands all report sections.
 
 <details>
 <summary>Quick Start on a narrow screen</summary>

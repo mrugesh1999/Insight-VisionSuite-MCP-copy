@@ -90,10 +90,14 @@ Reports stay paper-white even inside a dark host to preserve customer/print cons
 | Body | 14px / 1.5 | 400 | Functional copy |
 | Metric | 30px desktop, 26px compact / 1.2 | 400 / −.04em | Counts and timings |
 | Metadata / hint | 11–12px / 1.5 | 400 | File information, supporting text |
-| Eyebrow | 10px / 1.4 | 500 / +.14em | Sparse uppercase context |
+| Eyebrow | 11px / 1.4 | 500 / +.03em | Short context in sentence case |
 | Code | 11–12px / 1.5 | 400 | Names, paths, technical references |
 
 Never uppercase body paragraphs. Limit tracking to short labels. Keep readable prose under roughly 78 characters per line. Allow long paths, camera models and titles to wrap; tooltips may supplement a path but must not be its only access route.
+
+### Interface copy
+
+Use sentence case for headings, controls, hints and report status labels. Preserve official product names and acronyms such as Cognex, In-Sight, MCP, PLC and HMI. Write short sentences with normal punctuation. Do not use em dashes, semicolons or dot separators in interface copy. Separate metadata with spacing or distinct lines. Use clean list rows instead of inline bullet symbols. Missing data reads "Not reported". Keep source job labels, file paths and user-supplied report content unchanged.
 
 ## 6. Geometry, spacing, and elevation
 
@@ -128,7 +132,7 @@ The step indicator is a status indicator, not another set of navigation buttons.
 | Connector returns ready | “Start working →” | Sends the existing context to the chat |
 | Error | Same next action available for retry | Plain error; Details automatically available |
 
-Always show camera and chosen project. Keep **Job & test images** in a native disclosure; preserve automatic selection and allow overrides there. Keep completed checks collapsed behind “All N checks passed.” Warn/fail checks open automatically so setup blockers cannot disappear into a closed group. Routine per-check Start/Connect/Open buttons are removed from the main view; the batch prepare action is the ordinary path. The exceptional “Stop leftover emulators” recovery stays inside checks. “Check again” is secondary and lives in that group.
+Always show camera and chosen project. Keep **Job and test images** in a native disclosure; preserve automatic selection and allow overrides there. Keep completed checks collapsed behind “All N checks passed.” Warn/fail checks open automatically so setup blockers cannot disappear into a closed group. Routine per-check Start/Connect/Open buttons are removed from the main view; the batch prepare action is the ordinary path. The exceptional “Stop leftover emulators” recovery stays inside checks. “Check again” is secondary and lives in that group.
 
 Folder navigation uses real buttons, a consistent line icon, keyboard focus and text names. Disable “Use folder” while navigating; accept only the newest response. Cancel invalidates an in-flight response and returns focus to the continuation action. Do not use emoji folders or clickable non-focusable list rows.
 
@@ -162,7 +166,7 @@ Icons use a single 24-unit stroke language (approximately 1.5px at 24px) for con
 
 Use **Open report** as the one primary action in the chat viewer. Move Show package, Refresh report, and Expand to More. Handle tool errors visibly. Refresh follows asynchronous tasks before loading the completed report. The report body is isolated in a shadow root so report CSS cannot override the chat toolbar.
 
-Reports never alter inspection results, definitions, settings or saved jobs. Only exact recorded `Result_Pass` values `1` and `0` become PASS and FAIL. Missing/unrecognized values remain unreported. A result on a test image is not a claim of deployment accuracy, validation, customer acceptance or production qualification. Timing summaries exclude invalid/non-finite entries; no-data states never display fabricated zero timings. Named outputs identify values from the saved image rather than claiming a live connection. The signature label reports presence, not cryptographic verification.
+Reports never alter inspection results, definitions, settings or saved jobs. Only exact recorded `Result_Pass` values `1` and `0` become Pass and Fail. Missing/unrecognized values remain unreported. A result on a test image is not a claim of deployment accuracy, validation, customer acceptance or production qualification. Timing summaries exclude invalid/non-finite entries; no-data states never display fabricated zero timings. Named outputs identify values from the saved image rather than claiming a live connection. The signature label reports presence, not cryptographic verification.
 
 User-controlled titles, paths, names, help summaries and prose are HTML-escaped. Example report values are clearly labelled synthetic/illustrative; screenshots in documentation contain no customer data.
 

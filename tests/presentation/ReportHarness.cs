@@ -65,7 +65,7 @@ public static class ReportHarness
             Run("demo_03_two_gaps.png", "0", "48", "23", "2"), Run("demo_04_dim.png", "1", "44", "24", "0") };
         var path = Path.Combine(dest, "demo-report.html");
         JobDocument.Write(fixture, "Demo-Ring-Check / synthetic fixture", path, "Ring integrity inspection",
-            "DESIGN PREVIEW · Synthetic demo data, illustrative timings.\n\nInspect a tray of 24 rings. Reject the tray if a ring is missing or its rim has a gap.",
+            "Design preview with synthetic data and illustrative timings.\n\nInspect a tray of 24 rings. Reject the tray if a ring is missing or its rim has a gap.",
             "- Adjust inspection settings in Vision Suite.\n- Re-run all test images after changing lighting or camera position.\n- Keep the report package with the job.",
             runs, f => f == "FindPatterns" ? "Locate trained ring patterns in the inspection image." : "Standard In-Sight spreadsheet function.",
             "Demo-Ring-Check.design.json", null, null);
@@ -78,7 +78,7 @@ public static class ReportHarness
         var edge = Path.Combine(dest, "edge-report.html");
         JobDocument.Write(fixture, "<script>bad</script>", edge, "<script>bad</script>", "A & B", "", incomplete, f => "<unsafe>", null, null, null);
         html = File.ReadAllText(edge);
-        Require(html.Contains("NOT REPORTED"), "Unknown result displayed as a failure");
+        Require(html.Contains("Not reported"), "Unknown result displayed as a failure");
         Require(!html.Contains("<script>bad</script>") && !html.Contains("<img src=x"), "Unescaped user content");
         Require(html.Contains("&lt;unsafe&gt;") && html.Contains("A &amp; B"), "Escaping regression");
         var empty = Path.Combine(dest, "empty-report.html");

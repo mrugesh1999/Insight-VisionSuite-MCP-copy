@@ -239,7 +239,7 @@ namespace IsvsMcp
                 say("Starting In-Sight Vision Suite");
                 Process.Start(new ProcessStartInfo(install.VisionSuiteExe) { WorkingDirectory = Path.GetDirectoryName(install.VisionSuiteExe), UseShellExecute = true });
             }
-            else say("Vision Suite is starting up; waiting for its window");
+            else say("Vision Suite is starting. Waiting for its window.");
             AutomationElement main = null;
             while (sw.ElapsedMilliseconds < 180000 && (main = MainWindowOrNull()) == null) Thread.Sleep(1000);
             if (main == null) throw new ToolException("Vision Suite did not show its main window within 3 minutes. Check for a message on screen (license, update) and try again.");

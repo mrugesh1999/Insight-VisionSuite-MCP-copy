@@ -2,6 +2,7 @@
 
 ## Unreleased — presentation refresh
 
+- Sentence-case interface copy, clean metadata lines and report rows without decorative punctuation.
 - Industrial aperture product icon and official Cognex branding for the widgets and reports.
 - One primary Quick Start action, concise copy, expandable job overrides and checks.
 - Report summary metrics, responsive tables, technical disclosures and print styles; all visual assets embedded for offline use.

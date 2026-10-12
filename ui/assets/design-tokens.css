@@ -39,7 +39,7 @@ details > summary { list-style: none; cursor: pointer; min-height: 44px; display
 details > summary::-webkit-details-marker { display: none; }
 details > summary::after { content: ''; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); margin-left: auto; margin-right: 4px; flex: 0 0 7px; }
 details[open] > summary::after { transform: rotate(225deg); }
-.eyebrow { font: 500 10px/1.4 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+.eyebrow { font: 500 11px/1.4 var(--font-display); letter-spacing: .03em; }
 .brand-strip { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
 .cognex-logo { display: block; width: 116px; height: auto; }
 .cognex-plate { display: inline-flex; align-items: center; padding: 9px 12px; background: #fff; border-radius: 2px; }

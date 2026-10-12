@@ -19,7 +19,7 @@ ideas.
    ```powershell
    git clone https://github.com/fpresta0607/insight-vision-suite-mcp.git
    cd insight-vision-suite-mcp
-   .uild.ps1
+   .\build.ps1
    ```
 
 2. Make a branch per change, e.g. `git switch -c fix/emulator-l38` or `feature/ocr-template`.

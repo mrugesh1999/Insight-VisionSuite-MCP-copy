@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.1 – 2026-10-12
+
+- **Install buttons** in the README. They always download the newest release (`releases/latest/download/...`); the
+  release files have fixed names.
+- **The program installs itself** (`isvs-mcp.exe --install` / `--uninstall`, used by `install.cmd` / `uninstall.cmd`).
+  It needs no administrator rights and no PowerShell, and it clears the "downloaded from the internet" mark on the
+  installed copy.
+- **For IT:**
+  - `SHA256SUMS.txt` with every release
+  - optional signing with a company code-signing certificate (`scripts\package.ps1 -SignWith <thumbprint>`)
+  - silent per-user install
+  - [IT guide](docs/it-deployment.md)
+- Troubleshooting covers blocked programs, Vision Suite started as administrator, and GitHub blocked on the network.
+
 ## 1.0.0 – 2026-10-12
 
 First release for the team.

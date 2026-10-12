@@ -78,10 +78,15 @@ See [docs/architecture.md](docs/architecture.md). In short:
 
 1. Bump `ServerVersion` in `src/Toolbox.cs`.
 2. Update `CHANGELOG.md`.
-3. Run `scripts\package.ps1`. It writes `dist\insight-vision-suite-<version>.mcpb` (Claude Desktop extension) and
-   `dist\insight-vision-suite-mcp-<version>-windows.zip` (program + `install.cmd`).
-4. Create a GitHub release and attach both files:
+3. Run `scripts\package.ps1`. Add `-SignWith <thumbprint>` to sign the program with a code-signing certificate. It
+   writes three files to `dist`:
+   - `insight-vision-suite.mcpb` (Claude Desktop extension)
+   - `insight-vision-suite-mcp-windows.zip` (program + `install.cmd`)
+   - `SHA256SUMS.txt`
+
+   The names never change: the README's install buttons link to `releases/latest/download/<name>`.
+4. Create a GitHub release and attach the three files:
 
    ```
-   gh release create v<version> dist\* --title "v<version>" --notes-file <notes>
+   gh release create v<version> dist\insight-vision-suite.mcpb dist\insight-vision-suite-mcp-windows.zip dist\SHA256SUMS.txt --title "v<version>" --notes-file <notes>
    ```

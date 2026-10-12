@@ -12,6 +12,8 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 
 Everything runs on your PC. Nothing is uploaded, and your job files are only ever written by Vision Suite.
 
+<p align="center"><a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a></p>
+
 <p align="center"><img src="docs/images/quick-start-panel.png" width="560" alt="Quick start panel in the Claude chat"></p>
 
 ---
@@ -25,22 +27,26 @@ Everything runs on your PC. Nothing is uploaded, and your job files are only eve
 
 ## Install (one click)
 
-**Option A – Claude Desktop extension (recommended)**
+<p align="center">
+  <a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a>
+  &nbsp;
+  <a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip"><img src="docs/images/button-install-zip.svg" height="48" alt="Installer for Claude Desktop + Claude Code (.zip)"></a>
+</p>
 
-1. Download **`insight-vision-suite-<version>.mcpb`** from this repository's
-   [Releases](https://github.com/fpresta0607/insight-vision-suite-mcp/releases).
-2. Double-click it. Claude Desktop opens; click **Install**.
+- **Claude Desktop:** click **Install for Claude Desktop**, then open the downloaded file. Claude Desktop shows the
+  extension; click **Install**. Done.
+- **Claude Code too:** click the second button, unzip, and double-click **`install.cmd`**. It installs the program
+  for your Windows user, adds it to Claude Desktop and Claude Code, and checks your PC. Then quit Claude Desktop from
+  the system tray (right-click the Claude icon > Quit) and open it again.
 
-**Option B – installer (Claude Desktop and Claude Code)**
+No administrator rights are needed. The buttons always download the newest version, so updating is the same click. To
+remove it, use Claude Desktop's *Settings > Extensions*, or double-click `uninstall.cmd` from the zip. The buttons need
+you signed in to GitHub with access to this repository; every version is under
+[Releases](https://github.com/fpresta0607/insight-vision-suite-mcp/releases).
 
-1. Download **`insight-vision-suite-mcp-<version>-windows.zip`** from
-   [Releases](https://github.com/fpresta0607/insight-vision-suite-mcp/releases) and unzip it, or clone this repository.
-2. Double-click **`install.cmd`**. It installs the program, adds it to Claude Desktop and Claude Code, and checks your
-   PC.
-3. Quit Claude Desktop from the system tray (right-click the Claude icon > Quit) and open it again.
-
-To update, do the same again. To remove it, run `scripts\uninstall.ps1`, or remove the extension in Claude Desktop
-under *Settings > Extensions*.
+**On a company-managed PC?** Install works without administrator rights. If Windows or IT blocks it, send IT the
+one-page [IT guide](docs/it-deployment.md). It covers what the program does and doesn't do, checksums, signing with
+the company certificate, silent install for many PCs, and the Claude organisation settings.
 
 ## First use: type "quick start"
 
@@ -169,6 +175,7 @@ including the signed job, so it's easy to e-mail.
 - [docs/spreadsheet-primer.md](docs/spreadsheet-primer.md): the In-Sight rules the connector follows (names, timers,
   pasting, graphics, speed).
 - [docs/troubleshooting.md](docs/troubleshooting.md): common problems and fixes.
+- [docs/it-deployment.md](docs/it-deployment.md): for IT, covering what it does, security, checksums, signing and silent install.
 - [docs/architecture.md](docs/architecture.md): how it works inside, for contributors.
 - [examples/demo-ring-check](examples/demo-ring-check): the demo used above. Try it to see the whole flow in 5 minutes.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building from source, testing and pull requests.

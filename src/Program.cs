@@ -22,8 +22,10 @@ namespace IsvsMcp
                 switch (args[0])
                 {
                     case "--selftest": return SelfTest(args.Skip(1).ToArray());
-                    case "--register-claude-desktop": return RegisterDesktop(true);
-                    case "--unregister-claude-desktop": return RegisterDesktop(false);
+                    case "--install": return Installer.Install(args.Skip(1).ToArray());
+                    case "--uninstall": return Installer.Uninstall();
+                    case "--register-claude-desktop": Installer.RegisterDesktop(Assembly.GetExecutingAssembly().Location, true); return 0;
+                    case "--unregister-claude-desktop": Installer.RegisterDesktop(null, false); return 0;
                     case "--init-config": return InitConfig(args.Skip(1).ToArray());
                     case "--env":
                         {
@@ -39,6 +41,8 @@ namespace IsvsMcp
                         Console.Error.WriteLine(
                             "In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion + "\n" +
                             "  (no arguments)               run as an MCP server over stdio (what Claude starts)\n" +
+                            "  --install [--no-register]    install for this Windows user (no admin) and add it to Claude Desktop and Claude Code\n" +
+                            "  --uninstall                  remove it from Claude and delete the installed copy (your files stay)\n" +
                             "  --doctor                     check this PC: Vision Suite, In-Sight 26.2, emulator, folders\n" +
                             "  --register-claude-desktop    add this exe to Claude Desktop (claude_desktop_config.json)\n" +
                             "  --unregister-claude-desktop  remove it again\n" +
@@ -261,69 +265,7 @@ namespace IsvsMcp
                 Console.WriteLine("Wrote " + cfg.ConfigPath);
             }
             foreach (var r in cfg.Roots) Console.WriteLine("  root: " + r.Name + " = " + r.Path);
-            if (cfg.Roots.Count == 0) Console.WriteLine("  (no workspace folders found â€” edit the config file and add \"roots\")");
-            return 0;
-        }
-
-        public static List<string> ClaudeDesktopConfigPaths()
-        {
-            var list = new List<string>();
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var std = Path.Combine(appData, "Claude", "claude_desktop_config.json");
-            list.Add(std);
-            try
-            {
-                var pk = Path.Combine(local, "Packages");
-                if (Directory.Exists(pk))
-                    foreach (var d in Directory.GetDirectories(pk, "*Claude*"))
-                    {
-                        var p = Path.Combine(d, "LocalCache", "Roaming", "Claude", "claude_desktop_config.json");
-                        if (File.Exists(p) || Directory.Exists(Path.GetDirectoryName(p))) list.Add(p);
-                    }
-            }
-            catch (Exception) { }
-            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
-        private static int RegisterDesktop(bool add)
-        {
-            var exe = Assembly.GetExecutingAssembly().Location;
-            int touched = 0;
-            foreach (var path in ClaudeDesktopConfigPaths())
-            {
-                bool exists = File.Exists(path);
-                if (!exists && !Directory.Exists(Path.GetDirectoryName(path)) && touched > 0) continue;
-                JsonObject root = new JsonObject();
-                if (exists)
-                {
-                    var text = File.ReadAllText(path, Encoding.UTF8);
-                    if (text.Trim().Length > 0)
-                    {
-                        root = Json.Parse(text) as JsonObject;
-                        if (root == null) { Console.WriteLine("Skipping (not a JSON object): " + path); continue; }
-                    }
-                    var backup = path + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                    File.Copy(path, backup);
-                    Console.WriteLine("Backup: " + backup);
-                }
-                var servers = root.Obj("mcpServers");
-                if (servers == null) { servers = new JsonObject(); root["mcpServers"] = servers; }
-                if (add)
-                {
-                    servers["insight-vision-suite"] = Json.Obj("command", exe, "args", new List<object>());
-                    Console.WriteLine("Registered 'insight-vision-suite' -> " + exe + " in " + path);
-                }
-                else
-                {
-                    servers.Remove("insight-vision-suite");
-                    Console.WriteLine("Removed 'insight-vision-suite' from " + path);
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, Json.Write(root, true), new UTF8Encoding(false));
-                touched++;
-            }
-            if (touched > 0) Console.WriteLine("Restart Claude Desktop (quit from the system tray) to load the change.");
+            if (cfg.Roots.Count == 0) Console.WriteLine("  (no workspace folders found - edit the config file and add \"roots\")");
             return 0;
         }
     }

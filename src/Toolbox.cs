@@ -15,7 +15,7 @@ namespace IsvsMcp
         public readonly CognexInstall Install;
         public readonly JobLibrary Library;
         private HelpIndex _help;
-        public const string ServerVersion = "1.0.0";
+        public const string ServerVersion = "1.0.1";
 
         public Toolbox(Config cfg, CognexInstall install)
         {

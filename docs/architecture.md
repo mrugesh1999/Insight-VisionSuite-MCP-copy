@@ -78,6 +78,7 @@ panels:
 |---|---|
 | `isvs-mcp.exe --selftest` | Decodes and re-encodes every job in the workspace; the bytes must round-trip exactly. |
 | `isvs-mcp.exe --doctor` | The quick-start checklist. |
+| `isvs-mcp.exe --install [--no-register] [--no-check]` / `--uninstall` | Per-user install / removal (what `install.cmd` and `uninstall.cmd` run). |
 | `isvs-mcp.exe --call <tool> <json or @file>` | Runs one tool from the command line and waits for long work. `ISVS_MCP_SAVE_IMAGES=<dir>` saves returned images. |
 | `isvs-mcp.exe --vs status / capture / menu / title / open / newjob / saveas / dialog / profile` | UI Automation diagnostics. |
 | `examples/demo-ring-check` | An end-to-end test: build it from scratch, run its four images, check the report. See its README. |

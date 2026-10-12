@@ -15,6 +15,19 @@ used `install.cmd`): **insight-vision-suite** should be listed and running.
 **The installer says "The connector is running".**
 Claude has the program open. Quit Claude Desktop from the tray, close Claude Code, and run `install.cmd` again.
 
+**Windows or IT blocks the program, or it "is not allowed to run".**
+Your company's security policy (AppLocker, Windows Defender Application Control, an antivirus) decides what may run.
+Don't try to get around it: send IT the [IT guide](it-deployment.md). The usual fixes are allowing the program by its
+signature (sign it with the company certificate) or by its SHA-256 checksum, which is published with every release.
+
+**Vision Suite can't be controlled (clicks do nothing, controls "not found").**
+Windows doesn't let a normal program drive one that runs as administrator. Start Vision Suite normally (not "Run as
+administrator"), or run both Claude and Vision Suite the same way.
+
+**GitHub is blocked on the company network.**
+Download the files elsewhere, or have a colleague put the `.mcpb` / `.zip` on a company share or in Teams. Check them
+against `SHA256SUMS.txt` from the release. The connector itself never uses the network.
+
 **Windows SmartScreen warns about `isvs-mcp.exe`.**
 The program isn't code-signed. Choose *More info > Run anyway*, or build it yourself from the source (`build.ps1`,
 which uses the C# compiler that ships with Windows).

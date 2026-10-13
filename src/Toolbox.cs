@@ -15,7 +15,7 @@ namespace IsvsMcp
         public readonly CognexInstall Install;
         public readonly JobLibrary Library;
         private HelpIndex _help;
-        public const string ServerVersion = "1.1.0";
+        public const string ServerVersion = "1.1.1";
 
         /// <summary>The program file this process runs, as it was at startup. The Claude desktop app keeps a connector running
         /// until it restarts, so an update installed meanwhile only takes effect after a restart.</summary>

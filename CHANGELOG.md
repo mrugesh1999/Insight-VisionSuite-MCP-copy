@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.1 – 2026-10-13
+
+Found while building a real cap orientation job (rules-based and Edge AI) with 1.1.0:
+
+- **The "rejected cell" behind `WebException: NotFound` identified:** `ErrFree` takes a cell or range only, and Vision
+  Suite refuses `ErrFree(GetScore(...))` at paste time. The validator now flags any `ErrFree` whose argument is not a
+  cell, range or cell name (no false alarm on the 1,776 calls in the user's exported jobs); the primer lists the rule.
+- **Saving over an existing file** (a rebuild with `overwrite`, or the run copy `<job>__run.jobx`) no longer times out:
+  Windows asks "already exists. Do you want to replace it?" inside the still-open Save As dialog, and the save now
+  answers it.
+- **A name used twice in a layout** (for example a setting and a result both called `Confidence`) is refused with a
+  clear message instead of a misleading circular reference.
+- Confirmed live in Vision Suite 26.2: the list, region, button and checkbox controls paste and save byte for byte.
+
 ## 1.1.0 – 2026-10-13
 
 ### Install

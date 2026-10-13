@@ -336,7 +336,15 @@ namespace IsvsMcp
                     try
                     {
                     if (d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, "Save") != null && VisionSuiteUi.FindButton(d, "Cancel") != null)
+                    {
+                        // Windows asks "... already exists. Do you want to replace it?" inside the open file dialog
+                        if (VisionSuiteUi.FindButton(d, "Yes") != null && VisionSuiteUi.DialogText(d).IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            VisionSuiteUi.PressButton(d, overwrite ? "Yes" : "No");
+                            if (!overwrite) { VisionSuiteUi.PressButton(d, "Cancel"); throw new ToolException("The file already exists; not overwritten."); }
+                        }
                         continue; // file dialog still closing
+                    }
                     if (IsProgress(d)) continue; // "Saving Job" progress window
                     var text = VisionSuiteUi.DialogText(d);
                     if (text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("replace", StringComparison.OrdinalIgnoreCase) >= 0)

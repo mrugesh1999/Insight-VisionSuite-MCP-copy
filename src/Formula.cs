@@ -591,8 +591,17 @@ namespace IsvsMcp
                 foreach (Match r in RangeRx.Matches(m.Groups[1].Value))
                     if (!string.Equals(r.Groups[1].Value, r.Groups[2].Value, StringComparison.OrdinalIgnoreCase) && !AllFilled(r.Value, isFilled))
                         list.Add(new KeyValuePair<string, string>("warning", "CountError() with a multi-column range (" + r.Value + ") over empty cells was rejected by Vision Suite in testing (ranges of filled cells work in saved jobs); use single-column ranges or single cells"));
+            // ErrFree(Cell or Cell Range): a nested call such as ErrFree(GetScore(A1,0)) is refused at paste time
+            if (body.IndexOf("ErrFree", StringComparison.OrdinalIgnoreCase) >= 0)
+                foreach (var call in CallArguments(expr))
+                    if (string.Equals(call.Key, "ErrFree", StringComparison.OrdinalIgnoreCase) && (call.Value.Count != 1 || !ErrFreeArgRx.IsMatch(call.Value[0].Trim())))
+                        list.Add(new KeyValuePair<string, string>("error", "ErrFree() takes one cell or cell range (help: ErrFree(Cell or Cell Range)); Vision Suite rejects the paste for ErrFree(" +
+                                 string.Join(",", call.Value.ToArray()) + "): put the expression in its own cell and use ErrFree(<that cell>)"));
             return list;
         }
+
+        /// <summary>A cell, a range, or a cell name (the forms the user's 20,000+ ErrFree calls use).</summary>
+        private static readonly Regex ErrFreeArgRx = new Regex(@"^(\$?[A-Za-z]{1,2}\$?\d+(\s*:\s*\$?[A-Za-z]{1,2}\$?\d+)?|[A-Za-z_][A-Za-z0-9_.]*)$");
 
         private static bool AllFilled(string range, Func<string, bool> isFilled)
         {

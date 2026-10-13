@@ -150,6 +150,27 @@ namespace IsvsMcp
             return name;
         }
 
+        /// <summary>{Name} must mean one thing: a setting and a result both called "Confidence" made {Confidence} point at
+        /// the result, and the job then failed with a misleading circular reference.</summary>
+        private static void CheckUniqueNames(JsonObject layout, List<JsonObject> settings)
+        {
+            var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Action<string, string> claim = (name, where) =>
+            {
+                if (string.IsNullOrEmpty(name)) return;
+                string first;
+                if (seen.TryGetValue(name, out first))
+                    throw new ToolException("The name '" + name + "' is used twice in the layout (" + first + " and " + where + "): {" + name +
+                                            "} would point at only one of them. Rename one, e.g. '" + name + "Value'.");
+                seen[name] = where;
+            };
+            foreach (var s in settings) claim(s.Str("name"), "a setting");
+            foreach (var st in (layout.Arr("steps") ?? new List<object>()).OfType<JsonObject>())
+                foreach (var r in (st.Arr("rows") ?? new List<object>()).OfType<JsonObject>()) claim(r.Str("name"), "a step row");
+            foreach (var r in (layout.Arr("results") ?? new List<object>()).OfType<JsonObject>()) claim(r.Str("name"), "a result");
+            foreach (var t in (layout.Arr("tables") ?? new List<object>()).OfType<JsonObject>()) claim(t.Str("name"), "a table");
+        }
+
         /// <summary>Expands a layout into cell specs. Image size (width, height) places the result text when the
         /// display is rotated; pass 0 if unknown.</summary>
         public static Result Expand(JsonObject layout, int imageWidth, int imageHeight)
@@ -185,6 +206,7 @@ namespace IsvsMcp
             var outputs = layout.Obj("outputs");
             if (layout.Has("outputs") && outputs == null) throw new ToolException("'outputs' must be an object: {\"discrete\": [...], \"plc\": {...}, \"images\": {...}, \"data\": {...}}.");
             if (outputs != null) AddOutputSettings(outputs, settings);
+            CheckUniqueNames(layout, settings);
             var decimalsOf = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // for PLC types and log formats
             cells.Add(Text(Rel(B, top), "STEP 1  -  SETTINGS  (safe to change)", SectionStyle));
             Band(cells, top, C, J, SectionStyle);

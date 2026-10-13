@@ -11,8 +11,9 @@ Everything here was found by building real jobs on In-Sight 26.2 with Vision Sui
 - Operators that work: `+ - * /`, `< > <= >=`, `==`, `&&`, `||`.
 - Vision tools return structures, for example a set of found patterns. Other functions read them:
   `GetNFound(D23)`, `GetX(D23, i)`, `GetY(D23, i)`, `GetTrained(D21)`.
-- `ErrFree(x)` turns an error into 0 and `CountError(a, b)` counts the cells that hold an error. Use them so one missing
-  part doesn't break a whole column.
+- `ErrFree(cell)` turns an error in that cell or range into an empty value (0 in arithmetic) and `CountError(a, b)`
+  counts the cells that hold an error. Use them so one missing part doesn't break a whole column. `ErrFree` takes a
+  cell, never a formula: put `GetScore(D23,0)` in its own cell and use `ErrFree(<that cell>)`.
 
 ## Cell names
 
@@ -45,6 +46,9 @@ was rejected; it never means the paste was too big.
 4. **Text from `If` or `Choose`** must sit in its own cell before it is passed to a text argument, such as the text of
    `PlotString` or a `PlotCircle` label.
 5. **No circular references.**
+6. **`ErrFree` takes one cell or cell range** (help: `ErrFree(Cell or Cell Range)`). `ErrFree(GetScore(D24,0))` is
+   rejected by the paste (found while building a cap orientation job, 2026-10-13); every one of the 20,000+ calls in the
+   user's jobs passes a cell, a range or a cell name. The validator flags it before pasting.
 
 Two more things to know:
 

@@ -307,6 +307,7 @@ namespace IsvsMcp
                 if (Regex.IsMatch(p.Key, "^Fixture$", RegexOptions.IgnoreCase)) { lo = hi = 3; note = "Fixture = X, Y, Theta"; }
                 else if (Regex.IsMatch(p.Key, "^External Region", RegexOptions.IgnoreCase)) { lo = 0; note = "External Region optional"; }
                 else if (fixtured && Regex.IsMatch(p.Key, @"^(\w+ )?Region$", RegexOptions.IgnoreCase)) { lo = 5; hi = 6; note = "Region = X, Y, Width, Height, Angle[, Curve]"; }
+                else if (fixtured && Regex.IsMatch(p.Key, "^Point$", RegexOptions.IgnoreCase)) { lo = hi = 2; note = "Point = X, Y"; }
                 if (p.Value || p.Key.Contains("...")) lo = 0;
                 required += lo;
                 max += hi;
@@ -323,14 +324,17 @@ namespace IsvsMcp
 
         /// <summary>
         /// Argument counts of vision tools whose help page has no syntax line, or one that disagrees with its own
-        /// Inputs table: counted from the 26.2 help tables (Fixture = X, Y, Theta; Region = X, Y, Width, Height,
-        /// Angle[, Curve]) and checked against real jobs. The lower count leaves out an optional External Region,
-        /// as older jobs do (e.g. Filter with 19 arguments).
+        /// Inputs table (plus SortBlobs, whose line is right): counted from the 26.2 help tables (Fixture = X, Y,
+        /// Theta; Region = X, Y, Width, Height, Angle[, Curve]) and checked against real jobs and the function list
+        /// Vision Suite's In-Sight adapter ships. More arguments than these is an error; over any other vision-tool
+        /// syntax line only a warning. The lower count leaves out an optional External Region, as older jobs do
+        /// (e.g. Filter with 19 arguments), or the Image the help leaves out of the Trans* tools.
         /// </summary>
         private static readonly Dictionary<string, int[]> ToolArity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
         {
             { "DetectBlobs", new[] { 19, 20 } },
             { "EdgeAIAnomalyDetect", new[] { 11, 12 } },
+            { "EditMaskedRegion", new[] { 13, 13 } },
             { "ExtractColorHistogram", new[] { 12, 12 } },
             { "ExtractHistogram", new[] { 11, 12 } },
             { "Filter", new[] { 19, 20 } },
@@ -343,17 +347,29 @@ namespace IsvsMcp
             { "InspectEdge", new[] { 19, 20 } },
             { "InspectEdgeForDefect", new[] { 34, 34 } },
             { "InspectEdgePosition", new[] { 14, 14 } },
+            { "SortBlobs", new[] { 7, 7 } },
             { "TrainPatMaxRedLine", new[] { 21, 22 } },
             { "TransFixtureToPixel", new[] { 6, 7 } },
+            { "TransFixtureToWorld", new[] { 5, 6 } },
+            { "TransPixelToFixture", new[] { 6, 7 } },
             { "WriteDiscrete", new[] { 4, 6 } }
         };
         private const string ToolArityNote = "Fixture = X, Y, Theta; Region = X, Y, Width, Height, Angle[, Curve]";
-        // help syntax lines that leave an argument out
+        // the arguments where the note above does not fit, e.g. help syntax lines that leave one out
         private static readonly Dictionary<string, string> ArityNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            { "EditMaskedRegion", "Image, Fixture X, Y, Theta, Add Masks, Remove Masks, Edit Masks, Move, Size, Rotate, Bend, Name, Show - the syntax line leaves Theta out" },
+            { "SortBlobs", "Blobs, Number to Sort, Sort By, Fixture X, Y, Theta, Show" },
             { "TransFixtureToPixel", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
+            { "TransFixtureToWorld", "Image, Calib, Fixture X, Y, Theta, Show - the syntax line leaves Image out" },
+            { "TransPixelToFixture", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
             { "WriteDiscrete", "Event, Start Bit, Number of Bits, Value[, Override Output Delay, Output Delay] - the syntax line leaves Value out" }
         };
+        // vision-tool syntax lines in the help can leave an argument out that their Inputs table lists (Image, Theta),
+        // so going over their maximum is a warning; the counts above are errors
+        private static readonly Regex VisionSyntaxRx = new Regex("Fixture|Region|Structure|Pattern|Model|Calib", RegexOptions.IgnoreCase);
+        // a whole argument that is a range such as C11:F42, which can stand for several values
+        private static readonly Regex RangeArgRx = new Regex(@"^\$?[A-Za-z]{1,2}\$?\d+\s*:\s*\$?[A-Za-z]{1,2}\$?\d+$");
 
         /// <summary>
         /// In-Sight cell-name rules (Spreadsheet help, "Cell Name"): letters A-Z/a-z, digits and "_" only, must not
@@ -447,20 +463,21 @@ namespace IsvsMcp
             var errs = sheet.Cells.Where(c => c.IsError).ToList();
             if (errs.Count == 0) return set;
             var isErr = new HashSet<string>(errs.Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            var badInputs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase); // other #ERR cells -> their #ERR inputs
             foreach (var c in errs)
-                if (Calls(c.Expression).Any(k => CommsFunctions.Contains(k.Name))) set.Add(c.Address);
+            {
+                if (Calls(c.Expression).Any(k => CommsFunctions.Contains(k.Name))) { set.Add(c.Address); continue; }
+                var inputs = CellRefs(c.Expression);
+                var en = c.Enable as string;
+                if (!string.IsNullOrEmpty(en) && IsCellRef(en)) inputs.Add(CellAddr.Normalize(en.Replace("$", "")));
+                var bad = inputs.Where(isErr.Contains).ToList();
+                if (bad.Count > 0) badInputs[c.Address] = bad;
+            }
             for (bool grew = set.Count > 0; grew; )
             {
                 grew = false;
-                foreach (var c in errs)
-                {
-                    if (set.Contains(c.Address)) continue;
-                    var inputs = CellRefs(c.Expression);
-                    var en = c.Enable as string;
-                    if (!string.IsNullOrEmpty(en) && IsCellRef(en)) inputs.Add(CellAddr.Normalize(en.Replace("$", "")));
-                    var bad = inputs.Where(isErr.Contains).ToList();
-                    if (bad.Count > 0 && bad.All(set.Contains)) { set.Add(c.Address); grew = true; }
-                }
+                foreach (var kv in badInputs)
+                    if (!set.Contains(kv.Key) && kv.Value.All(set.Contains)) { set.Add(kv.Key); grew = true; }
             }
             return set;
         }
@@ -513,6 +530,12 @@ namespace IsvsMcp
         }
 
         private static bool Is(string fn, string name) { return string.Equals(fn, name, StringComparison.OrdinalIgnoreCase); }
+
+        /// <summary>True when a call to fn in the expression passes a whole range, e.g. Calibrate(C11:F42) or And(B2:B9).</summary>
+        private static bool PassesRange(string expr, string fn)
+        {
+            return CallArguments(expr).Any(c => Is(c.Key, fn) && c.Value.Any(RangeArgRx.IsMatch));
+        }
 
         private static bool NumArg(List<string> a, int i, out double v)
         {
@@ -683,11 +706,13 @@ namespace IsvsMcp
                         var how = sig.Note != null ? " (" + sig.Note + ")" : "";
                         // a getter name is documented for several result types with different arguments
                         bool overloaded = call.Name.StartsWith("Get", StringComparison.OrdinalIgnoreCase);
+                        bool vision = !overloaded && VisionSyntaxRx.IsMatch(sig.Text);
                         if (sig.Max >= 0 && call.ArgCount > sig.Max && !seenInJobs)
-                            issues.Add(new Issue { Severity = overloaded ? "warning" : "error", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
+                            issues.Add(new Issue { Severity = overloaded || vision ? "warning" : "error", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
                                 "{0}() called with {1} argument(s) but the In-Sight help syntax takes at most {2}: {3}{4}{5}", call.Name, call.ArgCount, sig.Max, sig.Text, how,
-                                overloaded ? " - check the help for this result type, getters differ" : "") });
-                        else if (call.ArgCount < sig.Required && !seenInJobs)
+                                overloaded ? " - check the help for this result type, getters differ" :
+                                vision ? " - check the help's Inputs table, syntax lines can leave an argument out" : "") });
+                        else if (call.ArgCount < sig.Required && !seenInJobs && !PassesRange(cell.Expression, call.Name))
                             issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
                                 "{0}() called with {1} argument(s); the In-Sight help syntax lists {2} required: {3}{4}", call.Name, call.ArgCount, sig.Required, sig.Text, how) });
                         continue;

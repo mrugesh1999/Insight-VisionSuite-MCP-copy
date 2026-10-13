@@ -383,7 +383,9 @@ namespace IsvsMcp
                 var a = JobArchive.Load(copy);
                 Sheet sh;
                 if (!a.Sheets.TryGetValue("Inspection", out sh)) sh = a.Sheets.Values.First();
-                var errs = sh.Cells.Count(c => c.IsError);
+                // communications cells with no PLC/FTP/TCP partner on the PC are counted apart
+                var commsErrs = Formula.ExpectedErrors(sh);
+                var errs = sh.Cells.Count(c => c.IsError && !commsErrs.Contains(c.Address));
                 sb.AppendLine();
                 var a0 = sh.Get("A0");
                 var shown = a0 != null && a0.Result is JsonObject ? Path.GetFileName(((JsonObject)a0.Result).Str("name") ?? "") : "?";
@@ -397,7 +399,8 @@ namespace IsvsMcp
                 sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
                               (total != null ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
                               note + "  [Vision Suite ran on: " + shown + "]");
-                sb.AppendLine("  " + NamedResults(sh) + (errs > 0 ? "   #ERR cells: " + errs : ""));
+                sb.AppendLine("  " + NamedResults(sh) + (errs > 0 ? "   #ERR cells: " + errs : "") +
+                              (commsErrs.Count > 0 ? "   #ERR expected without a PLC/FTP/TCP partner on the PC: " + commsErrs.Count : ""));
                 byte[] png = null;
                 using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));

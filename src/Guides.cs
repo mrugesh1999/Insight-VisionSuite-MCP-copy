@@ -6,59 +6,166 @@ using System.Text;
 
 namespace IsvsMcp
 {
-    /// <summary>Server instructions, prompts and reference resources exposed over MCP.</summary>
+    /// <summary>Server instructions, guides, prompts and reference resources exposed over MCP.</summary>
     public static class Guides
     {
+        /// <summary>Claude Code (the desktop app's Code tab) cuts server instructions at about 2,000 characters, so they stay
+        /// under this: safety and the In-Sight rules first, the full method in read_guide 'workflow' and the tool descriptions.</summary>
+        public const int InstructionsLimit = 1900;
+
+        // \n line breaks (not a verbatim string) so the length does not depend on the file's line endings
         public const string ServerInstructions =
-@"Connector for Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): Claude designs, builds, tests and documents In-Sight spreadsheet jobs (.jobx) with the user, working like an experienced Cognex application engineer.
+            "Connector for Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): Claude designs, builds, tests and documents spreadsheet jobs (.jobx) with the user.\n\n" +
+            "SAFETY: never write, edit or sign a .jobx file: only Vision Suite saves jobs. Never upload or copy the customer's images anywhere: " +
+            "contact_sheet, view_image and analyze_image read them on this PC. Keep backups: never pass backup_current=false unless the user said so. " +
+            "Ask the user not to touch Vision Suite while a tool drives it.\n\n" +
+            "START: quick_start only for a fresh session or a new project. In its panel the user picks camera, project folder, job and images: do not " +
+            "ask in the chat; point to the panel in one sentence and end your turn. Then the panel becomes a live dashboard. Within the same project, " +
+            "or without a panel, use workspace_setup (choose, ready, switch_emulator), never a new quick_start. When the user moves to a new project, " +
+            "recommend Quick Start.\n\n" +
+            "IN-SIGHT RULES (violations fail with 'WebException: NotFound'): only Cognex In-Sight functions, syntax from lookup_function; cell names " +
+            "use letters, digits and _ only, unique; GetJobTimeOutElapsed/GetJobTimeOutRemaining is the whole formula, on single cells or comma lists (no ranges); " +
+            "plot an If/Choose text result from its own cell; no circular references; A0 stays AcquireImage(); result text inside the image, top-left " +
+            "(PlotString 24 for PASS/FAIL, 12 for details); interactive regions and controls, not X/Y numbers; names Setting_*, Result_*, Speed_*; " +
+            "always report Speed_TotalMs.\n\n" +
+            "ORDER: study the images, solve it locally (analyze_image), design with the layout template, dry_run and preview_sheet, " +
+            "import_to_vision_suite start_from='blank' with verify, run images='train', then 'test' once, document_job. Connector bugs: report_issue, " +
+            "never edit its source.\n\n" +
+            "Full workflow, layout template and rules: read_guide (or isvs://guide/...).";
 
-START: quick_start is for a FRESH SESSION or a NEW PROJECT only. Call it once at the beginning of a conversation. In the Claude desktop app (Code tab or chat) it opens the Quick Start panel, where the user checks the PC, picks the camera model, the project folder, a new or existing job and the test images, and prepares Vision Suite with one button. While the panel is open do NOT ask for any of these in the chat, do not open pickers and do not run workspace_setup yourself: point to the panel in one sentence and end your turn. The panel tells you when the user is done. Then the panel becomes a live dashboard of your steps (every tool call streams into it). Within the same project never reopen Quick Start: another camera, job, image folder or a fresh emulator is a workspace_setup call (choose, ready, switch_emulator) from the user's words, and the dashboard follows. When the user moves on to a NEW project (another customer or project folder), recommend Quick Start: say in one sentence that a fresh session (or the Quick Start panel, if they prefer to stay here) checks the PC and sets up the new project cleanly, and call quick_start when they agree. Guide the user this way when they seem unsure how to begin or switch. Without a panel, or when the user asks in the chat, use workspace_setup. Spreadsheet cameras: IS2802, 3800, 3900, 6900 controller, 8900 and L38.
+        /// <summary>The full working method that does not fit in the server instructions (read_guide 'workflow').</summary>
+        public const string WorkflowGuide =
+@"# Building a job with the connector
 
-IMAGES: the connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox. Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a 'note' saying what you check: it shows large in the chat so the user follows your reasoning), and measure with analyze_image. Split them with image_sets: a TRAINING set (5-15 images covering every class and variation) to develop on, and a held-back TEST set to measure the finished job once. A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
+The full working method. The server instructions carry only the short version, because hosts cut long instructions.
 
-KNOW THE HARDWARE AND THE TOOLS (and check that the documentation is current):
-- camera_reference <model>: sensor, pixel size, lens and FOV tables, lights, I/O wiring, protocols, Edge AI licensing, accessories. optics_calculator: lens, working distance, field of view, mm/pixel, pixels per feature.
-- camera_reference spreadsheet-playbook: expert recipes per application type (presence, orientation, counting, gauging, defects, OCR and codes, colour, assembly), regions, image filters, fixturing and speed. camera_reference function-catalog: every In-Sight 26.2 function by category. Exact syntax: lookup_function, search_help, read_help (the installed 26.2 help). Proven use: search_jobs over the user's own jobs.
+## Start
+
+- quick_start is for a fresh session or a new project only. Call it once at the beginning of a conversation. In the Claude desktop app (Code tab or chat) it opens the Quick Start panel, where the user checks the PC, picks the camera model, the project folder, a new or existing job and the test images, and prepares Vision Suite with one button.
+- While the panel is open, do not ask for any of these in the chat, do not open pickers and do not run workspace_setup yourself: point to the panel in one sentence and end your turn. The panel tells you when the user is done. Then it becomes a live dashboard of your steps (every tool call streams into it).
+- Within the same project never reopen Quick Start: another camera, job, image folder or a fresh emulator is a workspace_setup call (choose, ready, switch_emulator) from the user's words, and the dashboard follows.
+- When the user moves on to a new project (another customer or project folder), recommend Quick Start: say in one sentence that a fresh session (or the Quick Start panel, if they prefer to stay) checks the PC and sets up the new project cleanly, and call quick_start when they agree. Guide the user this way when they seem unsure how to begin or switch.
+- Without a panel, or when the user asks in the chat, use workspace_setup.
+- Spreadsheet cameras: IS2802, 3800, 3900, 6900 controller, 8900 and L38. Advantage cameras are EasyBuilder-only.
+- quick_start also shows whether the Edge AI USB licence key is plugged in, and warns when a newer connector is installed than the one running: then the user quits the Claude desktop app from the tray and opens it again.
+
+## Images
+
+- The connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox.
+- Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a note saying what you check: it shows large in the chat so the user follows your reasoning). Measure with analyze_image.
+- Split them with image_sets: a training set (5-15 images covering every class and variation) to develop on, and a held-back test set to measure the finished job once.
+- A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
+
+## Know the hardware and the tools
+
+Check that the documentation is current.
+
+- camera_reference <model>: sensor, pixel size, lens and FOV tables, lights, I/O wiring, protocols, Edge AI licensing, accessories. optics_calculator: lens, working distance, field of view, mm per pixel, pixels per feature.
+- camera_reference spreadsheet-playbook: expert recipes per application type (presence, orientation, counting, gauging, defects, OCR and codes, colour, assembly), regions, image filters, fixturing and speed. camera_reference function-catalog: every In-Sight 26.2 function by category.
+- Exact syntax: lookup_function, search_help, read_help (the installed 26.2 help). Proven use: search_jobs over the user's own jobs.
 - search_reference / read_reference: the user's own manuals, datasheets, catalogues and wiring guides (newest version first). For anything that may have changed, cross-check the latest documents on cognex.com and support.cognex.com.
-- Edge AI tools (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) beat rule-based tools when parts vary a lot, defects are cosmetic or textured, or rules would take long to tune. In the PC emulator they need the USB licence key (quick_start shows whether it is plugged in); without it they show errors - say so and offer a rule-based design.
+- Edge AI tools (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) beat rule-based tools when parts vary a lot, defects are cosmetic or textured, or rules would take long to tune. In the PC emulator they need the USB licence key (quick_start shows whether it is plugged in). Without it they show errors: say so and offer a rule-based design.
 
-BUILDING A JOB - in this order:
-1. Study the images and the application (requirements, speed budget, camera); explain the strategy in plain language with the Cognex functions you will use.
-2. Solve it locally first with analyze_image, so every region and threshold has a reason.
-3. Design with the layout template (import_to_vision_suite 'layout'; guide isvs://guide/design-files) using the right controls: interactive regions (type region / composite_region with add and subtract shapes; tools take the region cell) instead of X/Y numbers, a Show checkbox per region (automatic), a button to train each pattern, floats for scores, lists for named choices. Settings become Setting_*, results Result_*, timing Speed_*; Speed_TotalMs (total inspection time) is always reported - speed matters.
+## Building a job, in this order
+
+1. Study the images and the application (requirements, speed budget, camera). Explain the strategy in plain language with the Cognex functions you will use.
+2. Solve it locally first with analyze_image, so every region and threshold has a reason. The job itself may only use Cognex In-Sight functions.
+3. Design with the layout template (import_to_vision_suite 'layout'; read_guide 'design-files') using the right controls: interactive regions (type region / composite_region with add and subtract shapes; tools take the region cell) instead of X/Y numbers, a Show checkbox per region (automatic), a button to train each pattern, floats for scores, lists for named choices. Settings become Setting_*, results Result_*, timing Speed_*. Speed_TotalMs (total inspection time) is always reported: speed matters.
 4. dry_run=true, fix every error and warning; preview_sheet and show it.
 5. import_to_vision_suite start_from='blank', image=<a training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
 6. vision_suite_run_images images='train' while improving; images='test' once at the end (playback=true plays them from Vision Suite's Record/Playback filmstrip). Report PASS/FAIL per set and the inspection time.
 7. Every build and run refreshes the job package: the job and application report as PDF and HTML in the Cognex style, sheet picture, design, .zip. Fill its application pages with document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
-ISSUES: when a connector tool fails in a way that looks like a bug, call report_issue and carry on with a workaround. Do not try to find, clone or edit the connector's source code.
 
-IN-SIGHT RULES (Vision Suite rejects violations with 'WebException: NotFound'): cell names use letters, digits and _ only (no dots), unique; GetJobTimeOutElapsed/GetJobTimeOutRemaining must be the whole formula and take single cells or comma lists (no ranges); a text result of If/Choose needs its own cell before it is plotted; no circular references; A0 stays AcquireImage(); result text goes inside the image at the top-left (PlotString font sizes are screen points: 24 for PASS/FAIL, 12 for details). More in isvs://guide/spreadsheet-primer.
+## In-Sight rules
 
-SAFETY: only Vision Suite writes and signs .jobx files - never edit one any other way. Before the open job is replaced, the connector keeps a backup in Claude-Backups if it has changes that are not saved anywhere else; never pass backup_current=false unless the user said so. Tell the user not to touch Vision Suite while a tool drives it.";
+Vision Suite rejects a violation with 'WebException: NotFound'.
+
+- Cell names use letters, digits and _ only (no dots) and are unique.
+- GetJobTimeOutElapsed / GetJobTimeOutRemaining must be the whole formula and take single cells or comma lists (no ranges).
+- A text result of If/Choose needs its own cell before it is plotted.
+- No circular references.
+- A0 stays AcquireImage().
+- Result text goes inside the image at the top-left (PlotString font sizes are screen points: 24 for PASS/FAIL, 12 for details).
+
+More in read_guide 'spreadsheet-primer'.
+
+## Safety
+
+- Only Vision Suite writes and signs .jobx files: never edit one any other way.
+- Before the open job is replaced, the connector keeps a backup in Claude-Backups if it has changes that are not saved anywhere else. Never pass backup_current=false unless the user said so.
+- Tell the user not to touch Vision Suite while a tool drives it.
+
+## Issues
+
+When a connector tool fails in a way that looks like a bug, call report_issue and carry on with a workaround. Do not try to find, clone or edit the connector's source code.
+";
+
+        /// <summary>The guides, as isvs://guide/{id} resources and through read_guide (for hosts that do not show resources):
+        /// id, title, description, embedded docs file (null: <see cref="WorkflowGuide"/>).</summary>
+        private static readonly string[][] GuideList =
+        {
+            new[] { "workflow", "Building a job: the workflow", "The full working method: start, images, hardware and reference sources, Edge AI, building a job step by step, In-Sight rules, safety and the report.", null },
+            new[] { "design-files", "Design files and the layout template", "How to describe a job with the standard layout template (settings, steps, results, tables, {Name} references), verify it and reuse designs.", "design-files.md" },
+            new[] { "spreadsheet-primer", "In-Sight spreadsheet primer", "How In-Sight spreadsheet jobs are structured and the patterns used to build inspections.", "spreadsheet-primer.md" },
+            new[] { "jobx-format", ".jobx / .cxdx file format", "On-disk layout of In-Sight Vision Suite job and snippet files as read by this connector.", "jobx-format.md" },
+            new[] { "troubleshooting", "Troubleshooting", "Fixes for installing and starting the connector, controlling Vision Suite, the emulator and company networks.", "troubleshooting.md" }
+        };
+
+        /// <summary>Workflow notes that used to be in the server instructions, added to the tools they apply to: a tool's
+        /// description reaches the model whole, long server instructions do not.</summary>
+        private static readonly string[][] ToolNotes =
+        {
+            new[] { "import_to_vision_suite", "Before it: study the images and solve the inspection locally with analyze_image, so every region and threshold has a reason. " +
+                    "Use the right controls: interactive regions (region / composite_region cells that the tools take) instead of X/Y numbers, a Train button per " +
+                    "pattern, floats for scores, lists for named choices. Pass a training image as 'image'. The full order and the In-Sight rules: read_guide 'workflow'." },
+            new[] { "camera_reference", "Edge AI tools (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) beat rule-based tools when parts vary a lot, " +
+                    "defects are cosmetic or textured, or rules would take long to tune. The PC emulator needs the USB licence key for them (quick_start shows it): " +
+                    "without it they show errors, so say so and offer a rule-based design. Exact syntax: lookup_function. Proven use: search_jobs." },
+            new[] { "search_reference", "For anything that may have changed, cross-check the latest documents on cognex.com and support.cognex.com." },
+            new[] { "document_job", "Fill application from what the user told you (requirements, findings, proposed camera, lens, light and working distance from " +
+                    "optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path." }
+        };
+
+        /// <summary>A guide's text by id, or null.</summary>
+        public static string GuideText(string id)
+        {
+            var g = GuideList.FirstOrDefault(x => string.Equals(x[0], (id ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            if (g == null) return null;
+            return g[3] == null ? WorkflowGuide : Embedded(g[3]);
+        }
 
         public static void Register(McpServer server, Toolbox tb)
         {
-            server.Resources.Add(new ResourceDef
+            if (ServerInstructions.Length > InstructionsLimit)
+                Log.Write("server instructions are " + ServerInstructions.Length + " characters, over " + InstructionsLimit + ": Claude Code cuts them");
+            foreach (var guide in GuideList)
             {
-                Uri = "isvs://guide/spreadsheet-primer",
-                Name = "In-Sight spreadsheet primer",
-                Description = "How In-Sight spreadsheet jobs are structured and the patterns used to build inspections.",
-                Read = () => Embedded("spreadsheet-primer.md")
-            });
-            server.Resources.Add(new ResourceDef
+                var g = guide;
+                server.Resources.Add(new ResourceDef
+                {
+                    Uri = "isvs://guide/" + g[0],
+                    Name = g[1],
+                    Description = g[2],
+                    Read = () => GuideText(g[0])
+                });
+            }
+            server.Tools.Add(new ToolDef
             {
-                Uri = "isvs://guide/design-files",
-                Name = "Design files and the layout template",
-                Description = "How to describe a job with the standard layout template (settings, steps, results, tables, {Name} references), verify it and reuse designs.",
-                Read = () => Embedded("design-files.md")
+                Name = "read_guide",
+                Title = "Read a guide",
+                Description = "The connector's guides as text (the isvs://guide/* resources, for hosts that do not show resources). 'workflow': the full " +
+                              "working method (start, images, reference sources, Edge AI, building a job step by step, In-Sight rules, the report) - read it " +
+                              "before building a job. 'design-files': the layout template. 'spreadsheet-primer': how In-Sight jobs are built. 'jobx-format': " +
+                              "the job file format. 'troubleshooting': install and Vision Suite problems. Without a name: the list. Reference cards " +
+                              "(cameras, spreadsheet-playbook, function-catalog) come from camera_reference.",
+                InputSchema = S.Object(S.Props("name", S.Enum("The guide (default: the list).", GuideList.Select(g => g[0]).ToArray()))),
+                Handler = ReadGuide
             });
-            server.Resources.Add(new ResourceDef
+            foreach (var note in ToolNotes)
             {
-                Uri = "isvs://guide/jobx-format",
-                Name = ".jobx / .cxdx file format",
-                Description = "On-disk layout of In-Sight Vision Suite job and snippet files as read by this connector.",
-                Read = () => Embedded("jobx-format.md")
-            });
+                var tool = server.Tools.FirstOrDefault(t => t.Name == note[0]);
+                if (tool != null) tool.Description = tool.Description.TrimEnd() + " " + note[1];
+            }
 
             foreach (var card in Reference.Cards)
             {
@@ -113,6 +220,18 @@ SAFETY: only Vision Suite writes and signs .jobx files - never edit one any othe
                     "3. List problems: cached errors and their likely cause, regions that do not do what their name says, hard-coded values that should be controls, missing fixturing, fragile thresholds (e.g. absolute brightness under vignetting).\n" +
                     "4. Use lookup_function to confirm argument meanings before making claims. Propose concrete cell changes."
             });
+        }
+
+        private static ToolResult ReadGuide(JsonObject args)
+        {
+            var name = args.Str("name");
+            if (string.IsNullOrWhiteSpace(name) || name.Trim() == "list")
+                return new ToolResult().Text("Guides (read_guide name=...):\n" + string.Join("\n", GuideList.Select(g => "- " + g[0] + ": " + g[2]).ToArray()));
+            var text = GuideText(name);
+            if (text == null)
+                throw new ToolException("No guide '" + name + "'. Guides: " + string.Join(", ", GuideList.Select(g => g[0]).ToArray()) +
+                                        ". Reference cards (cameras, spreadsheet-playbook, function-catalog): camera_reference.");
+            return new ToolResult().Text(text);
         }
 
         public static string Embedded(string name)

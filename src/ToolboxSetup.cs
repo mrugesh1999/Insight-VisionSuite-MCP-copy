@@ -36,7 +36,10 @@ namespace IsvsMcp
                     "the panel and end your turn; the panel sends a message when the user is done. Pass project_folder / emulator_model only when the user " +
                     "already named them. When setup is done the panel turns into a live dashboard of your work. Changes within the same project go through " +
                     "workspace_setup, never a new quick_start; when the user starts a NEW project, recommend Quick Start (or a fresh session) and call it when " +
-                    "they agree. Hosts without panels get the checks as text: then use workspace_setup.",
+                    "they agree. Hosts without panels get the checks as text: then use workspace_setup. The check also shows the Edge AI USB licence key " +
+                    "(the PC emulator needs it for EdgeAI* tools) and says when a newer connector is installed than the one running: then tell the user to " +
+                    "restart the Claude desktop app. Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Once set up, work in the order of read_guide " +
+                    "'workflow' (study, solve locally, design, dry run, import, train and test runs, report).",
                 InputSchema = S.Object(S.Props(
                     "emulator_model", S.Str("Camera model the user named, e.g. IS3905M. Leave out otherwise: the user picks it in the panel."),
                     "project_folder", S.Str("Project folder the user named (job + test images). Leave out otherwise: the user picks it in the panel."),
@@ -493,6 +496,8 @@ namespace IsvsMcp
                 }
             }
             var key = Setup.EdgeAiKey();
+            string restart;
+            var versions = ConnectorVersions(out restart);
 
             bool ready = checks.Where(c => c.Id != "job" && c.Id != "images" && c.Id != "project").All(c => c.State == "ok" || (c.State == "warn" && c.Id == "leftovers")) &&
                          (!projectChosen || checks.Where(c => c.Id == "project").All(c => c.State == "ok"));
@@ -503,6 +508,7 @@ namespace IsvsMcp
             if (panel && McpServer.ClientShowsApps)
             {
                 sb.AppendLine("QUICK START panel is open in the chat (In-Sight Vision Suite connector " + ServerVersion + ").");
+                if (restart != null) sb.AppendLine("IMPORTANT, tell the user in your reply: " + restart);
                 sb.AppendLine("The user now checks the PC, picks the camera model, project folder, job and test images in the panel and presses Prepare; the panel then sends you a message with the choices.");
                 sb.AppendLine("Do NOT ask for any of these in the chat, do not open choose_path, do not call workspace_setup or quick_start yourself, and do not upload or copy the project images anywhere.");
                 sb.AppendLine("Reply with one short sentence pointing to the panel (e.g. \"Pick your camera and project folder in the panel above - I'll take it from there.\") and end your turn.");
@@ -517,6 +523,7 @@ namespace IsvsMcp
             else
             {
                 sb.AppendLine("QUICK START - In-Sight Vision Suite connector " + ServerVersion);
+                if (restart != null) sb.AppendLine("[WARN] " + restart);
                 if (!string.IsNullOrEmpty(message)) sb.AppendLine(message).AppendLine();
                 foreach (var n in notes) sb.AppendLine(n);
                 foreach (var c in checks)
@@ -585,7 +592,8 @@ namespace IsvsMcp
             o["modelInfo"] = infos;
             o["connectedJob"] = job;
             o["session"] = SessionJson(false);
-            o["server"] = Json.Obj("version", ServerVersion, "client", McpServer.ClientName);
+            o["server"] = Json.Obj("version", ServerVersion, "client", McpServer.ClientName, "running", versions["running"], "installed", versions["installed"],
+                                   "restartNeeded", versions["restartNeeded"], "restartMessage", restart);
             Session.LastCheck = Json.Obj("ready", ready, "installed", installed, "running", o["running"], "at", DateTime.Now.ToString("s"));
             result.Structured = o;
             return result;

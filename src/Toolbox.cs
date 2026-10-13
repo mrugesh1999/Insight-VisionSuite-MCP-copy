@@ -17,11 +17,68 @@ namespace IsvsMcp
         private HelpIndex _help;
         public const string ServerVersion = "1.1.0";
 
+        /// <summary>The program file this process runs, as it was at startup. The Claude desktop app keeps a connector running
+        /// until it restarts, so an update installed meanwhile only takes effect after a restart.</summary>
+        private readonly FileStamp _startedFrom;
+
         public Toolbox(Config cfg, CognexInstall install)
         {
+            _startedFrom = FileStamp.Of(System.Reflection.Assembly.GetExecutingAssembly().Location);
             Cfg = cfg;
             Install = install;
             Library = new JobLibrary(cfg);
+        }
+
+        public const string RestartLine = "A newer connector is installed: quit the Claude desktop app from the tray and open it again";
+
+        /// <summary>Path, size and time of a file; null when it does not exist.</summary>
+        private sealed class FileStamp
+        {
+            public string Path;
+            public long Size;
+            public DateTime Modified;
+
+            public static FileStamp Of(string path)
+            {
+                try
+                {
+                    var fi = new FileInfo(path);
+                    return fi.Exists ? new FileStamp { Path = fi.FullName, Size = fi.Length, Modified = fi.LastWriteTimeUtc } : null;
+                }
+                catch (Exception) { return null; }
+            }
+
+            public bool SameAs(FileStamp o) { return o != null && o.Size == Size && o.Modified == Modified; }
+
+            public string Local { get { return Modified.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture); } }
+
+            public JsonObject ToJson()
+            {
+                return Json.Obj("path", Path, "size", Size, "modified", Modified.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+            }
+        }
+
+        /// <summary>The running connector against the one installed now: {running, installed, restartNeeded}, and the restart
+        /// line for the user (null when nothing changed). Only file stats, no process start.</summary>
+        private JsonObject ConnectorVersions(out string restartNote)
+        {
+            var running = _startedFrom;
+            var now = running == null ? null : FileStamp.Of(running.Path);
+            // the file Claude started was replaced (the installer renames a running exe and copies the new one in its place)
+            bool replaced = running != null && now != null && !running.SameAs(now);
+            bool isInstalled = running != null && string.Equals(running.Path, Path.GetFullPath(Installer.TargetExe), StringComparison.OrdinalIgnoreCase);
+            var installed = replaced || isInstalled ? now : FileStamp.Of(Installer.TargetExe);
+            // Claude runs another copy (e.g. a build folder) and a newer one was installed since
+            bool newer = !replaced && !isInstalled && running != null && installed != null && !running.SameAs(installed) && installed.Modified > running.Modified;
+            bool restart = replaced || newer;
+            restartNote = restart ? RestartLine + " (this chat runs the copy from " + running.Local + ", the installed one is from " + installed.Local + ")." : null;
+            var r = new JsonObject();
+            var rj = running == null ? new JsonObject() : running.ToJson();
+            rj["version"] = ServerVersion;
+            r["running"] = rj;
+            r["installed"] = installed == null ? null : installed.ToJson();
+            r["restartNeeded"] = restart;
+            return r;
         }
 
         public HelpIndex Help
@@ -59,7 +116,7 @@ namespace IsvsMcp
             {
                 Name = "get_environment",
                 Title = "Environment",
-                Description = "Shows the detected Cognex In-Sight installation (Vision Suite, spreadsheet editor/firmware versions, emulators, local help), the workspace folders this connector can read/write, and important notes (e.g. job signing). quick_start gives the same plus what is running and what to do next.",
+                Description = "Shows the detected Cognex In-Sight installation (Vision Suite, spreadsheet editor/firmware versions, emulators, local help), the workspace folders this connector can read/write, whether a newer connector is installed than the one running, and important notes (e.g. job signing). quick_start gives the same plus what is running and what to do next.",
                 InputSchema = S.Object(S.Props()),
                 Handler = GetEnvironment
             });
@@ -150,7 +207,10 @@ namespace IsvsMcp
         private ToolResult GetEnvironment(JsonObject args)
         {
             var o = new JsonObject();
-            o["server"] = Json.Obj("name", "insight-vision-suite", "version", ServerVersion, "exe", System.Reflection.Assembly.GetExecutingAssembly().Location);
+            string restart;
+            var versions = ConnectorVersions(out restart);
+            o["server"] = Json.Obj("name", "insight-vision-suite", "version", ServerVersion, "exe", System.Reflection.Assembly.GetExecutingAssembly().Location,
+                                   "running", versions["running"], "installed", versions["installed"], "restartNeeded", versions["restartNeeded"]);
             o["config"] = Json.Obj("path", Cfg.ConfigPath, "exists", File.Exists(Cfg.ConfigPath), "preferredVersion", Cfg.PreferredVersion, "projectFolder", Cfg.DefaultProject);
             o["workspaceRoots"] = Cfg.Roots.Select(r => (object)Json.Obj("name", r.Name, "path", r.Path)).ToList();
             o["cognex"] = Install.ToJson();
@@ -162,6 +222,7 @@ namespace IsvsMcp
                 "Jobs are built inside Vision Suite (import_to_vision_suite), which saves and signs them. A .jobx edited by any other program fails its signature check and will not open; this connector never writes or signs .jobx files itself.",
                 "Use search_jobs / lookup_function to learn from the user's own past jobs and the installed In-Sight help before writing formulas."
             };
+            if (restart != null) notes.Insert(0, restart);
             if (Install.ActiveEditor == null) notes.Add("No In-Sight Vision Suite spreadsheet editor found: function help is unavailable, everything else works.");
             if (Cfg.Roots.Count == 0) notes.Add("No workspace folders configured. Use choose_path (purpose account) or quick_start account_folder, or edit " + Cfg.ConfigPath + ".");
             o["notes"] = notes;

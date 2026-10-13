@@ -22,10 +22,11 @@ namespace IsvsMcp
                     "frame rate, lens options and FOV tables, integrated lights, I/O and wiring pin-outs, power, protocols, Edge AI licensing, accessories " +
                     "and job-design notes - with the source documents and their dates. Also topics: lighting, lenses-optics, accessories, communications, " +
                     "validation, vision-suite-tools, product-guide, spreadsheet-playbook (how an expert solves each application type: tools, regions, " +
-                    "filters, fixturing, speed), function-catalog (every In-Sight 26.2 function by category). topic='list' lists them. Read the card for " +
+                    "filters, fixturing, speed), function-catalog (every In-Sight 26.2 function by category). topic='list' lists them; topic='library' " +
+                    "shows the document library (manuals installed with In-Sight, the user's folders, cloud-only and unreadable files). Read the card for " +
                     "the chosen camera before designing a job; check online (cognex.com, support.cognex.com) when a newer document may exist.",
                 InputSchema = S.Object(S.Props(
-                    "topic", S.Str("A camera model (IS3905M), a family (is3900, 3800, l38) or a topic id; 'list' for all."),
+                    "topic", S.Str("A camera model (IS3905M), a family (is3900, 3800, l38) or a topic id; 'list' for all; 'library' for the document library."),
                     "section", S.Str("Only this section, e.g. 'I/O and wiring', 'Optics', 'Models' (default: the whole card)."),
                     "max_chars", S.Int("Maximum characters (default 16000).", 1000, 100000)), "topic"),
                 Handler = CameraReference
@@ -35,10 +36,11 @@ namespace IsvsMcp
                 Name = "search_reference",
                 Title = "Search reference library",
                 Description =
-                    "Full-text search of the reference cards and the user's own Cognex documents (datasheets, reference manuals, quick references, lighting " +
-                    "and lens catalogues, I/O and PLC guides - by default the 'Helpful Resources' folder in Documents/OneDrive, indexed on this PC and kept " +
-                    "current when files change; newer versions of a document rank above older ones). Returns short passages with their source and an id " +
-                    "for read_reference. Use it for wiring, pin-outs, cable part numbers, protocol set-up, lens and light choice, specs.",
+                    "Full-text search of the reference cards, the manuals installed with In-Sight (reference manuals and quick references per camera " +
+                    "family - the same on every PC with that version) and the user's own Cognex documents (datasheets, manuals, lighting and lens " +
+                    "catalogues, I/O, PLC and FTP guides - by default the 'Helpful Resources' folder in Documents/OneDrive; PDF, Word, text). Indexed on " +
+                    "this PC and kept current when files change; newer versions of a document rank above older ones. Returns short passages with their " +
+                    "source and an id for read_reference. Use it for wiring, pin-outs, cable part numbers, protocol set-up, lens and light choice, specs.",
                 InputSchema = S.Object(S.Props(
                     "query", S.Str("Words, e.g. 'breakout cable pinout trigger input', 'EtherNet/IP assembly', 'ring light red 625'."),
                     "camera", S.Str("Prefer documents for this camera / family (e.g. IS3905M)."),
@@ -103,8 +105,16 @@ namespace IsvsMcp
                 var sb = new StringBuilder("Reference cards (camera_reference topic=<id>):\n");
                 foreach (var c in Reference.Cards) sb.AppendLine("- " + c.Id + ": " + c.Title + (string.IsNullOrEmpty(c.Covers) ? "" : " - " + Clip(c.Covers, 140)));
                 sb.AppendLine("Camera data: " + Reference.Cameras.Count + " models, " + Reference.Lenses.Count + " lenses, " + Reference.FovTables.Count + " FOV tables.");
-                sb.AppendLine("Local documents: " + Reference.IndexStatus);
+                sb.AppendLine(Reference.LibrarySummary());
                 return new ToolResult().Text(sb.ToString().TrimEnd());
+            }
+            if (string.Equals(topic, "library", StringComparison.OrdinalIgnoreCase))
+            {
+                Reference.StartIndex(Cfg, Install);
+                Reference.WaitForIndex(25000);
+                var lib = Reference.LibraryStatus();
+                if (Reference.Building) lib = "(Still indexing - " + Reference.IndexStatus + ".)\n" + lib;
+                return new ToolResult().Text(lib);
             }
             var card = Reference.FindCard(topic);
             if (card == null) throw new ToolException("No reference card for '" + topic + "'. Cards: " + string.Join(", ", Reference.Cards.Select(c => c.Id).ToArray()) + ". Or use search_reference.");
@@ -125,11 +135,11 @@ namespace IsvsMcp
                 foreach (var h in hits) text.AppendLine("## " + h.Key).AppendLine(h.Value).AppendLine();
             }
             else text.AppendLine("# " + card.Title).AppendLine(card.Text);
-            var docs = Reference.Documents.Where(d => d.Family == card.Id && !d.Superseded).OrderByDescending(d => d.Date).Take(12).ToList();
+            var docs = Reference.Documents.Where(d => d.Family == card.Id && !d.Superseded).OrderByDescending(d => d.Installed).ThenByDescending(d => d.Date).Take(12).ToList();
             if (docs.Count > 0)
             {
                 text.AppendLine().AppendLine("Documents on this PC for " + card.Id + " (search_reference finds passages in them):");
-                foreach (var d in docs) text.AppendLine("- " + d.Rel + " (" + d.Date.ToString("yyyy-MM") + ")");
+                foreach (var d in docs) text.AppendLine("- " + d.Rel + " (" + d.Date.ToString("yyyy-MM") + (d.Installed ? ", installed with In-Sight" : "") + ")");
             }
             if (!string.IsNullOrEmpty(card.Sources)) text.AppendLine().AppendLine("Card sources: " + card.Sources);
             var s2 = text.ToString().TrimEnd();
@@ -139,12 +149,16 @@ namespace IsvsMcp
 
         private ToolResult SearchReference(JsonObject args)
         {
-            Reference.StartIndex(Cfg);
+            Reference.StartIndex(Cfg, Install);
             Reference.WaitForIndex(25000);
             var hits = Reference.Search(args.Str("query"), args.Str("camera"), Json.AsInt(args["limit"] ?? 8, 8), true);
             var sb = new StringBuilder();
             if (Reference.Building) sb.AppendLine("(The document index is still being built - " + Reference.IndexStatus + "; results so far cover the reference cards.)");
-            if (hits.Count == 0) { sb.AppendLine("Nothing matched. Try other words, or camera_reference topic='list'."); return new ToolResult().Text(sb.ToString().TrimEnd()); }
+            if (hits.Count == 0)
+            {
+                sb.AppendLine("Nothing matched. Try other words, or camera_reference topic='list'.");
+                return new ToolResult().Text(sb.Append(Reference.LibrarySummary()).ToString());
+            }
             foreach (var h in hits)
             {
                 var p = h.Passage;
@@ -152,12 +166,13 @@ namespace IsvsMcp
                 sb.AppendLine("  " + h.Snippet);
             }
             sb.AppendLine("read_reference id=<id> gives the full passage.");
-            return new ToolResult().Text(sb.ToString().TrimEnd());
+            sb.Append(Reference.LibrarySummary());
+            return new ToolResult().Text(sb.ToString());
         }
 
         private ToolResult ReadReference(JsonObject args)
         {
-            Reference.StartIndex(Cfg);
+            Reference.StartIndex(Cfg, Install);
             Reference.WaitForIndex(25000);
             List<RefPassage> next;
             var p = Reference.Passage(args.Str("id"), out next);

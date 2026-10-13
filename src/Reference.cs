@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Xml;
 
 namespace IsvsMcp
 {
@@ -51,10 +53,12 @@ namespace IsvsMcp
     /// <item>Curated cards (docs/reference/*.md, built into the exe): one per camera family and topic (lighting, lenses
     /// and optics, communications, accessories, validation, Edge AI ...) plus structured camera / lens / light data
     /// (docs/reference/data/*.json) for sensor matching and the optics calculator.</item>
-    /// <item>The user's own documents (datasheets, reference manuals, catalogues, wiring guides - by default the
-    /// "Helpful Resources" folder in Documents or OneDrive): their text is extracted once with the Windows PDF filter,
-    /// cached in %LOCALAPPDATA%\ISVS-MCP\reference-cache and searched together with the cards. The newest version of
-    /// a document wins; older ones are marked superseded.</item>
+    /// <item>Documents: the manuals installed with the active In-Sight version (Docs\*.pdf - the same on every PC with
+    /// that version) and the user's own documents (datasheets, reference manuals, catalogues, wiring guides - by
+    /// default the "Helpful Resources" folder in Documents or OneDrive). Their text is extracted once (Windows PDF
+    /// filter, .docx, .txt, .md), cached in %LOCALAPPDATA%\ISVS-MCP\reference-cache and searched together with the
+    /// cards. The newest version of a document wins (an installed manual beats a personal copy unless the copy's name
+    /// carries a newer date); older ones are marked superseded.</item>
     /// </list>
     /// </summary>
     public static class Reference
@@ -259,7 +263,7 @@ namespace IsvsMcp
             return Cards.FirstOrDefault(c => (c.Title ?? "").ToLowerInvariant().Contains(q) || (c.Covers ?? "").ToLowerInvariant().Contains(q));
         }
 
-        // ------------------------------------------------------------------ the user's documents
+        // ------------------------------------------------------------------ documents: installed manuals and the user's own
 
         private static List<RefPassage> _passages;
         private static List<RefDoc> _docs;
@@ -271,20 +275,35 @@ namespace IsvsMcp
         {
             public string Path, Rel, Title, Family, Key;
             public DateTime Date;
-            public bool Superseded;
+            public bool Superseded, Installed, DatedByName;
             public int Passages;
             public string NewerVersion;
         }
+
+        /// <summary>Where documents come from: the active In-Sight version's Docs folder or one of the user's folders.</summary>
+        public sealed class LibrarySource
+        {
+            public string Label, Path;   // label: "In-Sight 26.2.0" for the installed manuals, else the folder
+            public bool Installed;
+            public int Documents;
+        }
+
+        private static List<LibrarySource> _sources = new List<LibrarySource>();
+        private static List<string> _cloudOnly = new List<string>(), _unreadable = new List<string>();   // files only in OneDrive; files that failed
+        private static int _passageCount, _noText;
 
         public static List<RefDoc> Documents { get { lock (Gate) return _docs == null ? new List<RefDoc>() : _docs.ToList(); } }
         public static string IndexStatus { get { return _status; } }
         public static List<string> Folders { get { lock (Gate) return _folders.ToList(); } }
 
+        // Sensitive or customer-specific material (pricing, competitive, customer presentations, visit planning) is never indexed.
         private static readonly string[] SkipFolderNames =
         {
             "node_modules", ".git", "AI Tools", "Competitive Literature", "Competitive Pricing", "Customer Presentations", "Pre-visit Planning",
-            "Power Point Templates", "Bulletin", "Brochures", "Feasibility Examples", "Training", "FTP"
+            "Power Point Templates", "Bulletin", "Brochures", "Feasibility Examples"
         };
+        // ... and neither are files named like sales material (prices, quotes, call sheets, contact lists, outreach, shipping labels).
+        private static readonly string[] SkipFileWords = { "pric", "quote", "sales", "cadence", "contact list", "shipping" };
 
         /// <summary>Default library folders: "Helpful Resources" in Documents (OneDrive or local).</summary>
         public static List<string> DetectFolders(Config cfg)
@@ -304,8 +323,18 @@ namespace IsvsMcp
             return list;
         }
 
-        /// <summary>Starts (re)indexing in the background; returns at once. Cached text makes later runs quick.</summary>
-        public static void StartIndex(Config cfg)
+        /// <summary>The manuals installed with the active In-Sight version (its Docs\*.pdf), or null.</summary>
+        public static LibrarySource InstalledManuals(CognexInstall install)
+        {
+            if (install == null || install.ActiveEditor == null) return null;
+            var dir = System.IO.Path.Combine(install.ActiveEditor.Path, "Docs");
+            if (!Directory.Exists(dir)) return null;
+            return new LibrarySource { Label = "In-Sight " + install.ActiveEditor.Version, Path = dir, Installed = true };
+        }
+
+        /// <summary>Starts (re)indexing in the background; returns at once. Cached text makes later runs quick.
+        /// Without <paramref name="install"/> the In-Sight installation is detected here.</summary>
+        public static void StartIndex(Config cfg, CognexInstall install = null)
         {
             lock (Gate)
             {
@@ -315,7 +344,7 @@ namespace IsvsMcp
             var folders = DetectFolders(cfg);
             var th = new Thread(() =>
             {
-                try { BuildIndex(folders); }
+                try { BuildIndex(folders, InstalledManuals(install ?? CognexInstall.Detect(cfg.PreferredVersion))); }
                 catch (Exception ex) { _status = "indexing failed: " + ex.Message; Log.Write("Reference index failed: " + ex); }
                 finally { _building = false; }
             });
@@ -349,13 +378,30 @@ namespace IsvsMcp
             catch (Exception) { return true; }
         }
 
-        private static void BuildIndex(List<string> folders)
+        private sealed class PendingFile
+        {
+            public string File;
+            public LibrarySource Source;
+        }
+
+        private static void BuildIndex(List<string> folders, LibrarySource manuals)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            _status = "indexing " + string.Join("; ", folders.ToArray());
-            var files = new List<KeyValuePair<string, string>>();   // file, root
+            _status = "indexing " + (manuals != null ? manuals.Path + "; " : "") + string.Join("; ", folders.ToArray());
+            var sources = new List<LibrarySource>();
+            var files = new List<PendingFile>();
+            if (manuals != null)
+            {
+                // the manuals installed with In-Sight: top-level PDFs only (not the help or the licences)
+                sources.Add(manuals);
+                string[] pdfs;
+                try { pdfs = Directory.GetFiles(manuals.Path, "*.pdf"); } catch (Exception) { pdfs = new string[0]; }
+                foreach (var f in pdfs.Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f)) files.Add(new PendingFile { File = f, Source = manuals });
+            }
             foreach (var root in folders)
             {
+                var src = new LibrarySource { Label = root, Path = root };
+                sources.Add(src);
                 var stack = new Stack<string>();
                 stack.Push(root);
                 while (stack.Count > 0)
@@ -367,26 +413,31 @@ namespace IsvsMcp
                     {
                         var n = System.IO.Path.GetFileName(s);
                         if (SkipFolderNames.Any(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase)) || n.StartsWith(".") ||
-                            n.IndexOf("pric", StringComparison.OrdinalIgnoreCase) >= 0 || n.StartsWith("Claude-", StringComparison.OrdinalIgnoreCase)) continue;
+                            n.IndexOf("pric", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("competitive", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("customer", StringComparison.OrdinalIgnoreCase) >= 0 || n.StartsWith("Claude-", StringComparison.OrdinalIgnoreCase)) continue;
                         stack.Push(s);
                     }
                     foreach (var f in here)
                     {
                         var ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
-                        if (ext != ".pdf" && ext != ".txt" && ext != ".md") continue;
+                        if (ext != ".pdf" && ext != ".docx" && ext != ".txt" && ext != ".md") continue;
                         var name = System.IO.Path.GetFileName(f);
-                        if (name.IndexOf("pric", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("quote", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                        files.Add(new KeyValuePair<string, string>(f, root));
+                        if (name.StartsWith("~$") || SkipFileWords.Any(w => name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                        files.Add(new PendingFile { File = f, Source = src });
                     }
                 }
             }
             Directory.CreateDirectory(CacheDir);
             var docs = new List<RefDoc>();
             var passages = new List<RefPassage>();
-            int extracted = 0, cached = 0, skipped = 0, failed = 0;
-            foreach (var kv in files)
+            var cloudOnly = new List<string>();
+            var unreadable = new List<string>();
+            int extracted = 0, cached = 0, noText = 0;
+            foreach (var pf in files)
             {
-                var f = kv.Key;
+                var f = pf.File;
+                var installed = pf.Source.Installed;
+                var rel = installed ? pf.Source.Label + " Docs\\" + System.IO.Path.GetFileName(f) : f.Substring(pf.Source.Path.Length).TrimStart('\\');
                 FileInfo fi;
                 try { fi = new FileInfo(f); } catch (Exception) { continue; }
                 var hash = Hash(f.ToLowerInvariant() + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks);
@@ -395,23 +446,27 @@ namespace IsvsMcp
                 if (File.Exists(cache)) { try { text = File.ReadAllText(cache, Encoding.UTF8); cached++; } catch (Exception) { } }
                 if (text == null)
                 {
-                    if (IsCloudOnly(f)) { skipped++; continue; }
+                    if (IsCloudOnly(f)) { cloudOnly.Add(rel); continue; }
                     try
                     {
-                        text = f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? PdfText.Extract(f, 90000) : File.ReadAllText(f, Encoding.UTF8);
+                        text = ReadText(f);
                         File.WriteAllText(cache, text, new UTF8Encoding(false));
                         extracted++;
                     }
-                    catch (Exception ex) { failed++; Log.Write("Reference: could not read " + f + ": " + ex.Message); continue; }
+                    catch (Exception ex) { unreadable.Add(rel); Log.Write("Reference: could not read " + f + ": " + ex.Message); continue; }
                 }
-                if (string.IsNullOrWhiteSpace(text)) continue;
-                var rel = f.Substring(kv.Value.Length).TrimStart('\\');
+                if (string.IsNullOrWhiteSpace(text)) { noText++; continue; }
+                var name = System.IO.Path.GetFileNameWithoutExtension(f);
                 var top = rel.Contains("\\") ? rel.Substring(0, rel.IndexOf('\\')) : "";
+                bool byName;
                 var doc = new RefDoc
                 {
-                    Path = f, Rel = rel, Title = System.IO.Path.GetFileNameWithoutExtension(f), Family = FamilyOfFolder(top),
-                    Date = DocDate(System.IO.Path.GetFileNameWithoutExtension(f), fi.LastWriteTime)
+                    Path = f, Rel = rel, Installed = installed,
+                    Title = installed ? name.Replace('_', ' ') : name,
+                    Family = installed ? FamilyOfName(name) ?? "general" : FamilyOf(top, name),
+                    Date = DocDate(name, fi.LastWriteTime, out byName)
                 };
+                doc.DatedByName = byName;
                 if (Regex.IsMatch(doc.Title, "^[0-9a-f]{20,}$"))
                 {
                     // a download named by its hash: the first line of the document names it
@@ -420,6 +475,7 @@ namespace IsvsMcp
                 }
                 doc.Key = doc.Family + "|" + TitleKey(doc.Title);
                 docs.Add(doc);
+                pf.Source.Documents++;
                 int n = 0;
                 foreach (var chunk in Chunks(text, 1400))
                 {
@@ -432,19 +488,137 @@ namespace IsvsMcp
                 doc.Passages = n;
                 _status = "indexing: " + docs.Count + " of " + files.Count + " documents";
             }
-            // newest version of each document wins
+            // newest version of each document wins; a manual installed with In-Sight beats a personal copy unless the
+            // copy's name carries a newer date (a personal copy's file date says when it was saved, not written)
             foreach (var g in docs.GroupBy(d => d.Key).Where(g => g.Count() > 1))
             {
                 var newest = g.OrderByDescending(d => d.Date).First();
+                var inst = g.Where(d => d.Installed).OrderByDescending(d => d.Date).FirstOrDefault();
+                if (inst != null && !(newest.DatedByName && newest.Date > inst.Date)) newest = inst;
                 foreach (var d in g.Where(d => d != newest)) { d.Superseded = true; d.NewerVersion = newest.Rel; }
             }
             var superseded = new HashSet<string>(docs.Where(d => d.Superseded).Select(d => d.Rel), StringComparer.OrdinalIgnoreCase);
             foreach (var p in passages) p.Superseded = superseded.Contains(p.Source);
-            lock (Gate) { _docs = docs; _passages = passages; _folders = folders; }
-            _status = docs.Count + " documents indexed (" + passages.Count + " passages; " + extracted + " read now, " + cached + " from cache" +
-                      (skipped > 0 ? ", " + skipped + " cloud-only files skipped - open them once in OneDrive to include them" : "") +
-                      (failed > 0 ? ", " + failed + " unreadable" : "") + ") in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
+            lock (Gate)
+            {
+                _docs = docs; _passages = passages; _folders = folders; _sources = sources;
+                _cloudOnly = cloudOnly; _unreadable = unreadable; _passageCount = passages.Count; _noText = noText;
+            }
+            _status = docs.Count + " documents indexed (" + (manuals != null ? manuals.Documents + " " + manuals.Label + " manuals; " : "") +
+                      passages.Count + " passages; " + extracted + " read now, " + cached + " from cache" +
+                      (cloudOnly.Count > 0 ? ", " + cloudOnly.Count + " cloud-only files skipped - open them once in OneDrive to include them" : "") +
+                      (unreadable.Count > 0 ? ", " + unreadable.Count + " unreadable" : "") + (noText > 0 ? ", " + noText + " without text" : "") +
+                      ") in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
             Log.Write("Reference library: " + _status);
+        }
+
+        /// <summary>The library in a few lines: documents per source, cloud-only and unreadable files.</summary>
+        public static string LibraryStatus()
+        {
+            if (_docs == null) return "Document library: " + _status + ".";
+            var inv = CultureInfo.InvariantCulture;
+            List<LibrarySource> sources; List<string> cloud, bad; int docs, passages, noText;
+            lock (Gate) { sources = _sources.ToList(); cloud = _cloudOnly.ToList(); bad = _unreadable.ToList(); docs = _docs.Count; passages = _passageCount; noText = _noText; }
+            var sb = new StringBuilder();
+            sb.AppendLine("Document library: " + docs.ToString("N0", inv) + " documents, " + passages.ToString("N0", inv) + " passages" + (Building ? " (re-indexing now)" : "") + ".");
+            if (!sources.Any(s => s.Installed)) sb.AppendLine("- No In-Sight manuals: the In-Sight spreadsheet editor's Docs folder was not found on this PC.");
+            foreach (var s in sources)
+                sb.AppendLine(s.Installed ? "- " + s.Label + " manuals (" + s.Path + "): " + s.Documents + " - the same on every PC with this version"
+                                          : "- " + s.Path + ": " + s.Documents.ToString("N0", inv));
+            if (sources.All(s => s.Installed)) sb.AppendLine("- No folder of your own documents (a 'Helpful Resources' folder in Documents, or referenceFolders in the config file).");
+            if (cloud.Count > 0)
+                sb.AppendLine("Cloud-only, not indexed (" + cloud.Count + "; in OneDrive choose 'Always keep on this device' to include them): " +
+                              string.Join("; ", cloud.Take(8).ToArray()) + (cloud.Count > 8 ? "; …" : ""));
+            if (bad.Count > 0) sb.AppendLine("Unreadable (" + bad.Count + "): " + string.Join("; ", bad.Take(8).ToArray()) + (bad.Count > 8 ? "; …" : ""));
+            if (noText > 0) sb.AppendLine(noText + " files have no text to extract (scanned images) and are left out.");
+            sb.Append("Never indexed: pricing, quotes, sales material, competitive literature, customer presentations and visit planning.");
+            return sb.ToString();
+        }
+
+        /// <summary>One line for the end of search results.</summary>
+        public static string LibrarySummary()
+        {
+            if (_docs == null) return "Document library: " + _status + ".";
+            LibrarySource man; int docs, cloud, bad;
+            lock (Gate) { man = _sources.FirstOrDefault(s => s.Installed); docs = _docs.Count; cloud = _cloudOnly.Count; bad = _unreadable.Count; }
+            return "Document library: " + docs + " documents" + (man != null ? " (" + man.Documents + " " + man.Label + " manuals)" : " (no In-Sight manuals found)") +
+                   (cloud > 0 ? ", " + cloud + " cloud-only not indexed" : "") + (bad > 0 ? ", " + bad + " unreadable" : "") + "; camera_reference topic='library' for details.";
+        }
+
+        private static string ReadText(string f)
+        {
+            var ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
+            if (ext == ".pdf") return PdfText.Extract(f, 90000);
+            if (ext == ".docx") return DocxText(f);
+            return File.ReadAllText(f, Encoding.UTF8);
+        }
+
+        /// <summary>Text of a Word document (word/document.xml inside the .docx zip): paragraphs separated by blank
+        /// lines; in tables, cells by " | " and one row per paragraph.</summary>
+        public static string DocxText(string path)
+        {
+            var sb = new StringBuilder();
+            using (var zip = ZipFile.OpenRead(path))
+            {
+                var entry = zip.GetEntry("word/document.xml");
+                if (entry == null) throw new InvalidDataException("not a Word document (no word/document.xml)");
+                using (var s = entry.Open())
+                using (var x = XmlReader.Create(s, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true }))
+                {
+                    int table = 0, fallback = -1;
+                    bool inText = false;
+                    while (x.Read())
+                    {
+                        // text boxes come twice (mc:Choice and an older mc:Fallback copy): skip the fallback
+                        if (fallback >= 0) { if (x.NodeType == XmlNodeType.EndElement && x.Depth == fallback && x.LocalName == "Fallback") fallback = -1; continue; }
+                        if (x.NodeType == XmlNodeType.Element && x.LocalName == "Fallback" && !x.IsEmptyElement) { fallback = x.Depth; continue; }
+                        if (x.NodeType == XmlNodeType.Element)
+                        {
+                            switch (x.LocalName)
+                            {
+                                case "t": inText = !x.IsEmptyElement; break;
+                                case "tab": sb.Append('\t'); break;
+                                case "br": case "cr": sb.Append('\n'); break;
+                                case "tbl": if (!x.IsEmptyElement) table++; break;
+                            }
+                        }
+                        else if (x.NodeType == XmlNodeType.EndElement)
+                        {
+                            switch (x.LocalName)
+                            {
+                                case "t": inText = false; break;
+                                case "p": sb.Append(table > 0 ? " | " : "\n\n"); break;
+                                case "tr": while (sb.Length > 0 && (sb[sb.Length - 1] == ' ' || sb[sb.Length - 1] == '|')) sb.Length--; sb.Append("\n\n"); break;
+                                case "tbl": table = Math.Max(0, table - 1); break;
+                            }
+                        }
+                        else if (inText && (x.NodeType == XmlNodeType.Text || x.NodeType == XmlNodeType.Whitespace || x.NodeType == XmlNodeType.SignificantWhitespace))
+                            sb.Append(x.Value);
+                    }
+                }
+            }
+            return Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n").Trim();
+        }
+
+        private static readonly Regex CameraFamily = new Regex(@"^(is\d{4}|l38)$");
+        private static readonly Regex NameFamilyRx = new Regex(@"(?i)(?<![a-z0-9])(?:is|in-?sight[\s_-]*)(\d\d)\d\d(?!\d)");
+
+        /// <summary>The camera family a file name names (IS3800_Reference_Manual -> is3800, L38_QSG -> l38), when it has a card.</summary>
+        private static string FamilyOfName(string name)
+        {
+            string fam = null;
+            var m = NameFamilyRx.Match(name ?? "");
+            if (m.Success) fam = "is" + m.Groups[1].Value + "00";
+            else if (Regex.IsMatch(name ?? "", @"(?i)(?<![a-z0-9])L38")) fam = "l38";
+            return fam != null && Cards.Any(c => c.Id == fam) ? fam : null;
+        }
+
+        /// <summary>A personal document's family: its top folder (IS3800, L38, Accessories ...), or else the camera family in its name.</summary>
+        private static string FamilyOf(string top, string name)
+        {
+            var fam = FamilyOfFolder(top);
+            if (CameraFamily.IsMatch(fam) || fam == "accessories" || fam == "communications" || fam == "vision-suite-tools") return fam;
+            return FamilyOfName(name) ?? fam;
         }
 
         private static string FamilyOfFolder(string top)
@@ -465,13 +639,14 @@ namespace IsvsMcp
 
         /// <summary>The document's date from its name (04-2024, 2024-07-24, 7-26-24) or else the file date; a
         /// version number (v1.1) nudges it so v1.1 sorts after v1.0.</summary>
-        private static DateTime DocDate(string name, DateTime fileDate)
+        private static DateTime DocDate(string name, DateTime fileDate, out bool fromName)
         {
             DateTime d = DateTime.MinValue;
             var m = DateRx2.Match(name);
             if (m.Success) d = new DateTime(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? Math.Min(28, int.Parse(m.Groups[3].Value)) : 1);
             else if ((m = DateRx1.Match(name)).Success) d = new DateTime(int.Parse(m.Groups[2].Value), int.Parse(m.Groups[1].Value), 1);
             else if ((m = DateRx3.Match(name)).Success) d = new DateTime(2000 + int.Parse(m.Groups[3].Value), int.Parse(m.Groups[1].Value), Math.Min(28, int.Parse(m.Groups[2].Value)));
+            fromName = d != DateTime.MinValue;
             if (d == DateTime.MinValue) d = fileDate;
             var v = VersionRx.Match(name);
             if (v.Success)
@@ -485,6 +660,7 @@ namespace IsvsMcp
         private static string TitleKey(string title)
         {
             var t = title.ToLowerInvariant();
+            t = Regex.Replace(t, @"in-?sight[\s_-]*(?=\d{4})", "is");   // "In-Sight 3800 Reference Manual" = "IS3800_Reference_Manual"
             t = DateRx2.Replace(t, " "); t = DateRx1.Replace(t, " "); t = DateRx3.Replace(t, " "); t = VersionRx.Replace(t, " ");
             t = Regex.Replace(t, @"\(\d+\)|\bcopy\b|\brev\d*\b|\b(en|eng)\b", " ");
             return Regex.Replace(t, @"[^a-z0-9]+", "");
@@ -603,7 +779,7 @@ namespace IsvsMcp
                 if (fam != null)
                 {
                     if (p.Family == fam) score *= 1.8;
-                    else if (Regex.IsMatch(p.Family ?? "", @"^(is\d{4}|l38)$")) score *= 0.45;
+                    else if (CameraFamily.IsMatch(p.Family ?? "")) score *= 0.45;
                 }
                 hits.Add(new Hit { Passage = p, Score = score });
             }

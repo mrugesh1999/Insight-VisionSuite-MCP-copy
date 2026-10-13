@@ -123,13 +123,15 @@ namespace IsvsMcp
 
         // ------------------------------------------------------------------ self test
 
-        /// <summary>Round-trips every .jobx/.cxdx: tar bytes, sheet decode/encode and JSON writer must reproduce the originals exactly.</summary>
+        /// <summary>Round-trips every .jobx/.cxdx: tar bytes, sheet decode/encode and JSON writer must reproduce the originals exactly.
+        /// '--selftest knowledge' checks the knowledge built into the exe instead (no In-Sight or jobs needed).</summary>
         private static int SelfTest(string[] paths)
         {
             var controlFails = ControlStates.SelfTest();
             foreach (var f in controlFails) Console.WriteLine("CONTROL STATE FAIL " + f);
             Console.WriteLine("Control states (checkbox, button, list, regions): " + (controlFails.Count == 0 ? "match Vision Suite byte for byte" : controlFails.Count + " failed"));
             if (controlFails.Count > 0) return 1;
+            if (paths.Length == 1 && string.Equals(paths[0], "knowledge", StringComparison.OrdinalIgnoreCase)) return KnowledgeSelfTest();
             var files = new List<string>();
             if (paths.Length == 0) foreach (var r in Config.Load().Roots) files.AddRange(JobLibrary.SafeEnumerate(r.Path).Where(JobLibrary.IsJobFile));
             else foreach (var p in paths) files.AddRange(Directory.Exists(p) ? JobLibrary.SafeEnumerate(p).Where(JobLibrary.IsJobFile) : new[] { p });
@@ -180,6 +182,140 @@ namespace IsvsMcp
             }
             Console.WriteLine("selftest: " + ok + " ok (" + foreignTar + " of them re-packed by another tool), " + unreadable + " damaged, " + fail + " failed, " + files.Count + " files");
             return fail == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// The knowledge built into the exe, checked without In-Sight or the user's files (CI runs it): every reference card
+        /// loads with a unique id and title, every camera / lens / light data file parses with entries, every isvs:// resource
+        /// resolves, the server instructions are short enough for hosts to show in full, and the optics calculator gives the
+        /// hand-worked thin-lens answers (FOV = sensor x (WD - f) / f).
+        /// </summary>
+        private static int KnowledgeSelfTest()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            int checks = 0;
+            var fails = new List<string>();
+            Action<bool, string> check = (ok, what) =>
+            {
+                checks++;
+                Console.WriteLine((ok ? "ok    " : "FAIL  ") + what);
+                if (!ok) fails.Add(what);
+            };
+            Func<List<string>, string> listed = l => l.Count == 0 ? "" : " - " + string.Join(", ", l.Take(10).ToArray()) + (l.Count > 10 ? " ..." : "");
+            Func<string, bool> isCamera = id => System.Text.RegularExpressions.Regex.IsMatch(id ?? "", @"^(is\d{4}|l38)$");
+            var asm = Assembly.GetExecutingAssembly();
+            var names = asm.GetManifestResourceNames();
+
+            // reference cards (docs/reference/*.md)
+            var cardFiles = names.Where(n => n.StartsWith("IsvsMcp.reference.", StringComparison.Ordinal) && n.EndsWith(".md", StringComparison.OrdinalIgnoreCase)).ToList();
+            var cards = Reference.Cards;
+            check(cardFiles.Count > 0 && cards.Count == cardFiles.Count, cards.Count + " of " + cardFiles.Count + " embedded reference cards load");
+            check(cards.All(c => !string.IsNullOrWhiteSpace(c.Title) && c.Title != c.Id && c.Sections.Count > 0 && c.Text.Length >= 200),
+                "every card has a title and text" + listed(cards.Where(c => string.IsNullOrWhiteSpace(c.Title) || c.Title == c.Id || c.Sections.Count == 0 || c.Text.Length < 200).Select(c => c.Id).ToList()));
+            var dupIds = cards.GroupBy(c => c.Id).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+            check(dupIds.Count == 0, "card ids are unique" + listed(dupIds));
+            var dupTitles = cards.GroupBy(c => (c.Title ?? "").Trim().ToLowerInvariant()).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+            check(dupTitles.Count == 0, "card titles are unique" + listed(dupTitles));
+
+            // camera / lens / light data (docs/reference/data/*.json)
+            var dataFiles = names.Where(n => n.StartsWith("IsvsMcp.refdata.", StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList();
+            check(dataFiles.Count > 0, dataFiles.Count + " reference data files embedded");
+            foreach (var n in dataFiles)
+            {
+                var file = n.Substring("IsvsMcp.refdata.".Length);
+                JsonObject o = null;
+                string error = null;
+                try
+                {
+                    using (var s = asm.GetManifestResourceStream(n))
+                    using (var r = new StreamReader(s, Encoding.UTF8)) o = Json.Parse(r.ReadToEnd()) as JsonObject;
+                }
+                catch (Exception ex) { error = ex.Message; }
+                if (o == null) { check(false, file + " parses" + (error != null ? ": " + error : " (not a JSON object)")); continue; }
+                var counts = new[] { "models", "lenses", "lights", "fov_tables" }.Where(k => o.Arr(k) != null && o.Arr(k).Count > 0).Select(k => o.Arr(k).Count + " " + k.Replace('_', ' ')).ToList();
+                int models = o.Arr("models") == null ? 0 : o.Arr("models").Count;
+                check(counts.Count > 0 && (!isCamera(o.Str("id")) || models > 0), file + ": " + (counts.Count == 0 ? "no entries" : string.Join(", ", counts.ToArray())));
+            }
+            check(Reference.Cameras.Count > 0 && Reference.Lenses.Count > 0 && Reference.Lights.Count > 0 && Reference.FovTables.Count > 0,
+                string.Format(inv, "data loads: {0} camera models, {1} lenses, {2} lights, {3} FOV tables", Reference.Cameras.Count, Reference.Lenses.Count, Reference.Lights.Count, Reference.FovTables.Count));
+            var noModels = cards.Where(c => isCamera(c.Id) && !Reference.Cameras.Any(m => m.FamilyId == c.Id)).Select(c => c.Id).ToList();
+            check(noModels.Count == 0, "every camera card has camera models in the data" + listed(noModels));
+
+            // MCP resources: every isvs:// resource the server lists resolves (guides embedded, one per card)
+            var tb = CreateToolbox();
+            var server = new McpServer();
+            tb.Register(server);
+            Guides.Register(server, tb);
+            Func<string, JsonObject, JsonObject> rpc = (method, p) =>
+            {
+                var resp = server.Handle(Json.Obj("jsonrpc", "2.0", "id", 1, "method", method, "params", p));
+                if (resp == null || resp.Obj("result") == null) throw new Exception(resp != null && resp.Obj("error") != null ? resp.Obj("error").Str("message") : "no result");
+                return resp.Obj("result");
+            };
+            var uris = rpc("resources/list", new JsonObject()).Arr("resources").OfType<JsonObject>().Select(r => r.Str("uri") ?? "").Where(u => u.StartsWith("isvs://")).ToList();
+            var broken = new List<string>();
+            foreach (var u in uris)
+            {
+                string text = null;
+                try
+                {
+                    var c = rpc("resources/read", Json.Obj("uri", u)).Arr("contents").OfType<JsonObject>().FirstOrDefault();
+                    if (c != null) text = c.Str("text");
+                }
+                catch (Exception) { }
+                if (string.IsNullOrWhiteSpace(text) || text.StartsWith("(missing ") || text.Length < 200) broken.Add(u);
+            }
+            check(uris.Count > 0 && broken.Count == 0, uris.Count + " isvs:// resources resolve" + listed(broken));
+            var notListed = cards.Select(c => "isvs://reference/" + c.Id).Where(u => !uris.Contains(u)).ToList();
+            check(notListed.Count == 0, "every card is listed as a resource" + listed(notListed));
+            var guides = uris.Where(u => u.StartsWith("isvs://guide/")).ToList();
+            var notEmbedded = guides.Where(u => !names.Contains("IsvsMcp.docs." + u.Substring("isvs://guide/".Length) + ".md")).ToList();
+            check(guides.Count > 0 && notEmbedded.Count == 0, guides.Count + " guides embedded in the exe" + listed(notEmbedded));
+
+            // server instructions: hosts cut longer text, so the rules and safety notes would never reach the model
+            var len = Guides.ServerInstructions.Length;
+            check(len <= 1900, "server instructions: " + len.ToString("N0", inv) + " characters (limit 1,900)");
+
+            // optics calculator: golden values worked by hand from the sensor data with FOV = sensor x (WD - f) / f
+            Func<JsonObject, string> optics = a =>
+            {
+                try
+                {
+                    var r = rpc("tools/call", Json.Obj("name", "optics_calculator", "arguments", a));
+                    return string.Join("\n", r.Arr("content").OfType<JsonObject>().Select(c => c.Str("text") ?? "").ToArray());
+                }
+                catch (Exception ex) { return ex.Message; }
+            };
+            Func<string, string, int, double, double, bool> near = (text, pattern, group, expected, tol) =>
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(text, pattern);
+                double v;
+                return m.Success && double.TryParse(m.Groups[group].Value, System.Globalization.NumberStyles.Float, inv, out v) && Math.Abs(v - expected) <= tol;
+            };
+            // IS3905M (8.45 x 7.07 mm sensor, 2448 px), 16 mm lens at 300 mm: 8.45 x 284 / 16 = 149.99 x 125.49 mm, 0.0613 mm/px
+            var t1 = optics(Json.Obj("camera", "IS3905M", "focal_mm", 16, "working_distance_mm", 300));
+            check(near(t1, @"field of view ([0-9.]+) x ([0-9.]+) mm, ([0-9.]+) mm/pixel", 1, 149.99, 0.06) &&
+                  near(t1, @"field of view ([0-9.]+) x ([0-9.]+) mm, ([0-9.]+) mm/pixel", 2, 125.49, 0.06) &&
+                  near(t1, @"field of view ([0-9.]+) x ([0-9.]+) mm, ([0-9.]+) mm/pixel", 3, 0.0613, 0.0006),
+                "optics IS3905M 16 mm at 300 mm: 150 x 125.5 mm, 0.061 mm/pixel" + (t1.Contains("field of view") ? "" : " - " + t1.Split('\n')[0]));
+            // IS2802M (5.376 mm wide, 1920 px), 100 mm field at 250 mm: f = 250 x 5.376 / 105.376 = 12.75 mm; a 12 mm lens sees
+            // 5.376 x 238 / 12 = 106.6 mm; 100 / 1920 = 0.0521 mm/px
+            var t2 = optics(Json.Obj("camera", "IS2802M", "fov_mm", Json.Arr(100), "working_distance_mm", 250));
+            check(near(t2, @"Focal length for 100 mm at 250 mm: ([0-9.]+) mm", 1, 12.754, 0.06) &&
+                  near(t2, @"12 mm \(FOV ([0-9.]+) mm\)", 1, 106.62, 0.6) &&
+                  near(t2, @"Resolution at that field of view: ([0-9.]+) mm/pixel", 1, 0.05208, 0.00006),
+                "optics IS2802M 100 mm at 250 mm: 12.8 mm focal length, 12 mm lens sees 107 mm, 0.0521 mm/pixel" + (t2.Contains("Focal length") ? "" : " - " + t2.Split('\n')[0]));
+            // IS3801M (4.97 x 3.73 mm, 1440 px), 50 x 40 mm part + 20 % = 60 x 48 mm; the height limits: 48 x 4.97 / 3.73 = 63.96 mm
+            // wide, 0.0444 mm/px; a 0.5 mm gauging tolerance = 11.3 px (10+ needed: OK)
+            var t3 = optics(Json.Obj("camera", "IS3801M", "part_mm", Json.Arr(50, 40), "margin_pct", 20, "min_feature_mm", 0.5, "application", "gauging"));
+            check(near(t3, @"-> ([0-9.]+) x ([0-9.]+) mm on this sensor", 1, 63.957, 0.06) &&
+                  near(t3, @"-> ([0-9.]+) x ([0-9.]+) mm on this sensor", 2, 48.0, 0.06) &&
+                  near(t3, @"Resolution at that field of view: ([0-9.]+) mm/pixel", 1, 0.044415, 0.00006) &&
+                  near(t3, @"= ([0-9.]+) pixels \(gauging.*-> OK", 1, 11.258, 0.06),
+                "optics IS3801M 50 x 40 mm part + 20 %: 64 x 48 mm, 0.0444 mm/pixel, 0.5 mm = 11.3 px OK" + (t3.Contains("Resolution") ? "" : " - " + t3.Split('\n')[0]));
+
+            Console.WriteLine("knowledge selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
+            return fails.Count == 0 ? 0 : 1;
         }
 
         /// <summary>Developer commands for exercising Vision Suite automation step by step.</summary>

@@ -379,6 +379,8 @@ namespace IsvsMcp
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.RunFrame(main, f);
                 var copy = Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx");
+                // without the old copy Windows does not ask "already exists, replace?" (about 13 s per image)
+                try { if (File.Exists(copy)) File.Delete(copy); } catch (Exception) { }
                 VisionSuiteImport.SaveJobAs(main, copy, true, s2 => { });
                 var a = JobArchive.Load(copy);
                 Sheet sh;

@@ -10,7 +10,8 @@ connector keeps a copy next to the job:
   Claude-Docs/<Job>/<Job>.html             the job report, refreshed after every build and test run
   Claude-Docs/<Job>/<Job>-package.zip      report + sheet picture + design + screenshots + the signed .jobx
   Claude-Runs/                             one saved copy per test image (where the results are read from)
-  Claude-Backups/                          the job that was open in Vision Suite before each build
+  Claude-Backups/                          the job that was open in Vision Suite before each build, and the job file
+                                           before a test run saved unsaved changes over it
 ```
 
 To rebuild a job, or start a new job from an old one, ask Claude, for example: *"Build
@@ -379,3 +380,20 @@ and nothing is saved.
 With `"start_from": "open"`, `"base_job": "<the job open in Vision Suite>"` and only the cells to change, the cells are
 pasted one by one and the job is saved over itself (`overwrite: true`, after a backup). The change is merged into the
 saved design, so the design always rebuilds the job as it is now.
+
+**Cells that hold trained or labelled data are never pasted over.** A PatMax pattern, a latched image and an Edge AI
+tool's samples, labels and model live in the cell's state, which a paste cannot carry. A design that changes, clears
+(inside `range`) or re-pastes such a cell of the job it is pasted onto (`start_from: "open"` or `base_job`) is refused
+before Vision Suite is touched, also in a dry run, with what the cell holds, for example *"A10 holds an Edge AI
+classifier with 46 samples (36 labelled: NG 20, OK 16; 10 unlabelled) and its trained model"*. The one exception is a
+training cell the design puts back (`Train...` or `LatchImage`): it retrains, which replaces its old pattern. Edge AI,
+ViDi EL and OneVision cells have no such exception: change them in Vision Suite's property sheet (the region on the
+General tab, samples and labels on the Train tab), or put a new tool in an empty cell. Settings around them, such as
+the Collect Samples checkbox, can still be patched. A build from a blank job has no such data and is not affected.
+
+**Test runs keep unsaved work.** A run (`vision_suite_run_images`) re-opens the job file at the end. Before the first
+image it saves the open job to `Claude-Runs/<Job>__check.jobx` and compares it with the job file: formulas, names and
+the state that is work (control values, regions, tool settings, trained patterns, Edge AI samples and labels), not the
+last output some functions keep in their state (FormatString text, counters, the time). If they differ and the open job is that file, inside the project folder, the job file is copied to
+`Claude-Backups` and the open job is saved over it first; the result says so. For a job elsewhere (or another job
+open), the open job's copy goes to `Claude-Backups` and the run stops until the job is saved in Vision Suite.

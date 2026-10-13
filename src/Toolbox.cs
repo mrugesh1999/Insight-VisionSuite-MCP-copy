@@ -450,7 +450,7 @@ namespace IsvsMcp
                 if (sections.Contains("cells"))
                 {
                     sb.AppendLine("## Cells — sheet \"" + kv.Key + "\"" + (range != null ? " (" + range + ")" : "") + "   format: ADDR [name] [enable] expression → cached value  {state}");
-                    AppendCells(sb, cells, expand, styles, maxCells);
+                    AppendCells(sb, cells, expand, styles, maxCells, a.FileData);
                     sb.AppendLine();
                 }
                 if (sections.Contains("errors"))
@@ -545,7 +545,7 @@ namespace IsvsMcp
             return string.Join("\"", parts);
         }
 
-        private static void AppendCells(StringBuilder sb, List<Cell> cells, bool expand, bool styles, int maxCells)
+        private static void AppendCells(StringBuilder sb, List<Cell> cells, bool expand, bool styles, int maxCells, Func<string, byte[]> file)
         {
             var rows = cells.GroupBy(c => c.Row).OrderBy(g => g.Key).Select(g => g.OrderBy(c => c.Col).ToList()).ToList();
             int printed = 0, i = 0;
@@ -560,7 +560,7 @@ namespace IsvsMcp
                 foreach (var c in rows[i])
                 {
                     if (printed >= maxCells) { sb.AppendLine("… output truncated at " + maxCells + " cells (use range or max_cells)"); return; }
-                    sb.AppendLine(CellLine(c, styles));
+                    sb.AppendLine(CellLine(c, styles, file));
                     printed++;
                 }
                 if (j - i > 1)
@@ -578,7 +578,7 @@ namespace IsvsMcp
             }
         }
 
-        private static string CellLine(Cell c, bool styles)
+        private static string CellLine(Cell c, bool styles, Func<string, byte[]> file)
         {
             var sb = new StringBuilder();
             sb.Append(c.Address.PadRight(5));
@@ -588,7 +588,7 @@ namespace IsvsMcp
             sb.Append(' ').Append(c.Expression.Length == 0 ? "(format only)" : c.Expression);
             var res = c.ResultSummary();
             if (res.Length > 0 && !c.IsText) sb.Append("  → ").Append(res);
-            var st = c.StateSummary();
+            var st = c.StateSummary(file);
             if (st.Length > 0) sb.Append("  {").Append(st).Append('}');
             if (styles)
             {
@@ -689,7 +689,7 @@ namespace IsvsMcp
                         if (x.Expression != y.Expression) d.Add(x.Expression + "  ⇒  " + y.Expression);
                         if (x.Name != y.Name) d.Add("name " + x.Name + " ⇒ " + y.Name);
                         if (Json.AsString(x.Enable) != Json.AsString(y.Enable)) d.Add("enable " + Json.AsString(x.Enable) + " ⇒ " + Json.AsString(y.Enable));
-                        if (Json.Write(x.State) != Json.Write(y.State)) d.Add("state changed (" + x.StateSummary() + " ⇒ " + y.StateSummary() + ")");
+                        if (Json.Write(x.State) != Json.Write(y.State)) d.Add("state changed (" + x.StateSummary(a.FileData) + " ⇒ " + y.StateSummary(b.FileData) + ")");
                         if (x.Style != y.Style || x.GraphicsStyle != y.GraphicsStyle) d.Add("style changed");
                         if (d.Count > 0) lines.Add("~ " + addr + " " + string.Join("; ", d.ToArray()));
                     }

@@ -193,7 +193,9 @@ namespace IsvsMcp
             return s.Length <= max ? s : s.Substring(0, Math.Max(0, max - 1)) + "…";
         }
 
-        public string StateSummary()
+        /// <summary>The cell's state in one line. <paramref name="file"/> returns an archive file by id, so an Edge AI
+        /// dataset kept in a file can be counted too (null: inline data only).</summary>
+        public string StateSummary(Func<string, byte[]> file = null)
         {
             var st = State;
             if (st == null) return "";
@@ -203,6 +205,8 @@ namespace IsvsMcp
                 var t = o.Str("$type");
                 if (t == "FileRef") return "model data: " + o.Str("id");
                 if (t == "Byte[]") return "binary state (" + o.Str("sz") + " bytes)";
+                // Edge AI samples: one line instead of hundreds of '<i>...' keys
+                if (EdgeAiState.IsDataset(o)) return EdgeAiState.Summary(o, file);
                 if (t == null && o.Count > 0)
                 {
                     var parts = o.Select(kv => kv.Key + "=" + Summarize(kv.Value, 30));

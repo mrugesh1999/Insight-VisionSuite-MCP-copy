@@ -158,6 +158,13 @@ namespace IsvsMcp
             return Entries.FirstOrDefault(e => e.Name == name);
         }
 
+        /// <summary>The bytes of a file a cell state refers to (FileRef id, e.g. "data/&lt;hex&gt;"), or null.</summary>
+        public byte[] FileData(string id)
+        {
+            var e = Find(id);
+            return e == null ? null : e.Data;
+        }
+
         public static JobArchive Load(string path)
         {
             var bytes = File.ReadAllBytes(path);

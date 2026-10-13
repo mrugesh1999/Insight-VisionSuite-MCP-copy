@@ -435,20 +435,41 @@ namespace IsvsMcp
             return backup;
         }
 
-        private static string CellKey(Cell c)
+        private static string CellKey(Cell c, bool workOnly)
         {
-            return c.Address + "\u0001" + c.Expression + "\u0001" + Json.Write(c.Enable) + "\u0001" + c.Name + "\u0001" + Json.Write(c.State);
+            return c.Address + "\u0001" + c.Expression + "\u0001" + Json.Write(c.Enable) + "\u0001" + c.Name + "\u0001" +
+                   (workOnly && !IsWorkState(c) ? "" : Json.Write(c.State));
         }
 
-        private static bool SameCells(JobArchive a, JobArchive b)
+        private static readonly System.Text.RegularExpressions.Regex ControlRx =
+            new System.Text.RegularExpressions.Regex(@"^\s*(Edit\w*|CheckBox|ListBox|Button)\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// State that is someone's work: control values and regions, tool settings, scripts, trained patterns, Edge AI
+        /// samples and labels (structured states, and the binary state of a control). Other functions keep their last
+        /// output there, which changes on every image: the text of FormatString / Stringf / Concatenate, Status lights,
+        /// CountPassFail / Accumulate / ShiftRegister counts, the time of Now / GetClock (binary or list states).
+        /// </summary>
+        private static bool IsWorkState(Cell c)
+        {
+            var o = c.State as JsonObject;
+            if (o == null) return false;
+            return o.Str("$type") != "Byte[]" || ControlRx.IsMatch(c.Expression);
+        }
+
+        /// <summary>Same cells in every sheet: formulas, enables, names and state (control values, regions, models,
+        /// Edge AI samples and labels). Cached results and styles are not compared. <paramref name="workOnly"/> also
+        /// leaves out states that only hold a function's last output (see IsWorkState), so a job that merely ran on
+        /// another image counts as the same.</summary>
+        public static bool SameCells(JobArchive a, JobArchive b, bool workOnly = false)
         {
             if (a.Sheets.Count != b.Sheets.Count) return false;
             foreach (var kv in a.Sheets)
             {
                 Sheet other;
                 if (!b.Sheets.TryGetValue(kv.Key, out other)) return false;
-                var x = new HashSet<string>(kv.Value.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(CellKey));
-                var y = new HashSet<string>(other.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(CellKey));
+                var x = new HashSet<string>(kv.Value.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(c => CellKey(c, workOnly)));
+                var y = new HashSet<string>(other.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(c => CellKey(c, workOnly)));
                 if (!x.SetEquals(y)) return false;
             }
             return true;

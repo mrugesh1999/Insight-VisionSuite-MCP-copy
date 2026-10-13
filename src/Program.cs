@@ -317,6 +317,56 @@ namespace IsvsMcp
                   near(t3, @"= ([0-9.]+) pixels \(gauging.*-> OK", 1, 11.258, 0.06),
                 "optics IS3801M 50 x 40 mm part + 20 %: 64 x 48 mm, 0.0444 mm/pixel, 0.5 mm = 11.3 px OK" + (t3.Contains("Resolution") ? "" : " - " + t3.Split('\n')[0]));
 
+            // Edge AI state: a synthetic classifier (samples a, b labelled NG / OK, c unlabelled, a class with no sample)
+            // is summarised in one line, and every cell that holds trained data is kept out of a paste
+            Func<int, byte[], byte[]> pb = (field, body) => new[] { (byte)((field << 3) | 2), (byte)body.Length }.Concat(body).ToArray();
+            Func<string, byte[]> utf = s => Encoding.UTF8.GetBytes(s);
+            Func<string, string, byte[]> entry = (id, label) => pb(1, pb(1, utf(id)).Concat(pb(2, pb(1, utf(id)).Concat(label == null ? new byte[0] : pb(2, utf(label))).ToArray())).ToArray());
+            Func<byte[], JsonObject> inline = b => Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(b.Length), "base64", Convert.ToBase64String(b));
+            var dataset = entry("a", "NG").Concat(entry("b", "OK")).Concat(pb(10, pb(1, utf("NG")))).Concat(pb(10, pb(1, utf("OK")))).Concat(pb(10, pb(1, utf("MAYBE")))).ToArray();
+            var edgeState = Json.Obj("0id", "a", "1id", "b", "2id", "c", "0width", JsonNumber.From(282), "0height", JsonNumber.From(211), "num_images", JsonNumber.From(3),
+                "classification_dataset_bv", inline(dataset), "common_dataset_bv", inline(entry("c", null)),
+                "training_artifact", Json.Obj("$type", "FileRef", "id", "data/0"), "tool_failing_classes", Json.Arr("NG"));
+            var edgeCell = Cell.Create("A10", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,H10,1,70,2)");
+            edgeCell.State = edgeState;
+            var summary = edgeCell.StateSummary();
+            check(summary == "Edge AI state: 3 samples (2 labelled: NG 1, OK 1, MAYBE 0; 1 unlabelled), 282x211 px each, model data, fails on NG", "Edge AI state in one line: " + summary);
+            Func<string, object, bool> holds = (expr, st) => { var c = Cell.Create("B2", expr); c.State = st; return JobBuilder.HoldsTrainedData(c); };
+            check(holds("EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,H10,1,70,2)", edgeState) &&
+                  holds("EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,H10,1,70,2)", Json.Obj("version", JsonNumber.From(1))) &&
+                  holds("ViDiELSegment($A$0,0,0,0,10,10,100,100,0)", Json.Obj("images", Json.Arr())) &&
+                  holds("TrainPatMaxPattern($A$0,0,0,0,10,10,50,50)", Json.Obj("$type", "FileRef", "id", "data/1")) &&
+                  holds("Foo(A1)", Json.Obj("model", Json.Arr(Json.Obj("$type", "FileRef", "id", "data/2")))) &&
+                  !holds("EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,H10,1,70,2)", new JsonObject()) &&
+                  !holds("CheckBox(\"Collect Samples\")", Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(3), "base64", "AAAA")),
+                "trained or labelled data is recognised in cell states (nested files, Edge AI datasets, Edge AI tools with state)");
+
+            // a test run first saves unsaved work only over the project's own job file; otherwise it stops
+            string proj = @"C:\proj", own = @"C:\proj\Cap-Claude-1013\Cap.jobx", elsewhere = @"C:\other\Cap.jobx";
+            Func<bool, string, string, string> act = (same, title, file) => Toolbox.UnsavedWorkAction(same, title, file, @"C:\proj\Cap-Claude-1013", proj);
+            var acts = new[]
+            {
+                act(true, "Cap@IS3800", own), act(false, "Cap@IS3800", own), act(false, "Cap__check@IS3800", own), act(false, "Cap@IS3800", elsewhere),
+                act(false, "[Unsaved Job]@IS3800", own), act(false, "Other@IS3800", own), act(false, "Cap_backup_20261013-0808@IS3800", own), act(false, "", own)
+            };
+            check(string.Join(",", acts) == "same,save,save,stop,other,other,other,other", "unsaved work before a run: " + string.Join(", ", acts));
+            // what counts as unsaved work: a control value or Edge AI samples do, the last text of a FormatString does not
+            Func<string, JsonObject> bin = b64 => Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(1), "base64", b64);
+            Func<string, string, int, JobArchive> job = (text, box, samples) =>
+            {
+                var sh = new Sheet(new JsonObject());
+                sh.GetOrCreate("B2").Expression = "FormatString(\"%d\",A1)"; sh.Get("B2").State = bin(text);
+                sh.GetOrCreate("B3").Expression = "CheckBox(\"Collect Samples\")"; sh.Get("B3").State = bin(box);
+                sh.GetOrCreate("A10").Expression = "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,B3,1,70,2)"; sh.Get("A10").State = Json.Obj("num_images", JsonNumber.From(samples));
+                var j = new JobArchive();
+                j.Sheets["Inspection"] = sh;
+                return j;
+            };
+            var j0 = job("AA==", "AA==", 46);
+            check(!VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46)) && VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46), true) &&
+                  !VisionSuiteImport.SameCells(j0, job("AA==", "AQ==", 46), true) && !VisionSuiteImport.SameCells(j0, job("AA==", "AA==", 47), true),
+                "unsaved work = formulas, names, control values and trained data, not the last output kept in a state");
+
             Console.WriteLine("knowledge selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
             return fails.Count == 0 ? 0 : 1;
         }

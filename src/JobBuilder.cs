@@ -235,6 +235,24 @@ namespace IsvsMcp
             return value;
         }
 
+        /// <summary>
+        /// True when a cell keeps trained or labelled data in its state, which a paste cannot carry: a file anywhere in
+        /// the state (a PatMax pattern, Edge AI samples and model, a OneVision archive), Edge AI dataset keys (small
+        /// datasets are inline only), or an Edge AI / ViDi EL / OneVision tool with any state at all.
+        /// </summary>
+        public static bool HoldsTrainedData(Cell c)
+        {
+            if (c == null || c.State == null) return false;
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            CollectFileRefs(c.State, ids);
+            if (ids.Count > 0) return true;
+            var o = c.State as JsonObject;
+            if (o == null) return false;
+            foreach (var k in new[] { "classification_dataset_bv", "training_result_bv", "training_artifact", "images", "masks" })
+                if (o.Has(k)) return true;
+            return o.Count > 0 && EdgeAiState.IsLearnedTool(c.Expression);
+        }
+
         public static void CollectFileRefs(object node, HashSet<string> ids)
         {
             var o = node as JsonObject;

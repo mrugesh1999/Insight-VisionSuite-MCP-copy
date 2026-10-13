@@ -103,7 +103,8 @@ namespace IsvsMcp
                               "images='train' while developing (fast), images='test' once at the end to measure the job on images it was never tuned on " +
                               "(the image sets come from image_sets). playback=true loads the images into Vision Suite's Record/Playback filmstrip (its open-folder " +
                               "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
-                              "The job file is re-opened at the end and the job package (report with results per set, screenshots, PDF, .zip) is refreshed. Always " +
+                              "The job file is re-opened at the end and the job package (report with results per set, screenshots, PDF, .zip) is refreshed. Unsaved " +
+                              "changes in Vision Suite are first saved over the job file (a job in the project, with a backup) or the run stops so the user saves them. Always " +
                               "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
@@ -349,6 +350,8 @@ namespace IsvsMcp
             int maxSize = Json.AsInt(args["max_size"] ?? 1200, 1200);
             return Tasks.Run("vision_suite_run_images", say =>
             {
+                // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
+                var saved = SaveUnsavedWork(main, jobFile, runDir, title, say);
                 var list = frames;
                 bool byFile = images.Count > 0;
                 if (playback)
@@ -358,15 +361,91 @@ namespace IsvsMcp
                     if (labels.Count == images.Count) { list = labels; byFile = false; }
                     else say("The filmstrip shows " + labels.Count + " frame(s) for " + images.Count + " image(s); opening the images one by one instead");
                 }
-                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, playback && !byFile ? images : null);
+                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, playback && !byFile ? images : null, saved);
             });
         }
 
+        /// <summary>
+        /// A run saves a copy of the job per image and re-opens the job file at the end, which drops anything not saved
+        /// (for example Edge AI samples labelled since the last save). So before the first image the open job is saved
+        /// to Claude-Runs/&lt;Job&gt;__check.jobx (one Save As) and its cells compared with the job file: formulas, names,
+        /// enables and the state that is work (controls, settings, trained patterns, Edge AI samples and labels), not the
+        /// last output some functions keep in their state:
+        /// - the same: the check copy is deleted and the run goes on (returns null);
+        /// - different, and the open job is this job file inside the job folder or project: the file is copied to
+        ///   Claude-Backups and the open job saved over it (Vision Suite signs it); returns a note saying so;
+        /// - different otherwise: the check copy is moved to Claude-Backups and the run stops.
+        /// </summary>
+        private string SaveUnsavedWork(System.Windows.Automation.AutomationElement main, string jobFile, string runDir, string title, Action<string> say)
+        {
+            var name = Path.GetFileNameWithoutExtension(jobFile);
+            var check = Path.Combine(runDir, name + "__check.jobx");
+            say("Checking the open job for unsaved changes");
+            // without the old copy Windows does not ask "already exists, replace?"
+            try { if (File.Exists(check)) File.Delete(check); } catch (Exception) { }
+            VisionSuiteImport.SaveJobAs(main, check, true, s => { });
+            bool same;
+            // work only: a job that merely ran on other images (FormatString text, counters, Now) is not "changed"
+            try { same = VisionSuiteImport.SameCells(JobArchive.Load(check), JobArchive.Load(jobFile), true); }
+            catch (Exception ex) { Log.Write("Could not compare the open job with " + jobFile + ": " + ex.Message); same = false; }
+            var action = UnsavedWorkAction(same, title, jobFile, Cfg.JobFolder, Cfg.DefaultProject);
+            if (action == "same")
+            {
+                try { File.Delete(check); } catch (Exception) { }
+                return null;
+            }
+            var backups = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Backups");
+            Directory.CreateDirectory(backups);
+            var backup = Path.Combine(backups, name + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
+            var openName = (title ?? "").Split('@')[0].Trim().Trim('[', ']');
+            if (action == "save")
+            {
+                File.Copy(jobFile, backup, false);
+                say("Saving the unsaved changes to " + Path.GetFileName(jobFile));
+                try { VisionSuiteImport.SaveJobAs(main, jobFile, true, s => { }); }
+                catch (ToolException ex)
+                {
+                    throw new ToolException("Could not save the unsaved changes over " + Path.GetFileName(jobFile) + ": " + ex.Message + " Nothing was run. They are in " +
+                                            Cfg.Display(check) + "; the previous " + Path.GetFileName(jobFile) + " is in Claude-Backups (" + Path.GetFileName(backup) + ").");
+                }
+                try { File.Delete(check); } catch (Exception) { }
+                JobFolders.PruneBackups(backups, 5);
+                return "Saved your unsaved changes to " + Path.GetFileName(jobFile) + " first; the previous file is in Claude-Backups (" + Path.GetFileName(backup) + ").";
+            }
+            File.Move(check, backup);
+            JobFolders.PruneBackups(backups, 5);
+            bool other = action == "other";
+            throw new ToolException((other ? "Vision Suite has '" + (openName.Length > 0 ? openName : "another job") + "' open, which differs from " + Path.GetFileName(jobFile) + "."
+                                           : "The job open in Vision Suite has changes that are not saved in " + Path.GetFileName(jobFile) + ".") +
+                                    " A run re-opens " + Path.GetFileName(jobFile) + " at the end, which would drop that work, so nothing was run. A copy of the open job is in Claude-Backups (" +
+                                    Path.GetFileName(backup) + "). Save the job in Vision Suite first (File > Save Job As: it now shows as " + name + "__check, the check copy), " +
+                                    "then run again" + (other ? " with job_file set to the job you saved." : "."));
+        }
+
+        /// <summary>
+        /// The run guard's decision once the open job is compared with the job file: "same" (nothing to save), "save" (the
+        /// open job is this job file, inside the job folder or project: save it over the file after a backup), "stop" (the
+        /// same job, kept elsewhere: the user saves it) or "other" (another job, or a never-saved one, is open).
+        /// </summary>
+        internal static string UnsavedWorkAction(bool sameCells, string title, string jobFile, string jobFolder, string project)
+        {
+            if (sameCells) return "same";
+            var name = Path.GetFileNameWithoutExtension(jobFile);
+            var openName = (title ?? "").Split('@')[0].Trim().Trim('[', ']');
+            // "Cap__check" / "Cap__run" (the connector's copies, left by a stopped run) are still the job Cap;
+            // "[Unsaved Job]" or an opened backup ("Cap_backup_...") is not the job file
+            bool sameJob = openName.Length > 0 && (string.Equals(openName, name, StringComparison.OrdinalIgnoreCase) ||
+                                                   openName.StartsWith(name + "__", StringComparison.OrdinalIgnoreCase));
+            if (!sameJob) return "other";
+            return Setup.IsInside(jobFile, jobFolder) || Setup.IsInside(jobFile, project) ? "save" : "stop";
+        }
+
         private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, string shotMode, int maxSize,
-                                     Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
+                                     Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles, string savedNote)
         {
             var sb = new StringBuilder();
             var result = new ToolResult();
+            if (savedNote != null) sb.AppendLine(savedNote);
             sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
                           (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards).");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
@@ -566,15 +645,8 @@ namespace IsvsMcp
                 var baseArchive = JobArchive.Load(baseJob);
                 sheetName = args.Str("sheet") ?? (baseArchive.Sheets.ContainsKey("Inspection") ? "Inspection" : baseArchive.Sheets.Keys.First());
                 baseSheet = baseArchive.Sheets[sheetName];
-                // A trained model (PatMax pattern, Edge AI tool, latched image) lives in its cell's state. Replacing that
-                // cell is only allowed when the design puts a training function back there, i.e. it will retrain.
-                var retrained = new HashSet<string>(cells.OfType<JsonObject>()
-                    .Where(c => Regex.IsMatch(c.Str("formula") ?? "", @"^\s*(Train\w*|EdgeAI\w*|ViDiEL\w*|LatchImage)\s*\(", RegexOptions.IgnoreCase))
-                    .Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
-                var lost = baseSheet.Cells.Where(c => (CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address)) && IsFileRef(c.State) && !retrained.Contains(c.Address)).Select(c => c.Address).ToList();
-                if (lost.Count > 0) throw new ToolException("range " + range + " would clear cell(s) holding trained model data: " + string.Join(", ", lost.ToArray()) +
-                                                            ". Keep them outside the block, or put the training function back in that cell (it then retrains with its Train button or build trigger).");
-                foreach (var a in baseSheet.Cells.Where(c => IsFileRef(c.State) && retrained.Contains(c.Address))) layoutNotes.Add("Cell " + a.Address + " is retrained: its old model is replaced.");
+                var refusal = KeepTrainedData(baseArchive, baseSheet, cells, thenSteps, range, extraAddrs, layoutNotes);
+                if (refusal != null) throw new ToolException(refusal);
                 spec["sheet"] = sheetName;
                 spec["delete"] = range;
                 var allCells = new List<object>(cells);
@@ -587,8 +659,9 @@ namespace IsvsMcp
             var firstPass = blank ? JobBuilder.BuildBlank(Json.Obj("cells", cells), null, null).Sheet : sheet;
             var block = firstPass.Cells.Where(c => CellAddr.InRange(c.Address, range)).ToList();
             var extras = extraAddrs.Select(a => firstPass.Get(a)).Where(c => c != null).ToList();
-            var badState = block.Concat(extras).Where(c => IsFileRef(c.State)).Select(c => c.Address).ToList();
-            if (badState.Count > 0) throw new ToolException("Cells with model/file state cannot be pasted: " + string.Join(", ", badState.ToArray()));
+            var badState = block.Concat(extras).Where(JobBuilder.HoldsTrainedData).Select(c => c.Address).ToList();
+            if (badState.Count > 0) throw new ToolException("These cells would be pasted with trained or labelled data in their state, which a paste cannot carry (patterns, samples, labels, models): " +
+                                                            string.Join(", ", badState.ToArray()) + ". Leave them out of the design, or give them no 'state' so they are trained in Vision Suite.");
             var errors = res.Issues.Where(i => i.Severity == "error").ToList();
             var warnings = res.Issues.Where(i => i.Severity == "warning").ToList();
             var chunks = VisionSuiteImport.SplitIntoChunks(block, c0, r0, c1, r1);
@@ -869,10 +942,46 @@ namespace IsvsMcp
                 .Select(c => c.Name + "=" + c.ResultSummary(24)).ToArray());
         }
 
-        private static bool IsFileRef(object state)
+        private static readonly Regex RetrainRx = new Regex(@"^\s*=?\s*(Train\w*|LatchImage)\s*\(", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Trained or labelled data (a PatMax pattern, a latched image, Edge AI samples, labels and model) lives in its
+        /// cell's state, which a paste cannot carry: pasting over the cell deletes it. A design may only paste over such a
+        /// cell of the job it changes when it puts a training function back (Train* or LatchImage: the cell then retrains);
+        /// an Edge AI, ViDi EL or OneVision cell is never pasted over, cleared or re-pasted. Returns the refusal, or null
+        /// (retrained cells are added to <paramref name="notes"/>).
+        /// </summary>
+        private static string KeepTrainedData(JobArchive baseArchive, Sheet baseSheet, List<object> cells, List<JsonObject> thenSteps, string range,
+                                              List<string> extraAddrs, List<string> notes)
         {
-            var o = state as JsonObject;
-            return o != null && o.Str("$type") == "FileRef";
+            var main = cells.OfType<JsonObject>().ToList();
+            var later = thenSteps.SelectMany(st => (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>()).ToList();
+            Func<JsonObject, string> addr = c => { int col, row; return CellAddr.TryParse(c.Str("cell"), out col, out row) ? CellAddr.Format(col, row) : ""; };
+            var listed = new HashSet<string>(main.Select(addr), StringComparer.OrdinalIgnoreCase);
+            var thenAddrs = new HashSet<string>(later.Select(addr), StringComparer.OrdinalIgnoreCase);
+            // retrained: every cell the design pastes at that address is a training function
+            var retrain = new HashSet<string>(main.Concat(later).Where(c => RetrainRx.IsMatch(c.Str("formula") ?? "")).Select(addr), StringComparer.OrdinalIgnoreCase);
+            retrain.ExceptWith(main.Concat(later).Where(c => !RetrainRx.IsMatch(c.Str("formula") ?? "")).Select(addr));
+            var refused = new List<string>();
+            bool learned = false;
+            foreach (var c in baseSheet.Cells)
+            {
+                bool touched = CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address) || thenAddrs.Contains(c.Address);
+                if (!touched || !JobBuilder.HoldsTrainedData(c)) continue;
+                bool isLearned = EdgeAiState.IsLearnedTool(c.Expression);
+                if (!isLearned && retrain.Contains(c.Address)) { notes.Add("Cell " + c.Address + " is retrained: its old model is replaced."); continue; }
+                learned |= isLearned;
+                var how = listed.Contains(c.Address) ? "the design pastes over it" : thenAddrs.Contains(c.Address) ? "a 'then' step pastes over it" : "the paste block " + range + " clears it";
+                refused.Add(c.Address + " holds " + EdgeAiState.Holds(c, baseArchive.FileData) + " (" + how + ")");
+            }
+            if (refused.Count == 0) return null;
+            return "Refused: this design would change, clear or re-paste cells of " + Path.GetFileName(baseArchive.SourcePath) +
+                   " that hold trained or labelled data. A paste cannot carry that data, so it would be deleted.\n- " + string.Join("\n- ", refused.ToArray()) + "\n" +
+                   (learned ? "Change an Edge AI, ViDi EL or OneVision cell in Vision Suite's property sheet (its region on the General tab, its samples and labels on the Train tab), " +
+                              "or put a new tool in an empty cell outside the paste. "
+                            : "") +
+                   "Leave these cells out of 'cells', 'range' and 'then'" + (learned ? "" : ", or put the training function back in the cell (it then retrains with its Train button or build trigger)") +
+                   ". Nothing was changed.";
         }
     }
 }

@@ -13,6 +13,23 @@ Found while building a real cap orientation job (rules-based and Edge AI) with 1
 - **A name used twice in a layout** (for example a setting and a result both called `Confidence`) is refused with a
   clear message instead of a misleading circular reference.
 - Confirmed live in Vision Suite 26.2: the list, region, button and checkbox controls paste and save byte for byte.
+- **A paste never deletes trained or labelled data.** The guard only saw a pattern file at the top of a cell's state,
+  so an Edge AI cell (its samples, labels and model are nested in the state) could be pasted over and lose its
+  dataset. Now any cell holding such data (files anywhere in its state, Edge AI dataset keys, or an Edge AI, ViDi EL
+  or OneVision tool with a state) is protected on the job a design is pasted onto (`start_from: "open"` or
+  `base_job`): changing, clearing or re-pasting it is refused before Vision Suite is touched, also in a dry run, with
+  what it holds (for example "an Edge AI classifier with 46 samples (36 labelled: NG 20, OK 16; 10 unlabelled) and its
+  trained model") and where to change it instead (Vision Suite's property sheet). A PatMax pattern can still be
+  retrained by putting its `Train...` function back; an Edge AI cell cannot be re-pasted. Builds from a blank job are
+  not affected.
+- **A test run keeps unsaved work.** `vision_suite_run_images` re-opens the job file at the end, which used to drop
+  anything not saved, such as Edge AI samples labelled since the last save. It now saves the open job to a check copy
+  first and compares it with the job file (formulas, names, control values and training data; not the text, counts or
+  time some functions keep from the last image). If they differ and the job is the project's own, the old file goes to
+  `Claude-Backups` and the open job is saved over it, and the result says so; for any other job the run stops and
+  asks you to save in Vision Suite first (a copy is kept in `Claude-Backups`).
+- **`read_job` shows an Edge AI tool's training data in one line**, for example "Edge AI state: 46 samples (36
+  labelled: NG 20, OK 16; 10 unlabelled), 282x211 px each, model data, fails on NG", instead of hundreds of raw keys.
 
 ## 1.1.0 – 2026-10-13
 

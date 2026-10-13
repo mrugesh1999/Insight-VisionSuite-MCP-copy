@@ -45,6 +45,8 @@ namespace IsvsMcp
             public string Note;
             public List<KeyValuePair<string, JsonObject>> Cells;
             public int WaitMs;
+            public string Frame;       // filmstrip frame to show after the cells (the job runs on it, e.g. to train a pattern)
+            public string ImagePath;   // or an image file to open instead
         }
 
         /// <summary>Largest serialized CopyBufferObject sent in one paste. Default: everything in one paste; set
@@ -110,6 +112,9 @@ namespace IsvsMcp
                 throw new ToolException("Vision Suite is " + (status.Str("runMode") ?? "not Offline") + ". Editing needs Offline — put the sensor Offline (it stops inspecting) and try again.");
             var open = VisionSuiteUi.Dialogs();
             if (open.Count > 0) throw new ToolException("Vision Suite has a dialog open ('" + open[0].Current.Name + "'). Close it and try again.");
+            // the paste needs the clipboard: find out now, before a new job clears anything
+            var clip = VisionSuiteBridge.ClipboardProblem();
+            if (clip != null) throw new ToolException(clip + " Nothing was changed in Vision Suite.");
             VisionSuiteUi.BringToFront(main);
             step("Vision Suite ready (Offline). Open job: " + (CurrentJobTitle(main) ?? "?"));
 
@@ -127,15 +132,28 @@ namespace IsvsMcp
                 OpenJob(main, plan.BaseJob, mayClear, step);
                 step("Opened base job " + Path.GetFileName(plan.BaseJob));
             }
+            int filmPos = -1;   // the filmstrip frame the build is on (counted: the thumbnail highlight does not follow)
             if (!string.IsNullOrEmpty(plan.ImagePath)) step(OpenImage(main, plan.ImagePath));
-            else if (!string.IsNullOrEmpty(plan.Frame)) step(RunFrame(main, plan.Frame));
+            else if (!string.IsNullOrEmpty(plan.Frame)) step(GoToFrame(main, plan.Frame, ref filmPos));
 
             try
             {
                 PasteAll(main, plan, step);
                 foreach (var t in plan.Then)
                 {
+                    bool byFrame = string.IsNullOrEmpty(t.ImagePath) && !string.IsNullOrEmpty(t.Frame);
+                    if (byFrame)
+                    {
+                        // go to the frame next to it with the step's cells unchanged, then one press shows the frame with
+                        // them, so a Train switch set here trains on that frame only
+                        var names = FrameNames(main);
+                        int ti = names.FindIndex(x => string.Equals(x, t.Frame, StringComparison.OrdinalIgnoreCase));
+                        if (ti < 0) throw new ToolException("Frame '" + t.Frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
+                        if (names.Count > 1) step("Next to it first: " + GoToFrame(main, names[ti > 0 ? ti - 1 : 1], ref filmPos));
+                    }
                     PasteCells(main, plan, t.Cells, "for step '" + t.Note + "'");
+                    if (!string.IsNullOrEmpty(t.ImagePath)) step(OpenImage(main, t.ImagePath));
+                    else if (byFrame) step(GoToFrame(main, t.Frame, ref filmPos));
                     Thread.Sleep(t.WaitMs);
                     step("Then: " + t.Note);
                 }
@@ -668,40 +686,13 @@ namespace IsvsMcp
 
         // ------------------------------------------------------------------ filmstrip
 
-        /// <summary>Selects a recorded frame in the Record/Playback filmstrip (e.g. "0013") so the job runs on it.</summary>
-        public static bool SelectFrame(AutomationElement main, string frame)
-        {
-            // The filmstrip list is small; only its own children are read (never the whole window).
-            var list = VisionSuiteUi.Locate(main, "ListViewEx");
-            var items = list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ListViewItemEx"));
-            var names = new List<string>();
-            foreach (AutomationElement it in items)
-            {
-                var label = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FrameCounterTextBlock"));
-                var name = label == null ? "" : label.Current.Name;
-                names.Add(name);
-                if (!string.Equals(name, frame, StringComparison.OrdinalIgnoreCase)) continue;
-                object p;
-                if (!it.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) throw new ToolException("Frame " + frame + " cannot be selected via UI Automation.");
-                var sel = (SelectionItemPattern)p;
-                if (sel.Current.IsSelected) return true;
-                sel.Select();
-                return false;
-            }
-            throw new ToolException("Frame '" + frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
-        }
-
-        /// <summary>Fingerprint of the In-Sight image pane (image + graphics), used to see when a new image has
-        /// been processed and drawn. Vision Suite's "Total: ... ms" readout does not refresh during playback.</summary>
+        /// <summary>Fingerprint of the In-Sight display, used to see when a new image has been processed and drawn.
+        /// Vision Suite's "Total: ... ms" readout does not refresh during playback.</summary>
         public static long ImageFingerprint()
         {
-            using (var bmp = VisionSuiteUi.CaptureImagePane())
-            {
-                long h = 17;
-                for (int y = 3; y < bmp.Height; y += 9)
-                    for (int x = 3; x < bmp.Width; x += 9) h = unchecked(h * 31 + bmp.GetPixel(x, y).ToArgb());
-                return h;
-            }
+            // the whole display as it is (image, graphics and the sheet's results all change when the job runs): no click,
+            // no search for the image pane
+            using (var bmp = VisionSuiteUi.Capture("display")) return VisionSuiteUi.Fingerprint(bmp);
         }
 
         /// <summary>Waits until the image pane differs from <paramref name="before"/> and then stays the same for
@@ -712,7 +703,7 @@ namespace IsvsMcp
             long last = before; int same = 0; bool changed = false;
             while (sw.ElapsedMilliseconds < timeoutMs)
             {
-                Thread.Sleep(250);
+                Thread.Sleep(150);
                 long h;
                 try { h = ImageFingerprint(); } catch (Exception) { continue; }
                 if (!changed) { changed = h != before; last = h; continue; }
@@ -801,13 +792,76 @@ namespace IsvsMcp
         /// <summary>Selects a frame and waits for the job to run on it and redraw. Returns a status note.</summary>
         public static string RunFrame(AutomationElement main, string frame)
         {
-            long before = ImageFingerprint();
-            var sw = Stopwatch.StartNew();
-            bool wasSelected = SelectFrame(main, frame);
-            if (wasSelected) return "already on frame " + frame;
-            bool ok = WaitForNewImage(before, 20000);
-            return (ok ? "ran on frame " : "frame selected but the image did not visibly change: ") + frame + " (" + sw.ElapsedMilliseconds + " ms incl. drawing)";
+            int pos = -1;   // the position is not known between tools: start from an end
+            return GoToFrame(main, frame, ref pos);
         }
+
+        /// <summary>
+        /// Presses a Record/Playback button the way a person does: "First", "Previous", "Next" or "Last". The frame it
+        /// shows is loaded and the job runs on it. (Selecting a thumbnail through UI Automation only highlights it: the
+        /// job does not run.)
+        /// </summary>
+        public static void PressFilmstrip(AutomationElement main, string which)
+        {
+            VisionSuiteUi.Invoke(main, FilmstripButton(which));
+        }
+
+        /// <summary>Whether a Record/Playback button can be pressed (First and Previous are disabled on the first frame,
+        /// Next and Last on the last one).</summary>
+        public static bool FilmstripEnabled(AutomationElement main, string which)
+        {
+            var e = VisionSuiteUi.Locate(main, FilmstripButton(which), required: false);
+            return e != null && e.Current.IsEnabled;
+        }
+
+        private static string FilmstripButton(string which)
+        {
+            // the button's automation id really is spelled "PLayNext"
+            return string.Equals(which, "Next", StringComparison.OrdinalIgnoreCase) ? "FilmstripActionsControl_PLayNext" : "FilmstripActionsControl_Play" + which;
+        }
+
+        /// <summary>
+        /// Shows a filmstrip frame the way a person does, with the Record/Playback buttons, so the job runs on it: First or
+        /// Last (whichever end is nearer), then Next or Previous one frame at a time. Selecting a thumbnail through UI
+        /// Automation only highlights it (the job does not run on it), and the highlight does not follow the buttons, so
+        /// the position is counted: <paramref name="pos"/> is the frame index the filmstrip is on (-1 = not known: start
+        /// from an end). <paramref name="press"/> presses a button and waits until the job has run on the frame it shows
+        /// (default: the image changes). The last press always lands on the frame, so the job has just run on it; when the
+        /// filmstrip is already there it moves off and back.
+        /// </summary>
+        public static string GoToFrame(AutomationElement main, string frame, ref int pos, Func<string, bool> press = null)
+        {
+            var names = FrameNames(main);
+            int n = names.Count, target = names.FindIndex(x => string.Equals(x, frame, StringComparison.OrdinalIgnoreCase));
+            if (target < 0) throw new ToolException("Frame '" + frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
+            if (press == null) press = which => { long before = ImageFingerprint(); PressFilmstrip(main, which); return WaitForNewImage(before, 15000); };
+            var sw = Stopwatch.StartNew();
+            int presses = 0, p = pos;
+            bool landed = false;
+            Action<string, int> go = (which, to) =>
+            {
+                if (!press(which)) throw new ToolException("Pressed " + which + " in the Record/Playback filmstrip on the way to frame " + frame + ", but the job did not finish on the new frame in time.");
+                presses++;
+                p = to;
+                landed = to == target;
+            };
+            if (p < 0 || p >= n)
+            {
+                bool fromStart = target <= (n - 1) / 2;
+                // already at that end, the button is disabled and nothing runs
+                if (FilmstripEnabled(main, fromStart ? "First" : "Last")) go(fromStart ? "First" : "Last", fromStart ? 0 : n - 1);
+                p = fromStart ? 0 : n - 1;
+            }
+            while (p != target) go(p < target ? "Next" : "Previous", p < target ? p + 1 : p - 1);
+            if (!landed && n > 1)
+            {
+                if (target < n - 1) { go("Next", target + 1); go("Previous", target); }
+                else { go("Previous", target - 1); go("Next", target); }
+            }
+            pos = p;
+            return "ran on frame " + frame + " (" + presses + " Record/Playback button press" + (presses == 1 ? "" : "es") + ", " + sw.ElapsedMilliseconds + " ms)";
+        }
+
 
     }
 }

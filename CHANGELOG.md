@@ -31,6 +31,37 @@ Found while building a real cap orientation job (rules-based and Edge AI) with 1
 - **`read_job` shows an Edge AI tool's training data in one line**, for example "Edge AI state: 46 samples (36
   labelled: NG 20, OK 16; 10 unlabelled), 282x211 px each, model data, fails on NG", instead of hundreds of raw keys.
 
+Found while testing that job on the Record/Playback filmstrip:
+
+- **Filmstrip frames really run the job now.** Selecting a thumbnail through UI Automation only highlights it: the job
+  never ran on the frame, so "train on frame 0041" trained on the image that happened to be shown, and frame runs waited
+  20 s for a change that never came. The connector now presses Record/Playback's First, Previous, Next and Last buttons,
+  as a person does, and counts the frames (the highlight does not follow the buttons).
+- **Each pattern trains on its own image in one build.** A `then` step can `press` a Train button (`build_trigger`)
+  with a `frame` or `image` shown, for example `{"press": "TrainHinge", "frame": "0041"}`: the build goes to the frame
+  next to it, sets the switch, shows the frame (the pattern trains), and sets the switch back. One build, one save.
+- **Test runs read the job's own log.** A job with a CSV log on the camera's storage (`outputs.data` with
+  `"storage": "local"`) is run on the emulator by stepping through the filmstrip and reading one log line per image:
+  no job copy saved per image (about 13 s each), no re-open, nothing saved. A filmstrip the user already loaded is used
+  when its frames match the set's images (frame "0096" = `Image_0096_...bmp`).
+- **No more grid toggling while waiting.** Checking whether the image changed used to hide and show the spreadsheet
+  grid twice per look in the overlay view. A look is now one capture of the display (about 50 ms), no click.
+- **`GetClock(Now($A$0),...)` is refused at paste time.** The validator now flags any `Get...()` function whose first
+  argument is a nested call (none of the user's 11,350 Get calls does that), and the layout's time stamp is `Now($A$0)`
+  in one cell with `GetClock(<that cell>, format)` beside it.
+- **Simpler outputs.** The "Send the outputs" switch is added only when the design asks for it (`"enabled"`), a log or
+  image folder on the camera's own storage is fixed in the job instead of a text box, and the design guide says to pick
+  the output by the wiring: the I/O cable is `discrete` (`WriteDiscrete`), a PLC over Ethernet is `plc`
+  (`FormatOutputBuffer`), and a blow-off line that stops for good parts wants a PASS line.
+- **The CSV log has line breaks.** WriteData appends the text exactly as given (also Offline), so the log line is now a
+  `Stringf` ending in `\r\n`; text results such as the class name are written as text, and step rows keep their
+  decimals.
+- **A locked PC no longer breaks a build half way.** While Windows is locked no program can use the clipboard, so a
+  build now checks the clipboard before it changes anything and says so; clipboard writes also retry when another
+  program holds the clipboard for a moment.
+- `isvs-mcp --selftest rules` checks these rules without Vision Suite; `isvs-mcp --vs filmstrip Next Next` presses the
+  Record/Playback buttons and times each frame.
+
 ## 1.1.0 – 2026-10-13
 
 ### Install

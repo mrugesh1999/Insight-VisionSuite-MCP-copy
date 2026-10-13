@@ -188,7 +188,8 @@ Image on FAIL only, with a file-name-safe timestamp (the WriteImage cell is enab
 ```text
 B40 EditString(63)        <ftp-host>      C40 EditString(255) <user>      D40 EditPassword(20)
 E40 CheckBox("Save FAIL images only")
-F40 GetClock(Now($A$0),"%Y%m%d_%H%M%S")                    no / or : in file names
+E40 Now($A$0)                                              its own cell: GetClock(Now(...)) is refused at paste
+F40 GetClock($E$40,"%Y%m%d_%H%M%S")                        no / or : in file names
 G40 Concatenate("<line-id>_",$F$40,"_",{Result_Code})
 H40 If($E$40,{Result_Fail},1)
 I40 [enabled-if $H$40] WriteImage($A$0,$A$0,1,$B$40,$C$40,$D$40,"<folder>",$G$40,1,-1,0,1)

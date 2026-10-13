@@ -270,7 +270,8 @@ namespace IsvsMcp
                 cells.Add(cell);
                 res.Names[name] = Abs(T, row);
                 res.Names["Result_" + name] = Abs(T, row);
-                decimalsOf[name] = decimalsOf["Result_" + name] = dec;
+                // -1 marks a text result (a CSV log prints it with %s)
+                decimalsOf[name] = decimalsOf["Result_" + name] = IsTextFormula(r.Str("formula")) ? -1 : dec;
                 resultCells.Add(Rel(T, row));
                 resultNames.Add("Result_" + name);
                 if (r == pass)
@@ -346,6 +347,7 @@ namespace IsvsMcp
                     {
                         if (formulas[k] == null) continue;
                         var nm = k == 0 && rw.Has("name") ? CheckName(rw.Str("name"), "A tool row") : null;
+                        if (nm != null && rw.Has("decimals")) decimalsOf[nm] = Json.AsInt(rw["decimals"], 0);
                         var cell = Formula(Rel(col, row), formulas[k], NamedStyle(rw.Str("style"), Json.AsInt(rw["decimals"] ?? 0, 0), false) ?? ToolValueStyle(), nm);
                         if (rw.Has("enable") && k == 0) cell["enable"] = rw["enable"];
                         pending.Add(new KeyValuePair<JsonObject, string>(cell, "step row " + (rw.Str("label") ?? "")));
@@ -589,6 +591,8 @@ namespace IsvsMcp
                             var helper = Formula(Rel(K, row), "EditInt(0,1)", HelperStyle, "Setting_" + name + "OnBuild");
                             helper["state"] = Json.Obj("max", JsonNumber.From(1L), "min", JsonNumber.From(0L), "value", JsonNumber.From(1L));
                             cells.Add(helper);
+                            // a build step can also press it with another image shown (then: press + frame or image)
+                            res.Names["Setting_" + name + "OnBuild"] = Abs(K, row);
                             var reset = Formula(Rel(K, row), "EditInt(0,1)", HelperStyle, "Setting_" + name + "OnBuild");
                             reset["state"] = Json.Obj("max", JsonNumber.From(1L), "min", JsonNumber.From(0L), "value", JsonNumber.From(0L));
                             thenCells.Add(reset);
@@ -714,6 +718,26 @@ namespace IsvsMcp
             return pw.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase) ? pw.Substring(8) : pw;
         }
 
+        static readonly HashSet<string> TextFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Concatenate", "FormatString", "GetClock", "Mid", "Left", "Right", "Upper", "Lower", "Substitute", "Trim", "String", "Text"
+        };
+
+        /// <summary>A formula that gives text: a quoted string, a text function (Concatenate, FormatString, GetClock...),
+        /// or If / Choose picking between quoted strings, e.g. Choose({Code},"NONE","FORWARD","BACKWARD").</summary>
+        internal static bool IsTextFormula(string formula)
+        {
+            var f = (formula ?? "").Trim().TrimStart('=').Trim();
+            if (f.StartsWith("\"", StringComparison.Ordinal)) return true;
+            var calls = IsvsMcp.Formula.CallArguments(f);
+            if (calls.Count == 0 || !Regex.IsMatch(f, "^" + Regex.Escape(calls[0].Key) + @"\s*\(", RegexOptions.IgnoreCase)) return false;
+            var top = calls[0];
+            if (TextFunctions.Contains(top.Key)) return true;
+            if (string.Equals(top.Key, "Choose", StringComparison.OrdinalIgnoreCase) || string.Equals(top.Key, "If", StringComparison.OrdinalIgnoreCase))
+                return top.Value.Skip(1).Any(a => a.Trim().StartsWith("\"", StringComparison.Ordinal));
+            return false;
+        }
+
         static bool IsFloat(string name, Dictionary<string, int> decimalsOf)
         {
             int d;
@@ -745,7 +769,10 @@ namespace IsvsMcp
                 if (f != null && f.Has("password"))
                     throw new ToolException("Never put a password in a design (it travels with every copy of the job). Leave it out: the build adds an empty " +
                                             "'File server password' box (Setting_OutputPassword) to fill in on site, or name your own empty text setting with password_setting.");
-            add(Json.Obj("name", "OutputsEnabled", "type", "checkbox", "label", "Send the outputs  (lines, PLC, files)", "caption", "Send", "checked", !o.Has("enabled") || o.Bool("enabled")));
+            // a master switch only when the design asks for one ("enabled": true or false): every control is one more thing
+            // for the operator to get wrong
+            if (o.Has("enabled"))
+                add(Json.Obj("name", "OutputsEnabled", "type", "checkbox", "label", "Send the outputs  (lines, PLC, files)", "caption", "Send", "checked", o.Bool("enabled")));
             if (img != null)
                 add(Json.Obj("name", "SaveImages", "type", "checkbox", "label", When(img, "images", "fail") == "fail" ? "Save the FAIL images" : "Save every image", "caption", "Save", "checked", true));
             if (data != null)
@@ -775,8 +802,9 @@ namespace IsvsMcp
                         throw new ToolException("Setting '" + pw + "' holds the file server password: leave its value empty in the design and type the password in on site.");
                 }
             }
-            if (img != null) add(Json.Obj("name", "ImageFolder", "type", "text", "label", "Folder for the images  (empty = default folder)", "value", img.Str("path") ?? "", "max_length", 255));
-            if (data != null) add(Json.Obj("name", "LogFolder", "type", "text", "label", "Folder for the log file  (empty = default folder)", "value", data.Str("path") ?? "", "max_length", 255));
+            // a file server's folder is typed in on site; on the camera's own storage the design's folder is fixed in the job
+            if (img != null && StorageCode(img, "images") > 0) add(Json.Obj("name", "ImageFolder", "type", "text", "label", "Folder for the images  (empty = default folder)", "value", img.Str("path") ?? "", "max_length", 255));
+            if (data != null && StorageCode(data, "data") > 0) add(Json.Obj("name", "LogFolder", "type", "text", "label", "Folder for the log file  (empty = default folder)", "value", data.Str("path") ?? "", "max_length", 255));
         }
 
         /// <summary>
@@ -870,7 +898,8 @@ namespace IsvsMcp
                 names.Add(name);
                 return c;
             };
-            const string enabled = "{Setting_OutputsEnabled}";
+            string enabled = o.Has("enabled") ? "{Setting_OutputsEnabled}" : null;   // the master switch, if the design has one
+            Func<string, string> gated = sw => enabled != null ? enabled + "&&" + sw : sw;
 
             // ---- discrete lines: one value per line, one packed word, one write per image
             if (lines != null)
@@ -902,7 +931,8 @@ namespace IsvsMcp
                 int bits = byLine.Keys.Max() + 1;
                 label(row, "Discrete output word");
                 put(D, row, "Sum(" + Rel(E, first) + ":" + Rel(E, row - 1) + ")", "Output_DiscreteWord");
-                put(E, row, "WriteDiscrete($A$0,0," + bits + "," + Rel(D, row) + ")", "Output_WriteDiscrete")["enable"] = enabled;
+                var wd = put(E, row, "WriteDiscrete($A$0,0," + bits + "," + Rel(D, row) + ")", "Output_WriteDiscrete");
+                if (enabled != null) wd["enable"] = enabled;
                 note(F, row, "One write per image, lines 0-" + (bits - 1) + (bits > byLine.Count ? " (lines not listed are written 0)" : "") +
                              ". On the camera set Signal Type = Programmed for each line. Online only: #ERR in the emulator is expected.");
                 map.Add("outputs: discrete " + string.Join(", ", desc.ToArray()) + " -> WriteDiscrete($A$0,0," + bits + ",word) (at most 7 lines on the 2800, 6 on 3800/3900, 4 on 8900/L38, 16 on 6900)");
@@ -955,7 +985,8 @@ namespace IsvsMcp
                 var code = plc.Str("result_code") ?? (pass != null ? "If(ErrFree({" + pass + "}),1,0)" : "0");
                 label(row, "PLC packet  (" + (protocol == 100 ? "default" : ProtocolName(protocol)) + ")");
                 put(D, row, "FormatOutputBuffer(0,\"" + format + "\"," + string.Join(",", values.ToArray()) + ")", "Output_PlcBuffer");
-                put(E, row, "WriteResultsBuffer($A$0,$A$0," + Rel(D, row) + "," + code + "," + protocol + "," + order + ")", "Output_PlcWrite")["enable"] = enabled;
+                var wr = put(E, row, "WriteResultsBuffer($A$0,$A$0," + Rel(D, row) + "," + code + "," + protocol + "," + order + ")", "Output_PlcWrite");
+                if (enabled != null) wr["enable"] = enabled;
                 note(F, row, offset + " bytes of Inspection Results, result code " +
                              (plc.Has("result_code") || pass == null ? code.Replace("{", "").Replace("}", "") : "1 = PASS, 0 = FAIL or #ERR") + ". Without a PLC connection (the emulator) #ERR is expected.");
                 row++;
@@ -976,8 +1007,10 @@ namespace IsvsMcp
             // ---- images and log: one time stamp for file names and log lines
             if (img != null || data != null)
             {
+                // Now() in its own cell and GetClock reading it, as in the user's jobs: GetClock(Now($A$0),...) is refused at paste
                 label(row, "Time stamp");
-                put(D, row, "GetClock(Now($A$0),\"%Y%m%d_%H%M%S_%3N\",0)", "Output_Time");
+                put(D, row, "Now($A$0)", "Output_Now");
+                put(E, row, "GetClock(" + Rel(D, row) + ",\"%Y%m%d_%H%M%S_%3N\")", "Output_Time");
                 note(F, row, "Local time: year month day _ hour minute second _ milliseconds (no / or : in file names).");
                 row++;
             }
@@ -1008,9 +1041,9 @@ namespace IsvsMcp
                              "; WriteImage adds ." + new[] { "bmp", "jpg", "png" }[fcode] + ".");
                 row++;
                 label(row, "Save this image?");
-                var gate = enabled + "&&{Setting_SaveImages}";
+                var gate = gated("{Setting_SaveImages}");
                 put(D, row, when == "fail" ? "If(" + gate + ",If(ErrFree({" + pass + "}),0,1),0)" : gate, "Output_SaveImageNow");
-                put(E, row, "WriteImage($A$0,$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + ",{Setting_ImageFolder}," + Rel(D, row - 1) + "," +
+                put(E, row, "WriteImage($A$0,$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + "," + (storage == 0 ? Q(img.Str("path") ?? "") : "{Setting_ImageFolder}") + "," + Rel(D, row - 1) + "," +
                             fcode + "," + maxAppend + ",0," + graphics + ")", "Output_WriteImage")["enable"] = Abs(D, row);
                 note(F, row, (when == "fail" ? "FAIL images only. " : "Every image. ") + (storage == 0 ? "Saved on the camera (the emulator saves on this PC)." : "Saved to the file server in STEP 1.") +
                              " WriteImage in the 12-argument form the user's jobs store; it runs only when this cell is enabled.");
@@ -1038,17 +1071,18 @@ namespace IsvsMcp
                     var nm = OneName.IsMatch(v) ? v.Substring(1, v.Length - 2) : null;
                     int dec;
                     if (nm == null || !decimalsOf.TryGetValue(nm, out dec)) dec = nm != null && IsFloat(nm, decimalsOf) ? 1 : 3;
-                    fmt.Add("%." + dec + "f");
+                    fmt.Add(dec < 0 ? "%s" : "%." + dec + "f");
                     cols.Add(nm != null ? Regex.Replace(nm, "^(Result|Setting|Speed)_", "") : v);
                 }
                 label(row, "Log line  (CSV)");
-                put(D, row, "FormatString(\"" + string.Join(",", fmt.ToArray()) + "\",{Output_Time}," + string.Join(",", vals.ToArray()) + ")", "Output_LogLine");
+                // Stringf, not FormatString: WriteData appends the text as it is, so the line carries its own CR LF
+                put(D, row, "Stringf(\"" + string.Join(",", fmt.ToArray()) + "\\r\\n\",{Output_Time}," + string.Join(",", vals.ToArray()) + ")", "Output_LogLine");
                 note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + ".");
                 row++;
                 label(row, "Log this image?");
-                var gate = enabled + "&&{Setting_LogData}";
+                var gate = gated("{Setting_LogData}");
                 put(D, row, when == "fail" ? "If(" + gate + ",If(ErrFree({" + pass + "}),0,1),0)" : gate, "Output_LogNow");
-                put(E, row, "WriteData(" + Rel(D, row - 1) + ",$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + ",{Setting_LogFolder}," + Q(file) + ",3,1)",
+                put(E, row, "WriteData(" + Rel(D, row - 1) + ",$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + "," + (storage == 0 ? Q(data.Str("path") ?? "") : "{Setting_LogFolder}") + "," + Q(file) + ",3,1)",
                     "Output_WriteData")["enable"] = Abs(D, row);
                 note(F, row, (when == "fail" ? "FAIL only. " : "Every image. ") + "Appends one line to " + file + ".csv " + (storage == 0 ? "on the camera (the emulator: on this PC)" : "on the file server") + ". WriteData in the 10-argument form (CSV, append).");
                 map.Add("outputs: CSV log " + file + ".csv (" + string.Join(", ", cols.ToArray()) + ") -> WriteData (" + new[] { "camera", "FTP", "SFTP" }[storage] + ")");

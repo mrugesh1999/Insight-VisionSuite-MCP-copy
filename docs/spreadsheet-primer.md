@@ -49,11 +49,20 @@ was rejected; it never means the paste was too big.
 6. **`ErrFree` takes one cell or cell range** (help: `ErrFree(Cell or Cell Range)`). `ErrFree(GetScore(D24,0))` is
    rejected by the paste (found while building a cap orientation job, 2026-10-13); every one of the 20,000+ calls in the
    user's jobs passes a cell, a range or a cell name. The validator flags it before pasting.
+7. **A `Get...()` function reads its first argument from a cell.** `GetClock(Now($A$0),"%Y%m%d")` is rejected by the
+   paste (2026-10-13): put `Now($A$0)` in its own cell and use `GetClock(<that cell>,"%Y%m%d")`, as all 123 GetClock
+   calls in the user's jobs do. None of their 11,350 `Get...` calls nests a function there. The validator flags it.
 
 Two more things to know:
 
 - **Timer cells read 0 while editing Offline.** They get their values when the job runs on an image (Open Image or a
   trigger).
+- **A filmstrip frame runs the job only through the Record/Playback buttons** (First, Previous, Next, Last, Play), as a
+  person uses them. Selecting a thumbnail through UI Automation only highlights it, and the highlight does not follow
+  the buttons. The connector presses the buttons and counts the frames.
+- **WriteData writes Offline too, and appends the text exactly as given**: end the line with `\r\n` in a `Stringf`
+  (FormatString is not documented to turn `\r\n` into a line break). On the emulator the camera's storage is a
+  folder on the PC (`%LOCALAPPDATA%\Cognex\In-Sight Emulator`).
 - **Trained models cannot be copied.** Cells that hold trained data, such as `TrainPatMaxRedLine` after training, cannot
   be pasted from another job. Train inside the new job: a Train setting is 1 while building, then 0 (`after_build: 0`
   in the layout template).

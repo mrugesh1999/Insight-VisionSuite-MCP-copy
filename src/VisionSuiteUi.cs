@@ -148,6 +148,9 @@ namespace IsvsMcp
             { "FilmstripPanel", new[] { "DockingManager", "LayoutAnchorablePaneControl", "LayoutAnchorableControl", "FilmstripPanel" } },
             { "ListViewEx", new[] { "@FilmstripPanel", "FilmstripPanelControl_FilmstripControl", "ListViewEx" } },
             { "FilmstripActionsControl_PLayNext", new[] { "@FilmstripPanel", "FilmstripPanelControl_ActionsControl", "class:ScrollViewer", "FilmstripActionsControl_PLayNext" } },
+            { "FilmstripActionsControl_PlayFirst", new[] { "@FilmstripPanel", "FilmstripPanelControl_ActionsControl", "class:ScrollViewer", "FilmstripActionsControl_PlayFirst" } },
+            { "FilmstripActionsControl_PlayPrevious", new[] { "@FilmstripPanel", "FilmstripPanelControl_ActionsControl", "class:ScrollViewer", "FilmstripActionsControl_PlayPrevious" } },
+            { "FilmstripActionsControl_PlayLast", new[] { "@FilmstripPanel", "FilmstripPanelControl_ActionsControl", "class:ScrollViewer", "FilmstripActionsControl_PlayLast" } },
         };
 
         private static AutomationElement Walk(AutomationElement from, string[] steps, int i)
@@ -363,6 +366,13 @@ namespace IsvsMcp
         /// "sheet" (spreadsheet grid), "display" (both) or "window" (whole Vision Suite window).</summary>
         public static Bitmap Capture(string part)
         {
+            return Capture(part, true);
+        }
+
+        /// <summary><paramref name="toggleGrid"/> false: in the overlay view the image comes with the grid drawn over it
+        /// instead of hiding the grid for a moment (two clicks).</summary>
+        public static Bitmap Capture(string part, bool toggleGrid)
+        {
             var main = MainWindow();
             // A minimised window paints nothing (all black): show it again without taking the keyboard focus.
             var mainH = new IntPtr(main.Current.NativeWindowHandle);
@@ -410,11 +420,13 @@ namespace IsvsMcp
             if (splitX < 0)
             {
                 // overlay view: the grid is drawn over the image. For the image, hide the grid for a moment.
-                if (part != "image" || grid == null) return full;
+                if (part != "image" || grid == null || !toggleGrid) return full;
+                try { grid.Toggle(); }
+                catch (ElementNotEnabledException) { return full; }   // the toolbar is disabled for a moment after a job opens
+                catch (InvalidOperationException) { return full; }
                 full.Dispose();
-                grid.Toggle();
                 try { Thread.Sleep(600); full = Grab(main, hwnd, w, h); }
-                finally { try { grid.Toggle(); } catch (ElementNotAvailableException) { } }
+                finally { try { grid.Toggle(); } catch (ElementNotAvailableException) { } catch (ElementNotEnabledException) { } catch (InvalidOperationException) { } }
                 splitX = w;
             }
             var rect = part == "image" ? new Rectangle(0, 0, Math.Max(1, splitX), Math.Max(1, bottom)) : new Rectangle(splitX, 0, Math.Max(1, w - splitX), h);
@@ -442,11 +454,72 @@ namespace IsvsMcp
             return bmp;
         }
 
+        /// <summary>
+        /// Shows the image without the spreadsheet grid for a whole run, as an engineer watching the filmstrip would,
+        /// and puts the grid back afterwards. Without it every screenshot in the overlay view hides and shows the grid
+        /// again (two clicks per image).
+        /// </summary>
+        public static IDisposable ImageOnlyView()
+        {
+            TogglePattern grid = null;
+            try
+            {
+                var gb = Locate(MainWindow(), "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+                object tp;
+                if (gb != null && gb.TryGetCurrentPattern(TogglePattern.Pattern, out tp)) grid = (TogglePattern)tp;
+                if (grid != null && grid.Current.ToggleState == ToggleState.On)
+                {
+                    // right after a job opens the toolbar is disabled for a moment
+                    for (int t0 = Environment.TickCount; !gb.Current.IsEnabled && Environment.TickCount - t0 < 3000; ) Thread.Sleep(200);
+                    grid.Toggle();
+                    Thread.Sleep(400);
+                }
+                else grid = null;   // already image only, or no toggle: nothing to restore
+            }
+            catch (ElementNotAvailableException) { grid = null; }
+            catch (ElementNotEnabledException) { grid = null; }   // still disabled: screenshots fall back to hiding it per look
+            catch (InvalidOperationException) { grid = null; }
+            return new Restore(grid);
+        }
+
+        private sealed class Restore : IDisposable
+        {
+            private TogglePattern _grid;
+            public Restore(TogglePattern grid) { _grid = grid; }
+            public void Dispose()
+            {
+                var g = _grid;
+                _grid = null;
+                if (g == null) return;
+                try { if (g.Current.ToggleState == ToggleState.Off) g.Toggle(); }
+                catch (ElementNotAvailableException) { }
+                catch (ElementNotEnabledException) { }
+                catch (InvalidOperationException) { }
+            }
+        }
+
+        /// <summary>A quick hash of every 9th pixel (direct bitmap access, not GetPixel), to tell whether the screen changed.</summary>
+        public static long Fingerprint(Bitmap bmp)
+        {
+            var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                var px = new byte[data.Stride * bmp.Height];
+                Marshal.Copy(data.Scan0, px, 0, px.Length);
+                long h = 17;
+                for (int y = 3; y < bmp.Height; y += 9)
+                    for (int x = 3, i = y * data.Stride + 9; x < bmp.Width; x += 9, i += 27)
+                        h = unchecked(h * 31 + ((px[i + 2] << 16) | (px[i + 1] << 8) | px[i]));
+                return h;
+            }
+            finally { bmp.UnlockBits(data); }
+        }
+
         /// <summary>The image pane (image + graphics). Right after a job opens the pane can be collapsed for a moment;
         /// then the whole display is returned instead of a 1-pixel strip, so screenshots and change detection still work.</summary>
-        public static Bitmap CaptureImagePane()
+        public static Bitmap CaptureImagePane(bool toggleGrid = true)
         {
-            var bmp = Capture("image");
+            var bmp = Capture("image", toggleGrid);
             if (bmp.Width >= 64 && bmp.Height >= 64) return bmp;
             bmp.Dispose();
             return Capture("display");

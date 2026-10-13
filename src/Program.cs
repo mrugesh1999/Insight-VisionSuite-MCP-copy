@@ -126,6 +126,50 @@ namespace IsvsMcp
 
         /// <summary>Round-trips every .jobx/.cxdx: tar bytes, sheet decode/encode and JSON writer must reproduce the originals exactly.
         /// '--selftest knowledge' checks the knowledge built into the exe instead (no In-Sight or jobs needed).</summary>
+        /// <summary>
+        /// Rules learned in Vision Suite (pastes it refuses, how the layout writes outputs, how frames match files), so a
+        /// later change cannot quietly undo them. No Vision Suite needed.
+        /// </summary>
+        private static int RulesSelfTest()
+        {
+            var fails = new List<string>();
+            int n = 0;
+            Action<bool, string> check = (ok, what) => { n++; if (!ok) fails.Add(what); };
+            Func<string, bool> refused = f => Formula.PasteCompatibility(f).Any(i => i.Key == "error");
+            check(refused("GetClock(Now($A$0),\"%Y%m%d\")"), "GetClock(Now(...)) is flagged (Vision Suite refuses the paste)");
+            check(!refused("GetClock($D$38,\"%Y%m%d\")"), "GetClock(<cell>, format) passes");
+            check(refused("If({TabFound}>0,ErrFree(GetScore($D$22,0)),0)"), "ErrFree(GetScore(...)) is flagged");
+            check(!refused("If(ErrFree($T$4),1,0)"), "ErrFree(<cell>) passes");
+            check(!refused("GetScore($D$22,0)"), "GetScore(<cell>, 0) passes");
+            check(JobLayout.IsTextFormula("Choose({Code},\"NONE\",\"FORWARD\",\"BACKWARD\")"), "Choose between quoted strings is text");
+            check(JobLayout.IsTextFormula("Concatenate(\"cap_\",{Output_Time})"), "Concatenate is text");
+            check(!JobLayout.IsTextFormula("If({TabFound}>0,ErrFree({TabScoreRaw}),0)"), "If between numbers is a number");
+            check(!JobLayout.IsTextFormula("{Code}=={Expected}+1"), "a comparison is a number");
+            var map = Toolbox.FramesOfFiles(new List<string> { "0036", "0041", "0096" },
+                                            new List<string> { @"C:\x\Image_0096_20260908185858.bmp", @"C:\x\Image_0041_20260908183000.bmp" });
+            check(map != null && map.Count == 2 && map["0096"].EndsWith("Image_0096_20260908185858.bmp") && map["0041"].EndsWith("Image_0041_20260908183000.bmp"),
+                  "filmstrip frames match image files by their number");
+            check(Toolbox.FramesOfFiles(new List<string> { "0036" }, new List<string> { @"C:\x\Image_0096_20260908185858.bmp" }) == null, "an image with no frame gives no match");
+            // outputs: a discrete line and a log on the camera, no master switch asked for
+            var layout = (JsonObject)Json.Parse(@"{""title"":""T"",""settings"":[{""name"":""MinScore"",""value"":50}],
+                ""steps"":[{""title"":""S"",""rows"":[{""name"":""Code"",""formula"":""1"",""decimals"":0}]}],
+                ""results"":[{""name"":""Pass"",""pass"":true,""formula"":""{Code}==1""},{""name"":""Class"",""formula"":""Choose({Code},\""A\"",\""B\"")""}],
+                ""outputs"":{""discrete"":[{""line"":0,""value"":""pass""}],""data"":{""storage"":""local"",""path"":""logs"",""file"":""cap-log"",""values"":[""{Result_Pass}"",""{Code}"",""{Result_Class}""]}}}");
+            var lay = JobLayout.Expand(layout, 0, 0);
+            var formulas = lay.Cells.OfType<JsonObject>().Select(c => c.Str("formula") ?? "").ToList();
+            check(!lay.Names.ContainsKey("Setting_OutputsEnabled"), "no 'Send the outputs' switch unless the design asks for one");
+            check(!lay.Names.ContainsKey("Setting_LogFolder"), "no log folder box for the camera's own storage");
+            check(formulas.Any(f => f == "Now($A$0)") && formulas.Any(f => System.Text.RegularExpressions.Regex.IsMatch(f, @"^GetClock\(\$?[A-Z]+\$?\d+,""[^""]+""\)$")), "the time stamp is Now() in one cell and GetClock(<that cell>, format)");
+            var line = formulas.FirstOrDefault(f => f.StartsWith("Stringf(", StringComparison.Ordinal)) ?? "";
+            check(line.Contains("\\r\\n\","), "the log line is a Stringf ending in \\r\\n (WriteData adds no line break)");
+            check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s", StringComparison.Ordinal), "the log prints text results with %s and the code without decimals: " + line);
+            check(formulas.Any(f => f.StartsWith("WriteData(", StringComparison.Ordinal) && f.EndsWith(",\"logs\",\"cap-log\",3,1)", StringComparison.Ordinal)), "WriteData writes to the fixed folder on the camera");
+            check(formulas.Any(f => f == "If(ErrFree($T$4),1,0)" || System.Text.RegularExpressions.Regex.IsMatch(f, @"^If\(ErrFree\(\$T\$\d+\),1,0\)$")), "OUT0 = PASS is 1 only for a pass (an error keeps it 0)");
+            foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
+            Console.WriteLine("Rules: " + (n - fails.Count) + " of " + n + " checks pass.");
+            return fails.Count == 0 ? 0 : 1;
+        }
+
         private static int SelfTest(string[] paths)
         {
             var controlFails = ControlStates.SelfTest();
@@ -133,6 +177,7 @@ namespace IsvsMcp
             Console.WriteLine("Control states (checkbox, button, list, regions): " + (controlFails.Count == 0 ? "match Vision Suite byte for byte" : controlFails.Count + " failed"));
             if (controlFails.Count > 0) return 1;
             if (paths.Length == 1 && string.Equals(paths[0], "knowledge", StringComparison.OrdinalIgnoreCase)) return KnowledgeSelfTest();
+            if (paths.Length == 1 && string.Equals(paths[0], "rules", StringComparison.OrdinalIgnoreCase)) return RulesSelfTest();
             var files = new List<string>();
             if (paths.Length == 0) foreach (var r in Config.Load().Roots) files.AddRange(JobLibrary.SafeEnumerate(r.Path).Where(JobLibrary.IsJobFile));
             else foreach (var p in paths) files.AddRange(Directory.Exists(p) ? JobLibrary.SafeEnumerate(p).Where(JobLibrary.IsJobFile) : new[] { p });
@@ -452,6 +497,27 @@ namespace IsvsMcp
                                 Console.WriteLine("=== dialog: " + d.Current.Name + " (" + d.Current.ClassName + ")");
                                 foreach (var line in VisionSuiteUi.Dump(d, depth)) Console.WriteLine(line);
                             }
+                        break;
+                    }
+                case "filmstrip":
+                    {
+                        // presses Record/Playback buttons (First, Previous, Next, Last) and reports when the display first
+                        // changed (the frame loaded) and when it settled (the job ran and drew its graphics)
+                        var main = VisionSuiteUi.MainWindow();
+                        Console.WriteLine("frames: " + VisionSuiteImport.FrameNames(main).Count);
+                        var tl = Stopwatch.StartNew();
+                        for (int k = 0; k < 3; k++) VisionSuiteImport.ImageFingerprint();
+                        Console.WriteLine("one look at the display: " + (tl.ElapsedMilliseconds / 3) + " ms");
+                        foreach (var b in args.Skip(2))
+                        {
+                            long f0 = VisionSuiteImport.ImageFingerprint();
+                            var t1 = Stopwatch.StartNew();
+                            VisionSuiteImport.PressFilmstrip(main, b);
+                            long first = -1;
+                            while (t1.ElapsedMilliseconds < 15000) { if (VisionSuiteImport.ImageFingerprint() != f0) { first = t1.ElapsedMilliseconds; break; } }
+                            bool settled = first >= 0 && VisionSuiteImport.WaitForNewImage(f0, 15000);
+                            Console.WriteLine(string.Format("{0,-9} first change {1,5} ms, settled {2,5} ms{3}", b, first, t1.ElapsedMilliseconds, settled ? "" : "  (did not settle)"));
+                        }
                         break;
                     }
                 case "dialog":

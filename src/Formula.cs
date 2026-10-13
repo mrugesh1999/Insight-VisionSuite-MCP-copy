@@ -597,8 +597,17 @@ namespace IsvsMcp
                     if (string.Equals(call.Key, "ErrFree", StringComparison.OrdinalIgnoreCase) && (call.Value.Count != 1 || !ErrFreeArgRx.IsMatch(call.Value[0].Trim())))
                         list.Add(new KeyValuePair<string, string>("error", "ErrFree() takes one cell or cell range (help: ErrFree(Cell or Cell Range)); Vision Suite rejects the paste for ErrFree(" +
                                  string.Join(",", call.Value.ToArray()) + "): put the expression in its own cell and use ErrFree(<that cell>)"));
+            // Get...() functions read a structure (a tool's result, Now's time) from the cell their first argument names:
+            // GetClock(Now($A$0),...) was refused at paste time, and none of the user's 11,350 Get calls nests one
+            if (body.IndexOf("Get", StringComparison.OrdinalIgnoreCase) >= 0)
+                foreach (var call in CallArguments(expr))
+                    if (call.Key.StartsWith("Get", StringComparison.OrdinalIgnoreCase) && call.Value.Count > 0 && NestedCallRx.IsMatch(call.Value[0].Trim()))
+                        list.Add(new KeyValuePair<string, string>("error", call.Key + "() reads its first argument from a cell (the structure a tool or Now() returns); Vision Suite rejects the paste for " +
+                                 call.Key + "(" + call.Value[0].Trim() + ", ...): put " + call.Value[0].Trim() + " in its own cell and use " + call.Key + "(<that cell>, ...)"));
             return list;
         }
+
+        private static readonly Regex NestedCallRx = new Regex(@"^[A-Za-z_][A-Za-z0-9_]*\s*\(");
 
         /// <summary>A cell, a range, or a cell name (the forms the user's 20,000+ ErrFree calls use).</summary>
         private static readonly Regex ErrFreeArgRx = new Regex(@"^(\$?[A-Za-z]{1,2}\$?\d+(\s*:\s*\$?[A-Za-z]{1,2}\$?\d+)?|[A-Za-z_][A-Za-z0-9_.]*)$");

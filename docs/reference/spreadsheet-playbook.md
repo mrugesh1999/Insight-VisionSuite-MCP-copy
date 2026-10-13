@@ -103,8 +103,9 @@ Discrete inputs   Y56 ReadDiscrete($A$0,1,3)
                   U57 ListBox("None","On","Off")                          force
                   V57 Status(Switch($U57,0,0,$T57,1,1,0,0),"","","",0x00FF00,0x808080,0xFF0000)
 Discrete outputs  W68 $V68*Power(2,$S68) per line;  W67 sum($W$68:$W$83);  Y67 WriteDiscrete($A$0,0,7,$W$67)
-Write image       WriteImage(img,$A$0,StorageListBox,Server,User,Password,Path,Concatenate(Name,if(TS,GetClock(Now($A$0),Choose(i,"%m%d%y",...)),"")),FileTypeListBox,if(Append,MaxAppend,-1),ResetButton,GraphicsCheckBox)
-Write data        WriteData(FormatString("%s%s",...),$A$0,Storage,Server,User,Password,Path,Name,FormatListBox,AppendListBox)   (unproven: snippet cells cache #ERR)
+Write image       WriteImage(img,$A$0,StorageListBox,Server,User,Password,Path,Concatenate(Name,if(TS,GetClock(NowCell,Choose(i,"%m%d%y",...)),"")),FileTypeListBox,if(Append,MaxAppend,-1),ResetButton,GraphicsCheckBox)
+                  NowCell = Now($A$0) in its own cell (GetClock(Now(...)) is refused at paste)
+Write data        WriteData(Stringf("...\r\n",...),$A$0,Storage,Server,User,Password,Path,Name,3,1)   (proven on the emulator: writes Offline; the text needs its own \r\n)
 TCP/IP            TCPClient(Host,Port,If(Type==4,5,Type),TimeoutMs,Terminator,MaxSize) or TCPServer(Port,If(Type==4,5,Type),Terminator,MaxSize); WriteDevice($A$0,DeviceCell,Text)
 Serial            Event(36);  ReadSerial(EventCell);  Stringf(ReadSerialCell);  WriteSerial($A$0,Text,RawBytesCheckBox)
 Timing            GetTime(A0) acquisition, GetTime(ToolCell), GetTime(A3:H11,A12:F12) per block, GetAllTime(A0) total

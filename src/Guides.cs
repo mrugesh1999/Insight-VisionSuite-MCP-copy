@@ -71,10 +71,10 @@ Check that the documentation is current.
 1. Study the images and the application (requirements, speed budget, camera). Explain the strategy in plain language with the Cognex functions you will use.
 2. Solve it locally first with analyze_image, so every region and threshold has a reason. The job itself may only use Cognex In-Sight functions.
 3. Design with the layout template (import_to_vision_suite 'layout'; read_guide 'design-files') using the right controls: interactive regions (type region / composite_region with add and subtract shapes; tools take the region cell) instead of X/Y numbers, a Show checkbox per region (automatic), a button to train each pattern, floats for scores, lists for named choices. Settings become Setting_*, results Result_*, timing Speed_*. Speed_TotalMs (total inspection time) is always reported: speed matters.
-4. Wire the outputs (outputs block): discrete lines, PLC packet, images on fail. Ask what the line needs (reject line, PLC fields, where FAIL images go); never put a password in the design. After the build, the user selects Result_Pass as the Job Pass/Fail cell.
+4. Wire the outputs (outputs block) by how the camera is wired, and only that: the I/O cable (reject valve, blower, PLC input card) is discrete (WriteDiscrete); a PLC over Ethernet (EtherNet/IP, PROFINET, SLMP, Modbus TCP) is plc (FormatOutputBuffer), not WriteDiscrete. Ask when it is not known, and what the line does (a blower that blows every part off until a good one comes wants a PASS line: an error keeps blowing). Keep the operator's controls few: only the settings someone will really change. Never put a password in the design. After the build, the user selects Result_Pass as the Job Pass/Fail cell.
 5. dry_run=true, fix every error and warning; preview_sheet and show it.
-6. import_to_vision_suite start_from='blank', image=<a training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
-7. vision_suite_run_images images='train' while improving; images='test' once at the end (playback=true plays them from Vision Suite's Record/Playback filmstrip). Report PASS/FAIL per set and the inspection time.
+6. import_to_vision_suite start_from='blank', image=<a training image> (or frame=<filmstrip frame>), verify=... (nothing is saved unless the checks pass). Two patterns that need different images train in the same build: then=[{press:'TrainTab', frame:'0096'}, {press:'TrainHinge', frame:'0041'}]. Long builds return a task id: call wait_for_task.
+7. vision_suite_run_images images='train' while improving; images='test' once at the end. It steps through the Record/Playback filmstrip with its buttons, as a person does (the frames the user loaded are used when they match the set). With a CSV log on the camera (outputs.data storage 'local') it reads one line per image and saves nothing; build the delivered job without that log. Report PASS/FAIL per set and the inspection time.
 8. Every build and run refreshes the job package: the job and application report as PDF and HTML in the Cognex style, sheet picture, design, .zip. Fill its application pages with document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
 
 ## In-Sight rules
@@ -84,6 +84,7 @@ Vision Suite rejects a violation with 'WebException: NotFound'.
 - Cell names use letters, digits and _ only (no dots) and are unique.
 - GetJobTimeOutElapsed / GetJobTimeOutRemaining must be the whole formula and take single cells or comma lists (no ranges).
 - A text result of If/Choose needs its own cell before it is plotted.
+- ErrFree takes a cell or range, and a Get...() function reads its first argument from a cell: ErrFree(GetScore(...)) and GetClock(Now($A$0),...) are refused.
 - No circular references.
 - A0 stays AcquireImage().
 - Result text goes inside the image at the top-left (PlotString font sizes are screen points: 24 for PASS/FAIL, 12 for details).

@@ -210,6 +210,17 @@ Real jobs wire the result to the line: 35 of the user's 101 jobs write discrete 
 packet. The optional `outputs` block adds the step **SEND THE RESULT** after the result on the image. Its cells are
 named `Output_*` and use columns B to R only, so a Cognex snippet framework in columns S to Z stays free.
 
+**Pick the output by how the camera is wired, and only that one** (ask the user when it is not known):
+
+- **Discrete I/O cable** (the camera's power and I/O cable to a reject valve, a blower or a PLC input card): `discrete`,
+  written with `WriteDiscrete`.
+- **PLC over Ethernet** (EtherNet/IP, PROFINET, SLMP, Modbus TCP): `plc`, a result packet with `FormatOutputBuffer` and
+  `WriteResultsBuffer`. Not `WriteDiscrete`.
+- A line that blows every part off until the camera says "good" wants a PASS line: `{"line": 0, "value": "pass"}`. It is
+  1 only for a good part, so an error, a NO DECISION or a camera that is off keeps blowing (fail-safe).
+
+Keep the operator's controls few: the block adds a switch or a box only where the operator needs one.
+
 ```json
 "outputs": {
   "discrete": [
@@ -230,11 +241,11 @@ is a small working example: OUT0 rejects, OUT1 passes, and FAIL images go to an 
 
 | Part | Settings added to STEP 1 | Cells in SEND THE RESULT |
 |---|---|---|
-| always | **Send the outputs** (`Setting_OutputsEnabled`, ticked; `"enabled": false` unticks it) | every write cell is enabled by it |
+| `enabled` (only when given) | **Send the outputs** (`Setting_OutputsEnabled`, ticked with `true`, unticked with `false`) | every write cell is enabled by it; without `enabled` the writes always run (going Offline stops the job) |
 | `discrete` | | `Output_Line<n>` (0 or 1) and its weight `value*2^line` per line, `Output_DiscreteWord` = their `Sum`, and one `Output_WriteDiscrete` = `WriteDiscrete($A$0,0,<lines>,word)` |
 | `plc` | | `Output_PlcBuffer` = `FormatOutputBuffer(0,"b:d:f",...)`, `Output_PlcWrite` = `WriteResultsBuffer($A$0,$A$0,buffer,result code,protocol,byte order)`, and one row per field with its byte offset |
-| `images` | **Save the FAIL images** (`Setting_SaveImages`); for FTP/SFTP the file server, user and password boxes; the image folder | `Output_Time`, `Output_ImageName`, `Output_SaveImageNow` and `Output_WriteImage` |
-| `data` | **Log a line** (`Setting_LogData`); the same file server boxes; the log folder | `Output_LogLine` (one CSV line), `Output_LogNow` and `Output_WriteData` |
+| `images` | **Save the FAIL images** (`Setting_SaveImages`); for FTP/SFTP the file server, user and password boxes and the image folder | `Output_Now`, `Output_Time`, `Output_ImageName`, `Output_SaveImageNow` and `Output_WriteImage` |
+| `data` | **Log a line** (`Setting_LogData`); for FTP/SFTP the same file server boxes and the log folder | `Output_Now`, `Output_Time`, `Output_LogLine` (one CSV line), `Output_LogNow` and `Output_WriteData` |
 
 **Discrete lines** (`discrete`, a list):
 
@@ -272,8 +283,8 @@ when 16- or 32-bit fields are not aligned (put the 4-byte fields first).
 | `when` | `fail` (default) or `all` |
 | `server`, `user` | starting values of the STEP 1 boxes `Setting_OutputServer` (host or IP, `:port` if needed) and `Setting_OutputUser`; leave them out of shared designs |
 | `password_setting` | an empty `text` setting of the design that holds the password. Without it the build adds an empty **File server password** box. A `password` field is refused: never put a password in a design. |
-| `path` | starting value of `Setting_ImageFolder` (empty = the default folder) |
-| `name` | `timestamp` (default) or a short prefix. The file name is `<prefix>_<yyyymmdd_hhmmss_mmm>_<PASS or FAIL>` (FAIL also when the result is #ERR), built with `GetClock(Now($A$0),"%Y%m%d_%H%M%S_%3N",0)` and `Concatenate` |
+| `path` | the folder: on FTP/SFTP the starting value of `Setting_ImageFolder` (empty = the default folder); on the camera (`local`) it is fixed in the job, no box |
+| `name` | `timestamp` (default) or a short prefix. The file name is `<prefix>_<yyyymmdd_hhmmss_mmm>_<PASS or FAIL>` (FAIL also when the result is #ERR), built with `Now($A$0)` in one cell, `GetClock(<that cell>,"%Y%m%d_%H%M%S_%3N")` in the next (a nested `GetClock(Now(...))` is refused at paste) and `Concatenate` |
 | `format` | `png` (default: lossless, so saved images can re-test the job), `jpeg` (smaller, as most of the user's jobs) or `bmp` |
 | `max_append` | -1 (default: no counter, the time stamp keeps names unique) or the counter's limit |
 | `graphics` | 0 (default) the image only, 1 also an SVG file with the graphics, 2 the graphics drawn into the image |
@@ -285,10 +296,18 @@ The 26.2 help's syntax line lists 18 arguments in another order, so validation m
 Save the FAIL images and, for `fail`, a failed or #ERR result).
 
 **CSV log** (`data`): `storage`, `server`, `user` and `password_setting` as for images (one file server for both),
-`path` (starting value of `Setting_LogFolder`), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`,
-the default, or `fail`) and `values` (default: every result and `Speed_TotalMs`). Each line starts with the time stamp;
-numbers keep the decimals of their result. `Output_WriteData` uses the 10-argument form the user's jobs store:
+`path` (the folder, as for images), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`, the
+default, or `fail`) and `values` (default: every result and `Speed_TotalMs`; step rows such as `{Code}` can be listed
+too). Each line starts with the time stamp; numbers keep the decimals of their result or step row, text results are
+written as text. The line is a `Stringf` ending in `\r\n`: WriteData appends the text exactly as given, with no line
+break of its own. `Output_WriteData` uses the 10-argument form the user's jobs store:
 `WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, 3, 1)` (Format 3 = CSV before Append 1).
+WriteData writes Offline too.
+
+**Test runs read the log.** With `"storage": "local"` the emulator writes the log on this PC
+(`%LOCALAPPDATA%\Cognex\In-Sight Emulator\<path>\<file>.csv`), and `vision_suite_run_images` reads one line per image
+as it steps through the Record/Playback filmstrip: no job copy per image, nothing saved, the job stays open as it is.
+A log for testing can be left out of the delivered job (build it once more without `data`).
 
 - On the PC there are no output lines, PLC or file partner, so these cells can show #ERR; `verify.max_errors` does
   not count communications cells or the cells that only depend on them. Test the outputs on the camera.

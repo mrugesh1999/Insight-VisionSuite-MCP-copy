@@ -65,7 +65,10 @@ namespace IsvsMcp
                     "then", S.Array(S.Object(S.Props(
                         "note", S.Str("What this step does, e.g. 'stop training'."),
                         "cells", S.Array(cellItem, "Cells to paste in this step."),
-                        "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0)."),
+                        "press", S.Str("Layout designs: a button setting with build_trigger (e.g. 'TrainHinge') to press with this step's frame or image shown, so each pattern trains on its own image; the first paste leaves it unpressed."),
+                        "frame", S.Str("Filmstrip frame to show after this step's cells (the job runs on it), e.g. '0041'."),
+                        "image", S.Str("Or an image file to open after this step's cells."),
+                        "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
                     "backup_current", S.Bool("Save the job that is open in Vision Suite to <save_as folder>/Claude-Backups first (default true). Only set false if the user said the open job can be discarded."),
@@ -103,7 +106,9 @@ namespace IsvsMcp
                               "images='train' while developing (fast), images='test' once at the end to measure the job on images it was never tuned on " +
                               "(the image sets come from image_sets). playback=true loads the images into Vision Suite's Record/Playback filmstrip (its open-folder " +
                               "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
-                              "The job file is re-opened at the end and the job package (report with results per set, screenshots, PDF, .zip) is refreshed. Unsaved " +
+                              "Fastest with a job that logs a CSV line per image on the camera's storage (layout outputs.data with storage 'local'): on the emulator " +
+                              "each image's line is read as it runs, nothing is saved and the job stays open as it is. Otherwise each image's results come from a copy " +
+                              "Vision Suite saves after running on it, and the job file is re-opened at the end. The job package (report with results per set, screenshots, PDF, .zip) is refreshed. Unsaved " +
                               "changes in Vision Suite are first saved over the job file (a job in the project, with a backup) or the run stops so the user saves them. Always " +
                               "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
                 InputSchema = S.Object(S.Props(
@@ -246,7 +251,29 @@ namespace IsvsMcp
             {
                 var stc = (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
                 JobLayout.ResolveCells(stc, lay);
-                var st2 = new JsonObject(); foreach (var kv in st) st2[kv.Key] = kv.Value; st2["cells"] = stc;
+                var st2 = new JsonObject(); foreach (var kv in st) if (kv.Key != "press") st2[kv.Key] = kv.Value; st2["cells"] = stc;
+                var press = st.Str("press");
+                if (press != null)
+                {
+                    // press a Train button on its own image: its build switch stays 0 in the first paste, goes to 1 with
+                    // this step's image shown (the pattern trains as the job runs on it) and back to 0
+                    if (press.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase)) press = press.Substring(8);
+                    string sw;
+                    if (!lay.Names.TryGetValue("Setting_" + press + "OnBuild", out sw))
+                        throw new ToolException("then.press '" + press + "': the layout has no button setting '" + press + "' with \"build_trigger\": true.");
+                    if (!st.Has("frame") && !st.Has("image"))
+                        throw new ToolException("then.press '" + press + "' needs the image to train on: \"frame\" (a Record/Playback frame) or \"image\" (an image file).");
+                    var addr = CellAddr.Normalize(sw.Replace("$", ""));
+                    var tpl = merged.OfType<JsonObject>().FirstOrDefault(c => CellAddr.Normalize(c.Str("cell")) == addr);
+                    if (tpl == null || !(tpl["state"] is JsonObject)) throw new ToolException("then.press '" + press + "': its switch " + addr + " is not in the design.");
+                    Func<long, JsonObject> at = val => { var c = (JsonObject)Json.Parse(Json.Write(tpl)); ((JsonObject)c["state"])["value"] = JsonNumber.From(val); return c; };
+                    ((JsonObject)tpl["state"])["value"] = JsonNumber.From(0L);
+                    stc.Add(at(1));
+                    if (!st2.Has("note")) st2["note"] = "press " + press + " on " + (st.Str("frame") != null ? "frame " + st.Str("frame") : Path.GetFileName(st.Str("image")));
+                    then.Add(st2);
+                    then.Add(Json.Obj("note", "release " + press, "cells", new List<object> { at(0) }, "wait_ms", 300));
+                    continue;
+                }
                 then.Add(st2);
             }
             copy["then"] = then;
@@ -342,6 +369,19 @@ namespace IsvsMcp
             }
             images = images.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             bool playback = args.Bool("playback") && images.Count > 0;
+            // the filmstrip the user loaded may already hold these images (frame "0096" = Image_0096_...bmp): then the run
+            // steps through it with the Record/Playback buttons, as a person would, instead of opening every file
+            List<string> filmFiles = null, filmFrames = null;
+            if (!playback && images.Count > 0)
+            {
+                try
+                {
+                    var labels = VisionSuiteImport.FrameNames(main);
+                    var map = FramesOfFiles(labels, images);
+                    if (map != null) { filmFrames = labels.Where(map.ContainsKey).ToList(); filmFiles = filmFrames.Select(l => map[l]).ToList(); }
+                }
+                catch (Exception ex) { Log.Write("Could not match the filmstrip to the images: " + ex.Message); }
+            }
             var frames = images.Count > 0 ? images : args.Arr("frames") != null ? args.Arr("frames").Select(Json.AsString).ToList() : VisionSuiteImport.FrameNames(main);
             if (frames.Count == 0) throw new ToolException("No images: pass images ('train', 'test', a folder or files) or load images into the Record/Playback filmstrip.");
             var runDir = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Runs");
@@ -352,21 +392,256 @@ namespace IsvsMcp
             // is the job Claude works on
             bool chosenFile = args.Has("job_file") || string.Equals(jobFile, Cfg.DefaultJob, StringComparison.OrdinalIgnoreCase) ||
                               Setup.IsInside(jobFile, Cfg.JobFolder);
+            // a job that logs a CSV line per image on the emulator's storage is run the engineer's way: show each image,
+            // read its line; nothing is saved and the job is never re-opened
+            var log = string.Equals(jobName.Trim(), Path.GetFileNameWithoutExtension(jobFile), StringComparison.OrdinalIgnoreCase) ? FindJobLog(jobFile, title) : null;
             return Tasks.Run("vision_suite_run_images", say =>
             {
-                // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
-                var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
                 var list = frames;
                 bool byFile = images.Count > 0;
-                if (playback)
+                List<string> playedFiles = playback ? images : null;
+                if (filmFrames != null) { list = filmFrames; byFile = false; playedFiles = filmFiles; say("Using the " + filmFrames.Count + " matching frames of the Record/Playback filmstrip"); }
+                else if (playback)
                 {
                     var folder = JobFolders.PlaybackFolder(Path.GetFileNameWithoutExtension(jobFile) + "-" + (setName ?? "images"), images);
                     var labels = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
                     if (labels.Count == images.Count) { list = labels; byFile = false; }
                     else say("The filmstrip shows " + labels.Count + " frame(s) for " + images.Count + " image(s); opening the images one by one instead");
                 }
-                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, playback && !byFile ? images : null, saved);
+                if (log != null) return RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
+                // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
+                var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
+                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved);
             });
+        }
+
+        /// <summary>The job's own CSV log on this PC and the names of its columns.</summary>
+        internal sealed class JobLog
+        {
+            public string File;
+            public readonly List<string> Columns = new List<string>();
+        }
+
+        /// <summary>
+        /// The CSV log a job keeps on the camera's storage (WriteData, Storage 0), when the camera is the emulator on this
+        /// PC: the emulator keeps that storage in a folder here (InSightSheets --controllerRoot). The columns are the
+        /// names of the cells its Stringf (or FormatString) line prints. Null otherwise (a real camera keeps the file on the
+        /// camera).
+        /// </summary>
+        internal static JobLog FindJobLog(string jobFile, string title)
+        {
+            try
+            {
+                var device = (title ?? "").Contains("@") ? title.Substring(title.IndexOf('@') + 1).Trim() : "";
+                if (!string.Equals(device, Environment.MachineName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(device, System.Net.Dns.GetHostName(), StringComparison.OrdinalIgnoreCase)) return null;
+                var root = Setup.RunningEmulators().Select(e => e.Root).FirstOrDefault(r => !string.IsNullOrEmpty(r) && Directory.Exists(r));
+                if (root == null) return null;
+                var a = JobArchive.Load(jobFile);
+                Sheet sh;
+                if (!a.Sheets.TryGetValue("Inspection", out sh)) sh = a.Sheets.Values.First();
+                foreach (var c in sh.Cells)
+                    foreach (var call in Formula.CallArguments(c.Expression))
+                    {
+                        // WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, Format, Append)
+                        if (!string.Equals(call.Key, "WriteData", StringComparison.OrdinalIgnoreCase) || call.Value.Count != 10 || call.Value[2].Trim() != "0") continue;
+                        var file = TextValue(sh, call.Value[7]);
+                        if (string.IsNullOrEmpty(file)) continue;
+                        var folder = (TextValue(sh, call.Value[6]) ?? "").Replace('/', '\\').Trim('\\');
+                        var log = new JobLog { File = Path.Combine(Path.Combine(root, folder), file + ".csv") };
+                        var data = CellAt(sh, call.Value[0]);
+                        var fs = data == null ? default(KeyValuePair<string, List<string>>) :
+                                 Formula.CallArguments(data.Expression).FirstOrDefault(k => string.Equals(k.Key, "Stringf", StringComparison.OrdinalIgnoreCase) ||
+                                                                                             string.Equals(k.Key, "FormatString", StringComparison.OrdinalIgnoreCase));
+                        if (fs.Value != null)
+                            foreach (var arg in fs.Value.Skip(1))
+                            {
+                                var src = CellAt(sh, arg);
+                                log.Columns.Add(src != null && src.Name.Length > 0 ? src.Name : arg.Trim());
+                            }
+                        return log;
+                    }
+            }
+            catch (Exception ex) { Log.Write("Could not look for the job's CSV log: " + ex.Message); }
+            return null;
+        }
+
+        /// <summary>
+        /// Matches image files to filmstrip frames by the frame's number in the file name (frame "0096" =
+        /// Image_0096_20260908185858.bmp). Returns frame label -> file when every file has exactly one frame, else null.
+        /// </summary>
+        internal static Dictionary<string, string> FramesOfFiles(List<string> labels, List<string> files)
+        {
+            if (labels == null || labels.Count == 0 || files.Count == 0) return null;
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in files)
+            {
+                var stem = Path.GetFileNameWithoutExtension(f);
+                var hits = labels.Where(l => l.Length > 0 && Regex.IsMatch(stem, "(?<![0-9])" + Regex.Escape(l) + "(?![0-9])")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (hits.Count != 1 || map.ContainsKey(hits[0])) return null;
+                map[hits[0]] = f;
+            }
+            return map;
+        }
+
+        private static Cell CellAt(Sheet sh, string reference)
+        {
+            int col, row;
+            return CellAddr.TryParse((reference ?? "").Replace("$", "").Trim(), out col, out row) ? sh.Get(CellAddr.Format(col, row)) : null;
+        }
+
+        /// <summary>A text argument: a quoted literal, or the text a cell holds (an EditString box).</summary>
+        private static string TextValue(Sheet sh, string arg)
+        {
+            arg = (arg ?? "").Trim();
+            if (arg.Length >= 2 && arg[0] == '"' && arg[arg.Length - 1] == '"') return arg.Substring(1, arg.Length - 2).Replace("\"\"", "\"");
+            var c = CellAt(sh, arg);
+            if (c == null) return null;
+            if (c.Result is string) return (string)c.Result;
+            var st = c.State as JsonObject;
+            return st != null ? st.Str("value") : null;
+        }
+
+        private static long FileLength(string file)
+        {
+            try { return File.Exists(file) ? new FileInfo(file).Length : 0; } catch (IOException) { return 0; }
+        }
+
+        /// <summary>Waits for the log to grow past <paramref name="offset"/> and returns the last complete line written
+        /// since (a line without its line break counts once the file stops growing). Null on timeout.</summary>
+        private static string WaitForLogLine(string file, long offset, int timeoutMs)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long seen = -1; int still = 0;
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                System.Threading.Thread.Sleep(100);
+                string text = null;
+                try
+                {
+                    using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        if (fs.Length <= offset) continue;
+                        fs.Seek(offset, SeekOrigin.Begin);
+                        using (var r = new StreamReader(fs, Encoding.UTF8)) text = r.ReadToEnd();
+                    }
+                }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                var lines = text.Replace("\r", "").Split('\n');
+                bool complete = text.EndsWith("\n", StringComparison.Ordinal);
+                still = text.Length == seen ? still + 1 : 0;
+                seen = text.Length;
+                if (!complete && still < 3) continue;
+                var last = lines.Where(l => l.Trim().Length > 0).LastOrDefault();
+                if (last != null) return last.Trim();
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Runs images the way an engineer does with a job that logs its results: show the image (a filmstrip frame or
+        /// File > Open Image), read the line the job wrote for it, look at the screen. The grid is hidden once for the
+        /// whole run and shown again at the end; nothing is saved and the job stays open as it is.
+        /// </summary>
+        private ToolResult RunImagesLogged(System.Windows.Automation.AutomationElement main, string jobFile, JobLog log, List<string> frames, bool byFile, string shotMode, int maxSize,
+                                           Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
+        {
+            var sb = new StringBuilder();
+            var result = new ToolResult();
+            sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
+                          (byFile ? ", each opened with File > Open Image" : ", shown from the Record/Playback filmstrip") +
+                          ". Results are the job's own CSV log lines (" + log.File + "), from the job as it is open in Vision Suite; nothing was saved.");
+            var swAll = System.Diagnostics.Stopwatch.StartNew();
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0;
+            var times = new List<double>();
+            // frames are shown with the Record/Playback buttons in filmstrip order (one pass); each press runs the job once
+            // and the job writes one line, which is also the sign that it has finished
+            int filmPos = -1;
+            string lastLine = null;
+            long before = 0;
+            Func<string, bool> press = which =>
+            {
+                long off = FileLength(log.File);
+                before = VisionSuiteImport.ImageFingerprint();
+                VisionSuiteImport.PressFilmstrip(main, which);
+                lastLine = WaitForLogLine(log.File, off, 20000);
+                return lastLine != null;
+            };
+            using (VisionSuiteUi.ImageOnlyView())
+            {
+                for (int i = 0; i < frames.Count; i++)
+                {
+                    var f = frames[i];
+                    var file = byFile ? f : frameFiles != null && i < frameFiles.Count ? frameFiles[i] : null;
+                    var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
+                    say("Image " + (++idx) + " of " + frames.Count + ": " + label);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    lastLine = null;
+                    try
+                    {
+                        if (byFile)
+                        {
+                            long off = FileLength(log.File);
+                            before = VisionSuiteImport.ImageFingerprint();
+                            VisionSuiteImport.OpenImage(main, f);
+                            lastLine = WaitForLogLine(log.File, off, 20000);
+                        }
+                        else VisionSuiteImport.GoToFrame(main, f, ref filmPos, press);
+                    }
+                    catch (ToolException) { if (lastLine == null && byFile) throw; }
+                    var line = lastLine;
+                    if (line == null)
+                        throw new ToolException("No new line in " + log.File + " within 20 s of showing " + label + ". Is the log switched on in the job " +
+                                                "(e.g. 'Log a line' ticked), and is " + Path.GetFileName(jobFile) + " the job open in Vision Suite? " + (idx - 1) + " image(s) were run.");
+                    var fields = line.Split(',').Select(x => x.Trim()).ToList();
+                    var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    // the first field is the time stamp; the others are the logged cells, in order
+                    int k0 = log.Columns.Count == fields.Count ? 0 : 1;
+                    for (int k = k0; k < fields.Count; k++)
+                    {
+                        var name = k - k0 < log.Columns.Count ? log.Columns[k - k0] : "Column" + k;
+                        if (name.StartsWith("Output_", StringComparison.OrdinalIgnoreCase)) continue;
+                        named[name] = fields[k];
+                    }
+                    string total, passVal;
+                    if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
+                    bool? pass = named.TryGetValue("Result_Pass", out passVal) ? Json.AsDouble(passVal, 0) != 0 : (bool?)null;
+                    if (pass == true) passes++; else if (pass == false) fails++;
+                    var set = sets == null || file == null ? null : sets.SetOf(file);
+                    sb.AppendLine();
+                    sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
+                                  (total != null ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
+                                  "line after " + sw.ElapsedMilliseconds + " ms");
+                    sb.AppendLine("  " + string.Join(", ", named.Select(kv => kv.Key + "=" + kv.Value).ToArray()));
+                    // a screenshot once the image and its graphics are drawn
+                    byte[] png = null;
+                    bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || idx == 1));
+                    if (shotMode != "none")
+                    {
+                        VisionSuiteImport.WaitForNewImage(before, 4000);
+                        using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                    }
+                    if (send && png != null && shotsSent < 12) { result.Image(maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
+                    try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                }
+            }
+            sb.AppendLine();
+            times = times.Where(t => !double.IsNaN(t)).ToList();
+            if (passes + fails > 0) sb.AppendLine("Results: " + passes + " PASS, " + fails + " FAIL of " + frames.Count + (setName != null ? " " + setName : "") + " image(s).");
+            if (times.Count > 0)
+                sb.AppendLine("Total inspection time: slowest " + times.Max().ToString("0") + " ms, average " + times.Average().ToString("0") + " ms over " + times.Count + " image(s) (emulator on this PC; time it on the camera).");
+            if (shotMode == "fails" && frames.Count > 1) sb.AppendLine("Screenshots: the first image and every FAIL image (all of them are in the job report).");
+            sb.AppendLine("Vision Suite still has the job open as it was. Tool time: " + (swAll.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s.");
+            result.Content.Insert(0, Json.Obj("type", "text", "text", sb.ToString().TrimEnd()));
+            Session.LastRun = Json.Obj("job", Path.GetFileName(jobFile), "set", setName, "images", frames.Count, "pass", passes, "fail", fails,
+                                       "avgMs", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null, "maxMs", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null,
+                                       "at", DateTime.Now.ToString("HH:mm"));
+            Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
+                         (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
+            try { say("Writing the job report"); JobPackage.Describe(this, JobPackage.Build(this, jobFile, null, null, null), result, false); }
+            catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
+            return result;
         }
 
         /// <summary>
@@ -473,12 +748,15 @@ namespace IsvsMcp
             var swAll = System.Diagnostics.Stopwatch.StartNew();
             int idx = 0, passes = 0, fails = 0, shotsSent = 0;
             var times = new List<double>();
+            int filmPos = -1;
+            // results come from the saved copies, so the grid can stay hidden for the whole run (screenshots need no clicks)
+            using (VisionSuiteUi.ImageOnlyView())
             foreach (var f in frames)
             {
                 var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
                 var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
-                var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.RunFrame(main, f);
+                var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
                 var copy = Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx");
                 // without the old copy Windows does not ask "already exists, replace?" (about 13 s per image)
                 try { if (File.Exists(copy)) File.Delete(copy); } catch (Exception) { }
@@ -700,7 +978,8 @@ namespace IsvsMcp
             sb.AppendLine(blank ? "Start: a new blank job (only A0 = AcquireImage), every tool placed by this design." : patchOpen ? "Edit: only the listed cells of the job open in Vision Suite (" + Cfg.Display(baseJob) + ")." : "Base job: " + Cfg.Display(baseJob));
             foreach (var n in layoutNotes) sb.AppendLine(n);
             if (args.Has("frame")) sb.AppendLine("Image: filmstrip frame " + args.Str("frame") + " is shown before pasting (training image).");
-            foreach (var st in thenSteps) sb.AppendLine("Then: " + (st.Str("note") ?? "step") + " (" + (st.Arr("cells") ?? new List<object>()).Count + " cell(s))");
+            foreach (var st in thenSteps) sb.AppendLine("Then: " + (st.Str("note") ?? "step") + " (" + (st.Arr("cells") ?? new List<object>()).Count + " cell(s)" +
+                                                        (st.Has("image") ? ", then image " + Path.GetFileName(st.Str("image")) : st.Has("frame") ? ", then frame " + st.Str("frame") : "") + ")");
             sb.AppendLine("Paste block: " + range + " on sheet \"" + sheetName + "\" — " + block.Count + " cells written, the rest of the block cleared (" +
                           baseSheet.Cells.Count(c => CellAddr.InRange(c.Address, range)) + " base cells in the block replaced)" +
                           (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
@@ -742,7 +1021,8 @@ namespace IsvsMcp
                 var stepSheet = JobBuilder.BuildBlank(Json.Obj("cells", st.Arr("cells") ?? new List<object>()), null, null).Sheet;
                 var parts = stepSheet.Cells.Where(c => c.Address != "A0")
                     .Select(c => new KeyValuePair<string, JsonObject>(c.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { c }, c.Address))).ToList();
-                plan.Then.Add(new VisionSuiteImport.ThenStep { Note = st.Str("note") ?? "step", Cells = parts, WaitMs = Json.AsInt(st["wait_ms"] ?? 1500, 1500) });
+                plan.Then.Add(new VisionSuiteImport.ThenStep { Note = st.Str("note") ?? "step", Cells = parts, WaitMs = Json.AsInt(st["wait_ms"] ?? 1500, 1500),
+                                                               Frame = st.Str("frame"), ImagePath = st.Has("image") ? ResolveInProject(st.Str("image")) : null });
             }
             if (args.Has("image")) plan.ImagePath = ResolveInProject(args.Str("image"));
             var verify = args.Obj("verify");

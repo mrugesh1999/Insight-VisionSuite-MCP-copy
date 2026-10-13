@@ -89,6 +89,26 @@ namespace IsvsMcp
 
         /// <summary>Places a CopyBufferObject on the Windows clipboard in Vision Suite's cell format,
         /// plus a plain-text description. Returns a short status string.</summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] private static extern bool OpenClipboard(IntPtr owner);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool CloseClipboard();
+
+        /// <summary>
+        /// Null when the Windows clipboard can be used (opened and closed again, its content untouched); otherwise why
+        /// not. Pastes go through the clipboard, so a build checks this before it changes anything in Vision Suite.
+        /// </summary>
+        public static string ClipboardProblem()
+        {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (OpenClipboard(IntPtr.Zero)) { CloseClipboard(); return null; }
+                Thread.Sleep(250);
+            }
+            // the lock screen (LockApp, LogonUI) keeps every program off the clipboard until the user signs in again
+            if (Process.GetProcessesByName("LockApp").Length > 0 && Process.GetProcessesByName("LogonUI").Length > 0)
+                return "Windows looks locked (the lock screen is up), and Windows keeps programs off the clipboard until you sign in again. Unlock the PC, then run this again.";
+            return "Another program is holding the Windows clipboard (Access is denied). Close or restart the program that is copying or recording, or try again in a moment.";
+        }
+
         public static string PutOnClipboard(string editorDir, JsonObject copyBuffer, string plainText)
         {
             var dll = Path.Combine(editorDir, "Cognex.InSight.dll");
@@ -117,9 +137,19 @@ namespace IsvsMcp
                         var data = new System.Windows.Forms.DataObject();
                         data.SetData(type.FullName, payload);
                         data.SetData(System.Windows.Forms.DataFormats.UnicodeText, plainText ?? "");
-                        System.Windows.Forms.Clipboard.SetDataObject(data, true, 10, 150);
-                        var back = System.Windows.Forms.Clipboard.GetDataObject();
-                        verified = back != null && back.GetDataPresent(type.FullName);
+                        // another program (a clipboard manager, a chat app) can hold the clipboard for a moment: try a few times
+                        for (int attempt = 0; attempt < 5 && !verified; attempt++)
+                        {
+                            try
+                            {
+                                if (attempt > 0) Thread.Sleep(400 * attempt);
+                                System.Windows.Forms.Clipboard.SetDataObject(data, true, 10, 150);
+                                var back = System.Windows.Forms.Clipboard.GetDataObject();
+                                verified = back != null && back.GetDataPresent(type.FullName);
+                                failure = null;
+                            }
+                            catch (System.Runtime.InteropServices.ExternalException ex) { failure = ex; }
+                        }
                     }
                     catch (Exception ex) { failure = ex; }
                 });

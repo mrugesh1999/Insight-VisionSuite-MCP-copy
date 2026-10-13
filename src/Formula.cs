@@ -903,7 +903,8 @@ namespace IsvsMcp
             var pass = PassCell(sheet);
             var hint = (pass != null ? ": set it to " + pass.Address + " (" + pass.Name + ") " : ": choose the cell that decides the job ") + PassFailWhere;
             var pf = sheet.Root.Has("passFailCell") ? Json.AsString(sheet.Root["passFailCell"]) : null;
-            var problem = CellProblem(sheet, pf, pass);
+            // many hand-built jobs never use the Job Pass bit: only say "not set" when the job has a pass cell to point at
+            var problem = string.IsNullOrEmpty(pf) && pass == null ? null : CellProblem(sheet, pf, pass);
             if (problem != null) issues.Add(new Issue { Severity = "warning", Cell = string.IsNullOrEmpty(pf) ? "settings" : pf, Message = "The Job Pass/Fail cell " + problem + hint });
             if (!string.IsNullOrEmpty(watchCell) && !string.Equals(watchCell.Replace("$", ""), (pf ?? "").Replace("$", ""), StringComparison.OrdinalIgnoreCase))
             {

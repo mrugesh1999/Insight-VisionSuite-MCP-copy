@@ -78,7 +78,9 @@ namespace IsvsMcp
             public List<KeyValuePair<string, string>> Sections = new List<KeyValuePair<string, string>>();
         }
 
-        private static IEnumerable<KeyValuePair<string, string>> EmbeddedFiles(string prefix, string ext)
+        /// <summary>The files built into the exe under IsvsMcp.&lt;prefix&gt; (reference cards, data, application graphs),
+        /// or the docs\reference folders when running from a source checkout.</summary>
+        public static IEnumerable<KeyValuePair<string, string>> EmbeddedFiles(string prefix, string ext)
         {
             var asm = Assembly.GetExecutingAssembly();
             var found = false;
@@ -94,6 +96,7 @@ namespace IsvsMcp
             // running from a source checkout (bin\isvs-mcp.exe): read docs\reference directly
             var dir = Path.Combine(Path.GetDirectoryName(asm.Location), "..", "docs", "reference");
             if (prefix == "refdata") dir = Path.Combine(dir, "data");
+            else if (prefix == "graphs") dir = Path.Combine(dir, "graphs");
             if (!Directory.Exists(dir)) yield break;
             foreach (var f in Directory.GetFiles(dir, "*" + ext))
                 yield return new KeyValuePair<string, string>(Path.GetFileName(f), File.ReadAllText(f, Encoding.UTF8));

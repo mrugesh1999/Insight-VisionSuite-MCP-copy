@@ -37,6 +37,7 @@ namespace IsvsMcp
                             return 0;
                         }
                     case "--call": return CallTool(args);
+                    case "--plan-replay": return PlanReplay(args);
                     case "--doctor": return CallTool(new[] { "--call", "quick_start", "{}" });
                     case "--vs": return VsCommand(args);
                     case "--version": Console.WriteLine(Toolbox.ServerVersion); return 0;
@@ -55,6 +56,7 @@ namespace IsvsMcp
                             "  --init-config [folder...]    write the config file (workspace folders)\n" +
                             "  --env                        show detected Cognex software and workspace folders\n" +
                             "  --call <tool> <json|@file>   run one tool from the command line (testing)\n" +
+                            "  --plan-replay <file.jsonl>   replay scripted tool results through the application plan (no Vision Suite)\n" +
                             "  --selftest [paths]           decode/re-encode every job found (format regression test)\n" +
                             "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
                             "  --vs <command>               Vision Suite automation diagnostics (status, capture, menu, title, open, newjob, saveas, dialog, profile)\n" +
@@ -120,6 +122,18 @@ namespace IsvsMcp
                 Console.WriteLine("[" + c.Str("type") + " " + c.Str("mimeType") + ", " + (c.Str("data") ?? "").Length + " base64 chars]" + saved);
             }
             return result.Bool("isError") ? 1 : 0;
+        }
+
+        /// <summary>Replays a script of tool results through the application plan, in one process (see Plans.Replay).</summary>
+        private static int PlanReplay(string[] args)
+        {
+            if (args.Length < 2) { Console.Error.WriteLine("--plan-replay <file.jsonl>"); return 2; }
+            var tb = CreateToolbox();
+            var server = new McpServer();
+            tb.Register(server);
+            Guides.Register(server, tb);
+            Tasks.WaitForever();
+            return Plans.Replay(args[1], server, tb) == 0 ? 0 : 1;
         }
 
         // ------------------------------------------------------------------ self test

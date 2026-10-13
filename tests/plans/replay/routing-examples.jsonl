@@ -1,0 +1,14 @@
+{"comment":"Router: the spec's worked examples (route_only, nothing written)"}
+{"setup":{"project":"{temp}/Proj","job_folder":"{temp}/Proj/Caps-Claude-0101-0000","model":"IS3905M","images_json":{"source":"{temp}/imgs","size":[2448,2048],"train":["a1.png","a2.png"],"test":["a3.png"],"labels":{"a1.png":"forward","a2.png":"backward","a3.png":"none"},"classes":["forward","backward","none"]}}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"every cap must face forward; grey and clear; 600/min"},"expect":{"contains":["Route: confident - orientation 9"]}}
+{"setup":{"job_folder":null}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"make sure all 8 valves have their clips"},"expect":{"contains":["Route: ambiguous","assembly 4","counting 2","Ask the user:"]}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"slot width 4.20 ± 0.05 mm"},"expect":{"contains":["Route: confident - gauging 8"]}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"is the cap colour right?"},"expect":{"contains":["Route: ambiguous","Warning: Colour verification needs a colour camera"]}}
+{"setup":{"model":"IS3905C"}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"is the cap colour right?"},"expect":{"contains":["colour 3"]}}
+{"setup":{"model":"L38"}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"measure the warp and flatness of the lid"},"expect":{"contains":["Route: confident - 3d"]}}
+{"setup":{"model":"IS3905M"}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"request":"count the fails per shift and reset the counters; the rejector is 3 parts downstream"},"expect":{"contains":["P06 counters_reset","P11 reject_tracking"]}}
+{"call":"job_plan","args":{"action":"start","route_only":true,"type":"colour","request":"anything"},"expect":{"contains":["Route: chosen - colour"]}}

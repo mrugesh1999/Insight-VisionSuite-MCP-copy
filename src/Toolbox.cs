@@ -210,6 +210,8 @@ namespace IsvsMcp
             RegisterReferenceTools(server);
             RegisterImageTools(server);
             RegisterWriteTools(server);
+            RegisterPlanTools(server);
+            MarkAlwaysLoad(server);
         }
 
         // ================================================================= environment

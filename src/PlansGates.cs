@@ -1,0 +1,779 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace IsvsMcp
+{
+    /// <summary>Application plans (see Plans.cs): the gates checked on recorded evidence, the calibration build and the moves through the graph.</summary>
+    public static partial class Plans
+    {
+        // ================================================================= gates
+
+        sealed class Verdict
+        {
+            public string Kind, Why;
+            public bool Ok, Pending;
+            public object ToJson()
+            {
+                var o = Json.Obj("kind", Kind, "ok", Ok, "why", Why);
+                if (Pending) o["pending"] = true;
+                return o;
+            }
+        }
+
+        /// <summary>What a gate sees: the plan, the node, the current tool's evidence (with per-image values for a run)
+        /// and, read only when needed, the image labels and project memory.</summary>
+        sealed class Ctx
+        {
+            public PlanDoc P;
+            public string NodeId;
+            public JsonObject Node, Ev;
+            public int Since;
+            public string Project;
+            JobFolders.ImageSets _sets;
+            bool _setsRead;
+            JsonObject _mem;
+
+            public JobFolders.ImageSets Sets { get { if (!_setsRead) { _sets = JobFolders.Load(P.Folder); _setsRead = true; } return _sets; } }
+            public JsonObject Mem { get { if (_mem == null) _mem = Memory.Load(Memory.PathFor(Project)); return _mem; } }
+            public IEnumerable<JsonObject> Entries { get { return P.Ledger.OfType<JsonObject>().Where(e => N(e) > Since); } }
+            public List<JsonObject> Images { get { return Ev == null ? null : Objs(Ev["images"]); } }
+        }
+
+        static Ctx MakeCtx(PlanDoc p, string nodeId, JsonObject ev, string project)
+        {
+            int since = p.Index(nodeId) >= p.Index("design") ? Json.AsInt(p.O["since"], 0) : 0;
+            return new Ctx { P = p, NodeId = nodeId, Node = p.Def(nodeId), Ev = ev, Since = since, Project = project };
+        }
+
+        static Verdict V(JsonObject g, bool ok, string why) { return new Verdict { Kind = g.Str("kind"), Ok = ok, Why = why }; }
+        static Verdict Wait(JsonObject g, string why) { return new Verdict { Kind = g.Str("kind"), Ok = false, Pending = true, Why = why }; }
+
+        static readonly Dictionary<string, Func<JsonObject, Ctx, Verdict>> Registry = new Dictionary<string, Func<JsonObject, Ctx, Verdict>>
+        {
+            { "evidence", GEvidence }, { "sets", GSets }, { "user", GUser }, { "design_has", GDesignHas }, { "timed", GTimed },
+            { "dry_run", GDryRun }, { "verified", GVerified }, { "run", GRun }, { "labels_match", GLabelsMatch }, { "margin", GMargin },
+            { "run_value", GRunValue }, { "speed", GSpeed }, { "test_once", GTestOnce }, { "documented", GDocumented }
+        };
+
+        /// <summary>The gate kinds the connector checks (phase 1).</summary>
+        public static IEnumerable<string> GateKinds { get { return Registry.Keys; } }
+
+        // which tool results a gate reads (an evidence gate names its own tools)
+        static readonly Dictionary<string, string> GateTool = new Dictionary<string, string>
+        {
+            { "sets", "image_sets" }, { "design_has", "import_to_vision_suite" }, { "timed", "import_to_vision_suite" },
+            { "dry_run", "import_to_vision_suite" }, { "verified", "import_to_vision_suite" }, { "run", "vision_suite_run_images" },
+            { "labels_match", "vision_suite_run_images" }, { "margin", "vision_suite_run_images" }, { "run_value", "vision_suite_run_images" },
+            { "speed", "vision_suite_run_images" }, { "test_once", "vision_suite_run_images" }, { "documented", "document_job" }
+        };
+
+        static bool Touches(JsonObject def, string tool)
+        {
+            if (tool == null || def == null) return false;
+            foreach (var g in Objs(def["gates"]))
+            {
+                var k = g.Str("kind");
+                if (k == null) continue;
+                if (k == "evidence" ? Strs(g["tools"]).Contains(tool) : GateTool.ContainsKey(k) && GateTool[k] == tool) return true;
+            }
+            return false;
+        }
+
+        static List<Verdict> EvalGates(JsonObject def, Ctx c)
+        {
+            var list = new List<Verdict>();
+            foreach (var g in Objs(def["gates"]))
+            {
+                Func<JsonObject, Ctx, Verdict> f;
+                if (!Registry.TryGetValue(g.Str("kind") ?? "", out f)) { list.Add(V(g, true, "unknown check '" + g.Str("kind") + "' skipped")); continue; }
+                try { list.Add(f(g, c)); }
+                catch (Exception ex) { list.Add(V(g, false, "could not check: " + ex.Message)); }
+            }
+            return list;
+        }
+
+        static JsonObject LastImport(Ctx c)
+        {
+            return c.Entries.LastOrDefault(e => e.Str("tool") == "import_to_vision_suite");
+        }
+
+        static JsonObject CurrentDryRun(Ctx c)
+        {
+            var cur = LastImport(c);
+            if (cur == null) return null;
+            var d = cur.Str("design");
+            return c.Entries.LastOrDefault(e => e.Str("tool") == "import_to_vision_suite" && e.Str("kind") == "dry_run" && e.Str("design") == d);
+        }
+
+        static JsonObject LastRun(Ctx c, string set, int after)
+        {
+            return c.Entries.LastOrDefault(e => e.Str("tool") == "vision_suite_run_images" && e.Str("set") == set && N(e) > after);
+        }
+
+        static Verdict GEvidence(JsonObject g, Ctx c)
+        {
+            var tools = Strs(g["tools"]);
+            int min = Json.AsInt(g["min"] ?? 1, 1);
+            var list = c.Entries.Where(e => tools.Contains(e.Str("tool")) && !e.Bool("error"));
+            var about = string.Join("/", tools.ToArray());
+            if (g.Bool("same_design"))
+            {
+                var cur = LastImport(c);
+                if (cur == null) return Wait(g, about + " of the design: no dry run yet");
+                var d = cur.Str("design");
+                list = list.Where(e => e.Str("design") == d);
+                about += " of this design";
+            }
+            int n = list.Count();
+            return n >= min ? V(g, true, about + " " + n) : Wait(g, about + " " + n + " (need " + min + ")");
+        }
+
+        static Verdict GSets(JsonObject g, Ctx c)
+        {
+            var s = c.Sets;
+            if (s == null) return Wait(g, "no image sets yet (image_sets action='create')");
+            var parts = new List<string>();
+            bool ok = true;
+            int minTrain = Json.AsInt(g["min_train"] ?? 0, 0);
+            parts.Add(s.Train.Count + " training, " + s.Test.Count + " test" + (s.Train.Count < minTrain ? " (need " + minTrain + " training)" : ""));
+            if (s.Train.Count < minTrain) ok = false;
+            if (g.Bool("labelled"))
+            {
+                var all = s.Train.Concat(s.Test).ToList();
+                int lab = all.Count(f => s.LabelOf(f) != null);
+                parts.Add("labelled " + lab + "/" + all.Count);
+                if (all.Count == 0 || lab < all.Count) ok = false;
+            }
+            var classes = Strs(g["classes"]);
+            if (classes.Count > 0)
+            {
+                int per = Json.AsInt(g["min_per_class"] ?? 1, 1);
+                Func<string, int> count = k => s.Train.Count(f => string.Equals(s.LabelOf(f), k, StringComparison.OrdinalIgnoreCase));
+                bool enough = classes.All(k => count(k) >= per);
+                parts.Add(string.Join(", ", classes.Select(k => k + " " + count(k)).ToArray()) + " in training" + (enough ? "" : " (need " + per + " each)"));
+                if (!enough) ok = false;
+            }
+            var why = string.Join("; ", parts.ToArray());
+            return ok ? V(g, true, why) : Wait(g, why);
+        }
+
+        static Verdict GUser(JsonObject g, Ctx c)
+        {
+            var name = g.Str("approval") ?? "";
+            if (!Strs(c.P.O["approvals"]).Contains(name)) return V(g, true, name.Replace('_', ' ') + ": not asked for");
+            var all = c.P.O.Obj("approved");
+            var a = all == null ? null : all.Obj(name);
+            if (a != null && Json.AsInt(a["n"], 0) > c.Since) return V(g, true, name.Replace('_', ' ') + " approved (" + (a.Str("via") ?? "chat") + ")");
+            return Wait(g, "waiting for the user to approve the " + name.Replace('_', ' '));
+        }
+
+        static Verdict GDesignHas(JsonObject g, Ctx c)
+        {
+            var dry = CurrentDryRun(c);
+            if (dry == null) return Wait(g, "design: no dry run of the current design yet");
+            var facts = dry.Obj("facts");
+            if (facts == null) return Wait(g, "design: the dry run reported no design facts");
+            var have = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var hf = facts.Obj("functions");
+            if (hf != null) foreach (var kv in hf) have[kv.Key] = Json.AsInt(kv.Value, 0);
+            var missing = new List<string>();
+            var fn = g.Obj("functions");
+            if (fn != null)
+                foreach (var kv in fn)
+                {
+                    int need = Json.AsInt(kv.Value, 1), got;
+                    if (!have.TryGetValue(kv.Key, out got)) got = 0;
+                    if (got < need) missing.Add(kv.Key + " x" + need + (got > 0 ? " (has " + got + ")" : ""));
+                }
+            var results = Strs(facts["results"]);
+            var settings = Strs(facts["settings"]);
+            foreach (var x in Strs(g["results"])) if (!results.Contains(x, StringComparer.OrdinalIgnoreCase)) missing.Add(x);
+            foreach (var x in Strs(g["settings"])) if (!settings.Contains(x, StringComparer.OrdinalIgnoreCase)) missing.Add(x);
+            if (missing.Count > 0) return V(g, false, "design lacks " + string.Join(", ", missing.Take(6).ToArray()) + (missing.Count > 6 ? " +" + (missing.Count - 6) : ""));
+            return V(g, true, fn == null && g["results"] == null ? "design facts recorded" : "functions, results and settings present");
+        }
+
+        static Verdict GTimed(JsonObject g, Ctx c)
+        {
+            var dry = CurrentDryRun(c);
+            var facts = dry == null ? null : dry.Obj("facts");
+            if (facts == null || facts["timed"] == null) return Wait(g, "timing: no dry-run facts yet");
+            bool ok = facts.Bool("timed");
+            var untimed = Strs(facts["untimed"]);
+            return ok ? V(g, true, "every vision step timed") : V(g, false, "not timed: " + (untimed.Count > 0 ? string.Join(", ", untimed.Take(4).ToArray()) : "no Speed_TotalMs"));
+        }
+
+        static Verdict GDryRun(JsonObject g, Ctx c)
+        {
+            var cur = LastImport(c);
+            if (cur == null) return Wait(g, "no dry run yet");
+            var dry = CurrentDryRun(c);
+            if (dry == null) return V(g, false, "design " + (cur.Str("design") ?? "?") + " was built without a dry run of it");
+            int max = Json.AsInt(g["errors"] ?? 0, 0), errs = Json.AsInt(dry["errors"], 0), warns = Json.AsInt(dry["warnings"], 0);
+            return V(g, errs <= max, "dry run" + (dry.Str("design") != null ? " of " + dry.Str("design") : "") + ": " + errs + " error(s), " + warns + " warning(s)");
+        }
+
+        static JsonObject LastBuild(Ctx c, string design)
+        {
+            return c.Entries.LastOrDefault(e => e.Str("tool") == "import_to_vision_suite" && e.Str("kind") == "build" && (design == null || e.Str("design") == design));
+        }
+
+        static Verdict GVerified(JsonObject g, Ctx c)
+        {
+            var want = c.P.State("design").Str("design");
+            var b = LastBuild(c, want);
+            if (b == null) return Wait(g, "no live build of design " + (want ?? "?") + " yet");
+            var v = b.Bool("error") ? "failed" : b.Str("verify") ?? "unknown";
+            if (v == "passed") return V(g, true, "built and verified" + (b.Str("design") != null ? " (" + b.Str("design") + ")" : ""));
+            return V(g, false, v == "none" ? "built without verify" : v == "unknown" ? "the build reported no verify result" : "verify failed on the build");
+        }
+
+        static Verdict GRun(JsonObject g, Ctx c)
+        {
+            var set = g.Str("set") ?? "train";
+            var build = c.P.State("build");
+            var run = LastRun(c, set, Json.AsInt(build["n"], 0));
+            if (run == null) return Wait(g, "no '" + set + "' run on the build yet");
+            var built = build.Str("design");
+            if (built != null && run.Str("design") != null && run.Str("design") != built)
+                return V(g, false, "the " + set + " run was on design " + run.Str("design") + ", the build is " + built);
+            int max = Json.AsInt(g["max_errors"] ?? 0, 0), errs = Json.AsInt(run["errors"], 0);
+            return V(g, errs <= max, Json.AsInt(run["n_images"], 0) + " " + set + " image(s), " + errs + " with #ERR");
+        }
+
+        static double Val(JsonObject img, string cell)
+        {
+            var vals = img.Obj("values");
+            if (vals == null || cell == null) return double.NaN;
+            object v = vals[cell];
+            if (v == null) foreach (var kv in vals) if (string.Equals(kv.Key, cell, StringComparison.OrdinalIgnoreCase)) { v = kv.Value; break; }
+            return v == null ? double.NaN : Json.AsDouble(v, double.NaN);
+        }
+
+        static string ImgName(JsonObject img) { return Path.GetFileNameWithoutExtension(img.Str("name") ?? "?"); }
+
+        static string LabelOf(Ctx c, JsonObject img)
+        {
+            var l = img.Str("label");
+            if (string.IsNullOrEmpty(l) && c.Sets != null) l = c.Sets.LabelOf(img.Str("name"));
+            return string.IsNullOrEmpty(l) ? null : l.Trim().ToLowerInvariant();
+        }
+
+        static List<string> SeparationCells(PlanDoc p)
+        {
+            var ev = p.Def("evaluate");
+            var cal = ev == null ? null : ev.Obj("calibrate");
+            return cal == null ? new List<string>() : Objs(cal["separation"]).Select(s => s.Str("cell")).Where(x => x != null).ToList();
+        }
+
+        /// <summary>Decisions against the labels: right, considered, unlabelled and the mismatches.</summary>
+        static void LabelStats(JsonObject g, Ctx c, out int right, out int considered, out int unlabelled, out List<string> wrong)
+        {
+            right = considered = unlabelled = 0;
+            wrong = new List<string>();
+            var result = g.Str("result") ?? "Result_Pass";
+            var map = g.Obj("map") ?? Json.Obj("good", 1, "bad", 0, "none", 0);
+            var seps = SeparationCells(c.P);
+            foreach (var img in c.Images ?? new List<JsonObject>())
+            {
+                var label = LabelOf(c, img);
+                if (label == null || map[label] == null) { unlabelled++; continue; }
+                considered++;
+                double want = Json.AsDouble(map[label]), got = Val(img, result);
+                if (!double.IsNaN(got) && Math.Abs(got - want) < 1e-6) { right++; continue; }
+                var as_ = map.Where(kv => !double.IsNaN(got) && Math.Abs(Json.AsDouble(kv.Value) - got) < 1e-6).Select(kv => kv.Key.ToUpperInvariant()).FirstOrDefault() ?? Fmt(got);
+                var sep = seps.Select(s => Short(s) + " " + Fmt(Val(img, s))).ToList();
+                wrong.Add(ImgName(img) + " " + label + " → " + as_ + (sep.Count > 0 ? ", " + string.Join(" / ", sep.ToArray()) : ""));
+            }
+        }
+
+        static Verdict GLabelsMatch(JsonObject g, Ctx c)
+        {
+            if (c.Images == null || c.Images.Count == 0) return Wait(g, "decisions: no per-image results in this run");
+            int right, considered, unlabelled;
+            List<string> wrong;
+            LabelStats(g, c, out right, out considered, out unlabelled, out wrong);
+            double min = g.Num("min_rate", 1.0);
+            var why = "decisions " + right + "/" + considered + (unlabelled > 0 ? " (" + unlabelled + " unlabelled)" : "") +
+                      (wrong.Count > 0 ? " (" + string.Join(", ", wrong.Take(3).ToArray()) + (wrong.Count > 3 ? " +" + (wrong.Count - 3) : "") + ")" : "");
+            if (considered == 0) return V(g, false, "decisions: no labelled image in this run" + (unlabelled > 0 ? " (" + unlabelled + " unlabelled)" : ""));
+            return V(g, right >= min * considered - 1e-9, why);
+        }
+
+        static Verdict GMargin(JsonObject g, Ctx c)
+        {
+            if (c.Images == null || c.Images.Count == 0) return Wait(g, "margin: no per-image results in this run");
+            var result = g.Str("result") ?? "Result_Margin";
+            var sign = g.Obj("sign") ?? Json.Obj("good", 1, "bad", -1, "none", -1);
+            double min = g.Num("min", 0), comfort = g.Num("comfort", min);
+            var ms = new List<KeyValuePair<string, double>>();
+            int missing = 0;
+            foreach (var img in c.Images)
+            {
+                var label = LabelOf(c, img);
+                if (label == null || sign[label] == null) continue;
+                var v = Val(img, result);
+                if (double.IsNaN(v)) { missing++; continue; }
+                ms.Add(new KeyValuePair<string, double>(ImgName(img), v * Json.AsDouble(sign[label], 1)));
+            }
+            if (ms.Count == 0) return V(g, false, "margin: " + result + " missing on every labelled image");
+            var low = ms.OrderBy(x => x.Value).First();
+            var fragile = ms.Where(x => x.Value >= min && x.Value < comfort).OrderBy(x => x.Value).ToList();
+            var why = "margin lowest " + Fmt(low.Value) + " (" + low.Key + ")" +
+                      (fragile.Count > 0 ? "; fragile < " + Fmt(comfort) + ": " + string.Join(", ", fragile.Take(3).Select(x => x.Key + " (" + Fmt(x.Value) + ")").ToArray()) : "") +
+                      (missing > 0 ? "; " + missing + " without " + Short(result) : "");
+            return V(g, low.Value >= min && missing == 0, why);
+        }
+
+        static Verdict GRunValue(JsonObject g, Ctx c)
+        {
+            if (c.Images == null || c.Images.Count == 0) return Wait(g, Short(g.Str("result")) + ": no per-image results in this run");
+            var result = g.Str("result");
+            double lo, hi;
+            var range = g.Arr("range");
+            if (range != null && range.Count >= 2) { lo = Json.AsDouble(range[0]); hi = Json.AsDouble(range[range.Count - 1]); }
+            else lo = hi = g.Num("equals", 1);
+            int ok = c.Images.Count(img => { var v = Val(img, result); return !double.IsNaN(v) && v >= lo - 1e-9 && v <= hi + 1e-9; });
+            var bad = c.Images.Where(img => { var v = Val(img, result); return double.IsNaN(v) || v < lo - 1e-9 || v > hi + 1e-9; }).Select(ImgName).Take(3).ToList();
+            return V(g, ok == c.Images.Count, Short(result) + " " + (lo == hi ? Fmt(lo) : Fmt(lo) + "-" + Fmt(hi)) + " on " + ok + "/" + c.Images.Count +
+                                              (bad.Count > 0 ? " (not: " + string.Join(", ", bad.ToArray()) + ")" : ""));
+        }
+
+        static Verdict GSpeed(JsonObject g, Ctx c)
+        {
+            var budgetMem = Memory.UserNumber(c.Mem, "processing_budget_ms");
+            double budget = budgetMem ?? g.Num("default_budget_ms", 200);
+            double max = double.NaN;
+            if (c.Ev != null && c.Ev["max_ms"] != null) max = Json.AsDouble(c.Ev["max_ms"], double.NaN);
+            if (double.IsNaN(max) && c.Images != null && c.Images.Count > 0)
+            {
+                var times = c.Images.Select(i => i["ms"] != null ? Json.AsDouble(i["ms"], double.NaN) : Val(i, "Speed_TotalMs")).Where(x => !double.IsNaN(x)).ToList();
+                if (times.Count > 0) max = times.Max();
+            }
+            if (double.IsNaN(max))
+            {
+                var run = LastRun(c, "train", 0);
+                if (run != null && run["max_ms"] != null) max = Json.AsDouble(run["max_ms"], double.NaN);
+            }
+            if (double.IsNaN(max)) return Wait(g, "speed: no inspection time (Speed_TotalMs) reported");
+            return V(g, max <= budget, Fmt(max) + " ms " + (max <= budget ? "≤ " : "> ") + Fmt(budget) + " (" + (budgetMem != null ? "your budget, " : "") + "emulator)");
+        }
+
+        static Verdict GTestOnce(JsonObject g, Ctx c)
+        {
+            var build = c.P.State("build");
+            var run = LastRun(c, "test", Json.AsInt(build["n"], 0));
+            if (run == null) return Wait(g, "the held-back test set has not run on this build");
+            int runs = Objs(c.P.O["test_runs"]).Count;
+            return V(g, true, "test set ran on this build" + (runs > 1 ? " (" + runs + " test runs in this plan: re-run flagged)" : ""));
+        }
+
+        static Verdict GDocumented(JsonObject g, Ctx c)
+        {
+            bool app = g.Bool("application");
+            int entered = Json.AsInt(c.P.State("document")["entered"], 0);
+            var d = c.Entries.LastOrDefault(e => e.Str("tool") == "document_job" && N(e) > entered && (!app || e.Bool("application")));
+            if (d != null) return V(g, true, "report written" + (app ? " with the application pages" : ""));
+            return Wait(g, app ? "document_job with the application block not run yet" : "document_job not run yet");
+        }
+
+        // ================================================================= calibration
+
+        /// <summary>
+        /// The first training run of a threshold type: for each separation cell, the range on its high_for labels and on
+        /// the others and the gap between the worst of one and the best of the other; "midpoint" proposes the middle of
+        /// the common gap, "half_gap" half its width. Reversed or overlapping ranges get no proposal.
+        /// </summary>
+        static string Calibrate(JsonObject cal, Ctx c, JsonObject plan)
+        {
+            var lines = new List<string>();
+            double lowSide = double.NegativeInfinity, highSide = double.PositiveInfinity;
+            bool usable = true;
+            var imgs = c.Images ?? new List<JsonObject>();
+            foreach (var s in Objs(cal["separation"]))
+            {
+                var cell = s.Str("cell");
+                var high = Strs(s["high_for"]).Select(x => x.ToLowerInvariant()).ToList();
+                var hi = new List<double>();
+                var lo = new List<double>();
+                foreach (var img in imgs)
+                {
+                    var l = LabelOf(c, img);
+                    var v = Val(img, cell);
+                    if (l == null || double.IsNaN(v)) continue;
+                    (high.Contains(l) ? hi : lo).Add(v);
+                }
+                if (hi.Count == 0 || lo.Count == 0) { lines.Add(Short(cell) + ": needs labelled images on both sides"); usable = false; continue; }
+                double gap = hi.Min() - lo.Max();
+                lines.Add(Short(cell) + " " + string.Join("/", high.ToArray()) + " " + Fmt(hi.Min()) + "-" + Fmt(hi.Max()) + ", others " + Fmt(lo.Min()) + "-" + Fmt(lo.Max()) + ", gap " + Fmt(gap));
+                if (gap <= 0)
+                {
+                    usable = false;
+                    lines.Add(hi.Max() < lo.Min() ? "reversed: the " + string.Join("/", high.ToArray()) + " images read lower" : "the ranges overlap: no level separates them");
+                }
+                lowSide = Math.Max(lowSide, lo.Max());
+                highSide = Math.Min(highSide, hi.Min());
+            }
+            var proposed = new JsonObject();
+            var prop = cal.Obj("propose");
+            if (usable && prop != null && highSide > lowSide && !double.IsInfinity(highSide) && !double.IsInfinity(lowSide))
+            {
+                double gap = highSide - lowSide;
+                Func<double, double> round = x => gap >= 4 ? Math.Round(x) : Math.Round(x, 1);
+                foreach (var kv in prop)
+                {
+                    var how = Json.AsString(kv.Value);
+                    double v = how == "half_gap" ? (gap >= 4 ? Math.Floor(gap / 2) : Math.Round(gap / 2, 1)) : how == "midpoint" ? round(lowSide + gap / 2) : double.NaN;
+                    if (!double.IsNaN(v)) proposed[kv.Key] = Math.Abs(v - Math.Round(v)) < 1e-9 ? JsonNumber.From((long)Math.Round(v)) : JsonNumber.From(v);
+                }
+            }
+            plan["calibration"] = Json.Obj("at", Now(), "lines", lines.Cast<object>().ToList(), "proposed", proposed);
+            var text = "Calibration run (not counted): " + string.Join("; ", lines.ToArray());
+            if (proposed.Count > 0)
+                text += ". Proposed: " + string.Join(", ", proposed.Select(kv => Short(kv.Key) + " " + Json.AsString(kv.Value) + " (" + Json.AsString(prop[kv.Key]).Replace('_', ' ') + ")").ToArray());
+            return text;
+        }
+
+        // ================================================================= moving through the graph
+
+        /// <summary>What one update did, for the Plan line.</summary>
+        sealed class Step
+        {
+            public string From, To;
+            public readonly List<string> Path = new List<string>();
+            public readonly List<string> Notes = new List<string>();
+            /// <summary>The evaluate step's verdicts, and those of the step the plan waits at when this evidence concerned it.</summary>
+            public List<Verdict> Judged, Waiting;
+            public bool Failed;
+            public string Hint;
+        }
+
+        static string NextOf(PlanDoc p, string id, string outcome)
+        {
+            var edges = (p.Resolved.Arr("edges") ?? new List<object>()).OfType<List<object>>()
+                .Select(e => e.Select(Json.AsString).ToList()).Where(e => e.Count >= 2 && e[0] == id).ToList();
+            if (edges.Count == 0) return "done";
+            var hit = edges.FirstOrDefault(e => e.Count > 2 && e[2] == outcome) ?? edges.FirstOrDefault(e => e.Count == 2) ?? edges[0];
+            return hit[1];
+        }
+
+        static void Enter(PlanDoc p, string id, int n)
+        {
+            p.Node = id;
+            if (id == "done") return;
+            var s = p.State(id);
+            if (s.Str("state") != "needs_user") s["state"] = "current";
+            s["entered"] = n;
+        }
+
+        static void StoreGates(PlanDoc p, string id, List<Verdict> vs)
+        {
+            p.State(id)["gates"] = vs.Select(v => v.ToJson()).ToList();
+        }
+
+        static void Complete(PlanDoc p, string id, int n, List<Verdict> vs, Ctx c)
+        {
+            var s = p.State(id);
+            s["state"] = "done";
+            s["at"] = Now();
+            if (vs != null) StoreGates(p, id, vs);
+            if (id == "design" && c != null)
+            {
+                var cur = LastImport(c);
+                s["design"] = cur == null ? null : cur.Str("design");
+            }
+            if (id == "build" && c != null)
+            {
+                var b = LastBuild(c, p.State("design").Str("design"));
+                if (b != null) { s["design"] = b.Str("design"); s["n"] = N(b); }
+            }
+        }
+
+        static void Move(PlanDoc p, string from, string to, int n, Step st)
+        {
+            Enter(p, to, n);
+            if (st.Path.Count == 0) st.Path.Add(from);
+            st.Path.Add(to);
+        }
+
+        /// <summary>Back to a step: it and every later step start again; for design and later, only evidence from now on
+        /// counts (the watermark "since").</summary>
+        static void BackTo(PlanDoc p, string id, int since)
+        {
+            var order = p.Order;
+            int from = order.IndexOf(id);
+            if (from < 0) return;
+            for (int i = from; i < order.Count; i++)
+            {
+                var s = p.State(order[i]);
+                s["state"] = "todo";
+                foreach (var k in new[] { "gates", "design", "n", "at", "note" }) s.Remove(k);
+            }
+            if (from <= order.IndexOf("design")) p.O["since"] = since;
+            if (from <= order.IndexOf("strategy"))
+            {
+                var ap = p.O.Obj("approved");
+                if (ap != null) ap.Remove("strategy");
+            }
+            Enter(p, id, since);
+        }
+
+        static string Hint(JsonObject def, List<Verdict> vs)
+        {
+            var of = def.Obj("on_fail");
+            var bad = vs.FirstOrDefault(v => !v.Ok && !v.Pending);
+            if (bad == null) return null;
+            var h = of == null ? null : of.Str(bad.Kind);
+            return Clip(h ?? DefaultHint(bad.Kind), 220);
+        }
+
+        static string DefaultHint(string kind)
+        {
+            switch (kind)
+            {
+                case "dry_run": return "Dry-run the design you build (import_to_vision_suite dry_run=true, same design), then fix its errors.";
+                case "design_has": return "The design misses parts of the starter: put them back or say why in job_plan complete.";
+                case "timed": return "Mark every vision row \"timed\": true so the SPEED panel shows its time.";
+                case "verified": return "Read the verify reason in the build result, fix the design and build again.";
+                case "run": return "Look at the #ERR cells (read_job sections=errors) and fix them before evaluating.";
+                case "labels_match": return "view_image the mismatches with the regions drawn.";
+                case "margin": return "Improve the contrast or the region before tuning the threshold.";
+                case "speed": return "Shrink the search regions and angle ranges.";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Moves the plan along after new evidence: a new design after the design step sends it back there; every
+        /// auto step whose gates pass is completed, and the plan stops at a user or judge step or a failing gate. The
+        /// evaluate step is judged on a training run's per-image results; a failure goes to refine (the loop, capped),
+        /// the calibration run of a threshold type goes back to design without counting, and the test run always goes
+        /// on to the user.
+        /// </summary>
+        static Step Advance(PlanDoc p, JsonObject entry, JsonObject ev, string project)
+        {
+            var st = new Step { From = p.Node };
+            int n = entry == null ? p.MaxN : N(entry);
+            var tool = entry == null ? null : entry.Str("tool");
+            var set = entry == null ? null : entry.Str("set");
+            bool trainRun = tool == "vision_suite_run_images" && set == "train";
+
+            if (tool == "vision_suite_run_images" && set == "test") RecordTest(p, entry, ev, project, st);
+            var calib = p.O.Obj("calibration");
+            if (calib != null && tool == "import_to_vision_suite" && entry.Str("kind") == "dry_run") calib["pending"] = false;
+
+            int iDesign = p.Index("design");
+            if (tool == "import_to_vision_suite" && p.Index(p.Node) > iDesign && p.State("design").Str("state") == "done" &&
+                entry.Str("design") != p.State("design").Str("design"))
+            {
+                if (p.Node == "refine") { p.State("refine")["state"] = "done"; p.State("refine")["at"] = Now(); }
+                st.Path.Add(p.Node);
+                BackTo(p, "design", n - 1);
+                st.Path.Add("design");
+                st.Notes.Add("new design " + (entry.Str("design") ?? "") + ": back to the design step");
+            }
+
+            for (int guard = 0; guard < 24; guard++)
+            {
+                var id = p.Node;
+                if (string.IsNullOrEmpty(id) || id == "done") break;
+                var def = p.Def(id);
+                if (def == null) break;
+                var kind = def.Str("kind");
+                var c = MakeCtx(p, id, ev, project);
+                bool touched = Touches(def, tool);
+                if (kind == "judge")
+                {
+                    // study and refine wait for job_plan complete (refine also ends with a new design, above)
+                    if (touched)
+                    {
+                        var vs = EvalGates(def, c);
+                        StoreGates(p, id, vs);
+                        st.Waiting = vs;
+                    }
+                    break;
+                }
+                if (kind == "user")
+                {
+                    var vs = EvalGates(def, c);
+                    StoreGates(p, id, vs);
+                    if (vs.All(v => v.Ok)) { Complete(p, id, n, vs, c); Move(p, id, NextOf(p, id, "pass"), n, st); continue; }
+                    p.State(id)["state"] = "waiting";
+                    break;
+                }
+                if (id == "evaluate")
+                {
+                    if (!trainRun || ev == null) break;
+                    var vs = EvalGates(def, c);
+                    StoreGates(p, id, vs);
+                    if (vs.Any(v => v.Pending))
+                    {
+                        // a run without per-image results cannot be judged: wait, do not count a loop
+                        st.Waiting = vs;
+                        p.State(id)["state"] = "waiting";
+                        break;
+                    }
+                    st.Judged = vs;
+                    bool ok = vs.All(v => v.Ok);
+                    var loop = p.Loop;
+                    var cal = def.Obj("calibrate");
+                    if (cal != null && !loop.Bool("calibration_done"))
+                    {
+                        loop["calibration_done"] = true;
+                        st.Notes.Insert(0, Calibrate(cal, c, p.O));
+                        if (!ok)
+                        {
+                            Move(p, id, "design", n, st);
+                            BackTo(p, "design", n);
+                            p.State("evaluate")["state"] = "calibrated";
+                            p.O.Obj("calibration")["pending"] = true;
+                            break;
+                        }
+                    }
+                    if (ok)
+                    {
+                        Complete(p, id, n, vs, c);
+                        RememberThreshold(p, entry, vs, project);
+                        Move(p, id, NextOf(p, id, "pass"), n, st);
+                        continue;
+                    }
+                    int count = Json.AsInt(loop["count"], 0) + 1, cap = Json.AsInt(loop["cap"], 5);
+                    loop["count"] = count;
+                    p.State(id)["state"] = "failed";
+                    st.Failed = true;
+                    st.Hint = Hint(def, vs);
+                    RememberAttempt(p, entry, vs, project, count);
+                    var next = NextOf(p, id, "fail");
+                    Move(p, id, next, n, st);
+                    if (count >= cap)
+                    {
+                        p.State(next)["state"] = "needs_user";
+                        st.Notes.Add("loop cap " + cap + " reached: stop and ask the user");
+                    }
+                    break;
+                }
+                {
+                    var vs = EvalGates(def, c);
+                    StoreGates(p, id, vs);
+                    if (vs.All(v => v.Ok)) { Complete(p, id, n, vs, c); Move(p, id, NextOf(p, id, "pass"), n, st); continue; }
+                    p.State(id)["state"] = "waiting";
+                    if (touched) st.Waiting = vs;
+                    if (touched && vs.Any(v => !v.Ok && !v.Pending)) { st.Failed = true; st.Hint = Hint(def, vs); }
+                    break;
+                }
+            }
+            st.To = p.Node;
+            return st;
+        }
+
+        /// <summary>A test run: its result against the labels, flags for a re-run or a run before the training set
+        /// passed, and an outcome in project memory. It never sends the plan to refine.</summary>
+        static void RecordTest(PlanDoc p, JsonObject entry, JsonObject ev, string project, Step st)
+        {
+            var runs = p.O.Arr("test_runs");
+            if (runs == null) { runs = new List<object>(); p.O["test_runs"] = runs; }
+            var flags = p.O.Arr("flags");
+            if (flags == null) { flags = new List<object>(); p.O["flags"] = flags; }
+            var t = Json.Obj("n", N(entry), "at", Now(), "design", entry.Str("design"), "images", entry["n_images"], "pass", entry["pass"], "fail", entry["fail"]);
+            var c = MakeCtx(p, "test_run", ev, project);
+            var lm = Objs(p.Def("evaluate")["gates"]).FirstOrDefault(g => g.Str("kind") == "labels_match");
+            string result;
+            double rate = double.NaN;
+            if (c.Images != null && c.Images.Count > 0)
+            {
+                int right, considered, unlabelled;
+                List<string> wrong;
+                LabelStats(lm ?? Json.Obj("kind", "labels_match"), c, out right, out considered, out unlabelled, out wrong);
+                if (considered > 0) rate = (double)right / considered;
+                result = "test " + right + "/" + considered + (considered > 0 ? " (" + Pct(rate) + ")" : "") + (unlabelled > 0 ? ", " + unlabelled + " unlabelled" : "") +
+                         (wrong.Count > 0 ? "; wrong: " + string.Join(", ", wrong.Take(3).ToArray()) : "");
+                var mg = Objs(p.Def("evaluate")["gates"]).FirstOrDefault(g => g.Str("kind") == "margin");
+                if (mg != null) { var mv = GMargin(mg, c); result += "; " + mv.Why; }
+                t["right"] = right;
+                t["labelled"] = considered;
+            }
+            else result = "test " + Json.AsInt(entry["pass"], 0) + " PASS, " + Json.AsInt(entry["fail"], 0) + " FAIL of " + Json.AsInt(entry["n_images"], 0) + " (no per-image results to compare with the labels)";
+            if (!double.IsNaN(rate)) t["rate"] = Math.Round(rate, 4);
+            var accept = p.Def("test_run") == null ? 1.0 : p.Def("test_run").Num("accept_rate", 1.0);
+            var notes = new List<string>();
+            if (p.Index(p.Node) < p.Index("test_run") && p.Node != "done")
+            {
+                notes.Add("test set run before the training set passed (at " + p.Node + "): flagged, do not tune on it");
+                flags.Add("test run at " + p.Node + " (n " + N(entry) + ")");
+            }
+            if (runs.Count > 0)
+            {
+                notes.Add("test re-run " + (runs.Count + 1) + ": flagged in the plan and the report");
+                flags.Add("test re-run " + (runs.Count + 1) + " (n " + N(entry) + ")");
+            }
+            runs.Add(t);
+            var below = !double.IsNaN(rate) && rate < accept - 1e-9;
+            st.Notes.Add(Clip(result, 200) + (below ? "; below " + Pct(accept) + ": this goes to the user (never back into refine)" : "") +
+                         (notes.Count > 0 ? "; " + string.Join("; ", notes.ToArray()) : ""));
+            MemAuto(project, "outcome", "test", double.IsNaN(rate) ? null : (object)Math.Round(rate, 4), Clip(result, 200),
+                        Json.Obj("job", p.O.Str("job"), "set", "test", "design", entry.Str("design"), "evidence", p.O.Str("plan_id") + "#" + N(entry)));
+        }
+
+        static void RememberAttempt(PlanDoc p, JsonObject entry, List<Verdict> vs, string project, int count)
+        {
+            var text = "Refine " + count + ": " + string.Join("; ", vs.Where(v => !v.Ok).Select(v => v.Why).ToArray());
+            MemAuto(project, "attempt", "evaluate", null, Clip(text, Memory.TextLimit),
+                        Json.Obj("job", p.O.Str("job"), "design", entry.Str("design"), "evidence", p.O.Str("plan_id") + "#" + N(entry)));
+        }
+
+        /// <summary>When evaluate passes: the numeric Setting_* values of the passing design (from its design file) with
+        /// the run's numbers.</summary>
+        static void RememberThreshold(PlanDoc p, JsonObject entry, List<Verdict> vs, string project)
+        {
+            var values = DesignSettings(p);
+            var text = (values.Count > 0 ? string.Join(", ", values.Select(kv => Short(kv.Key) + " " + Json.AsString(kv.Value)).Take(8).ToArray()) + " passed train: " : "Passed train: ") +
+                       string.Join("; ", vs.Select(v => v.Why).ToArray());
+            MemAuto(project, "threshold", "thresholds", values.Count > 0 ? values : null, Clip(text, Memory.TextLimit),
+                        Json.Obj("job", p.O.Str("job"), "design", entry.Str("design"), "evidence", p.O.Str("plan_id") + "#" + N(entry)));
+        }
+
+        static JsonObject DesignSettings(PlanDoc p)
+        {
+            var o = new JsonObject();
+            var names = new List<string>();
+            // the job the user builds in this job folder (it may be named differently from the plan's job)
+            if (Cfg != null && !string.IsNullOrEmpty(Cfg.DefaultJob) && Cfg.DefaultJob.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase) && Setup.IsInside(Cfg.DefaultJob, p.Folder))
+                names.Add(Cfg.DefaultJob);
+            names.Add(Path.Combine(p.Folder, (p.O.Str("job") ?? "Job") + ".jobx"));
+            foreach (var job in names)
+            {
+                var path = JobPackage.DesignPath(job);
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    var d = Json.Parse(Files.ReadText(path)) as JsonObject;
+                    var layout = d == null ? null : d.Obj("layout");
+                    if (layout == null) continue;
+                    foreach (var s in Objs(layout["settings"]))
+                    {
+                        var type = (s.Str("type") ?? "number").ToLowerInvariant();
+                        if ((type == "number" || type == "int" || type == "float") && s["value"] != null && s.Str("name") != null) o["Setting_" + s.Str("name")] = s["value"];
+                    }
+                    return o;
+                }
+                catch (Exception) { }
+            }
+            return o;
+        }
+
+        static void CameraChecks(JsonObject e, string project, string job)
+        {
+            var facts = e.Obj("facts");
+            if (facts == null) return;
+            foreach (var fn in Strs(facts["online_only"]))
+                MemAuto(project, "camera_check", "online:" + fn, null, fn + " runs only when the camera is Online: check it on the camera.", Json.Obj("job", job));
+        }
+    }
+}

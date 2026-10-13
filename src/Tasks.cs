@@ -11,6 +11,8 @@ namespace IsvsMcp
     {
         public string Id;
         public string Tool;
+        /// <summary>The arguments of the tool call that started the task, for the application plan.</summary>
+        public JsonObject Args;
         public readonly DateTime Started = DateTime.Now;
         public volatile string Step = "starting";
         public ToolResult Result;
@@ -62,7 +64,7 @@ namespace IsvsMcp
                 if (exclusive && _running != null && !_running.Finished)
                     return ToolResult.Error("Vision Suite is busy with '" + _running.Tool + "' (task " + _running.Id + ", " + (int)_running.Seconds +
                                             " s, now: " + _running.Step + "). Call wait_for_task with task_id \"" + _running.Id + "\" first.");
-                t = new LongTask { Id = "task-" + (++_next), Tool = tool };
+                t = new LongTask { Id = "task-" + (++_next), Tool = tool, Args = McpServer.CurrentArgs };
                 All[t.Id] = t;
                 if (exclusive) _running = t;
                 foreach (var old in All.Values.Where(x => x.Finished && (DateTime.Now - x.Started).TotalHours > 6).Select(x => x.Id).ToList()) All.Remove(old);
@@ -82,6 +84,10 @@ namespace IsvsMcp
                 finally
                 {
                     if (t.Result == null) t.Result = ToolResult.Error(tool + " ended without a result.");
+                    // the plan sees the result here, once, before wait_for_task can hand it out (with its Plan: line)
+                    try { Plans.AfterTool(tool, t.Args, t.Result); }
+                    catch (Exception ex) { Log.Write("Plan update after " + tool + " failed: " + ex.Message); }
+                    t.Result.PlanObserved = true;
                     t.Done.Set();
                     Session.TaskFinished(tool, t.Result, t.Seconds);
                 }
@@ -132,6 +138,7 @@ namespace IsvsMcp
                                           "Call wait_for_task with task_id \"" + t.Id + "\" to get the result. Do not start the same work again; " +
                                           "tell the user Vision Suite is busy and not to touch it until it finishes.");
             r.Structured = Json.Obj("task", Json.Obj("id", t.Id, "tool", t.Tool, "running", true, "step", t.Step, "seconds", (int)t.Seconds));
+            r.PlanObserved = true;   // not a result yet: the task's thread records the real one
             return r;
         }
     }

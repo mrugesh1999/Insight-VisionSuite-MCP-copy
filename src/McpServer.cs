@@ -59,6 +59,11 @@ namespace IsvsMcp
         public bool IsError;
         /// <summary>Machine-readable result for an in-chat panel (MCP Apps); not shown to the model.</summary>
         public JsonObject Structured;
+        /// <summary>What the tool did, for the application plan (Plans.AfterTool). Never sent to the client.</summary>
+        public JsonObject Evidence;
+        /// <summary>The plan has already seen this result (a long task's thread records it before handing it out).
+        /// Never sent to the client.</summary>
+        public bool PlanObserved;
 
         public ToolResult Text(string text)
         {
@@ -146,6 +151,8 @@ namespace IsvsMcp
         public static bool SupportsResourceLinks { get { return string.CompareOrdinal(Protocol, "2025-06-18") >= 0; } }
 
         private static McpServer _current;
+        /// <summary>The arguments of the tool call running on this thread (a long task keeps them for the plan).</summary>
+        [ThreadStatic] public static JsonObject CurrentArgs;
         private object _progressToken;
         private double _progress;
 
@@ -338,6 +345,7 @@ namespace IsvsMcp
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 // a row in the panel's live stream (panel polling and browsing are left out)
                 var item = Session.CurrentItem = Session.ToolStarted(name, args);
+                CurrentArgs = args;
                 try { r = tool.Handler(args); }
                 catch (ToolException tex) { r = ToolResult.Error(tex.Message); }
                 catch (Exception ex)
@@ -345,7 +353,13 @@ namespace IsvsMcp
                     Log.Write("Tool " + name + " failed: " + ex);
                     r = ToolResult.Error(name + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 }
-                finally { _progressToken = null; Session.CurrentItem = 0; }
+                finally { _progressToken = null; Session.CurrentItem = 0; CurrentArgs = null; }
+                // the application plan records what the tool did and adds its Plan: line; a plan problem never fails the tool
+                if (!r.PlanObserved)
+                {
+                    try { Plans.AfterTool(name, args, r); }
+                    catch (Exception ex) { Log.Write("Plan update after " + name + " failed: " + ex.Message); }
+                }
                 Session.ToolFinished(item, r, sw.Elapsed.TotalSeconds);
                 if (name != "session_status")
                 {

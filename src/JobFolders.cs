@@ -61,6 +61,10 @@ namespace IsvsMcp
             public List<string> Train = new List<string>(), Test = new List<string>();
             public string Created, Note;
             public int Width, Height;
+            /// <summary>The class of each image ("forward", "good", "none" ...), keyed as in the train and test lists
+            /// (relative to Source), and the classes in their order. Gates compare run results with these labels.</summary>
+            public Dictionary<string, string> Labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public List<string> Classes = new List<string>();
 
             /// <summary>Every image in name order - the numbering a contact sheet of the whole set shows.</summary>
             public List<string> All { get { return Train.Concat(Test).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); } }
@@ -82,6 +86,30 @@ namespace IsvsMcp
                 if (Test.Any(f => string.Equals(f, file, StringComparison.OrdinalIgnoreCase))) return "test";
                 return null;
             }
+
+            /// <summary>The key an image has in images.json: its path relative to Source.</summary>
+            public string Key(string file)
+            {
+                var src = (Source ?? "").TrimEnd('\\') + "\\";
+                return file != null && file.StartsWith(src, StringComparison.OrdinalIgnoreCase) ? file.Substring(src.Length) : file;
+            }
+
+            /// <summary>The label of an image given by path, relative key, file name or file name without extension
+            /// (a run reports images by name); null when it has none.</summary>
+            public string LabelOf(string image)
+            {
+                if (string.IsNullOrEmpty(image) || Labels.Count == 0) return null;
+                string v;
+                if (Labels.TryGetValue(Key(image), out v)) return v;
+                var name = Path.GetFileName(image);
+                foreach (var kv in Labels)
+                {
+                    var k = Path.GetFileName(kv.Key);
+                    if (string.Equals(k, name, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(Path.GetFileNameWithoutExtension(k), name, StringComparison.OrdinalIgnoreCase)) return kv.Value;
+                }
+                return null;
+            }
         }
 
         public static string ManifestPath(string jobFolder) { return Path.Combine(jobFolder, "images.json"); }
@@ -101,6 +129,9 @@ namespace IsvsMcp
                 s.Test = (o.Arr("test") ?? new List<object>()).Select(x => full(Json.AsString(x))).ToList();
                 var size = o.Arr("size");
                 if (size != null && size.Count == 2) { s.Width = Json.AsInt(size[0]); s.Height = Json.AsInt(size[1]); }
+                var labels = o.Obj("labels");
+                if (labels != null) foreach (var kv in labels) if (kv.Value != null) s.Labels[kv.Key] = Json.AsString(kv.Value);
+                s.Classes = (o.Arr("classes") ?? new List<object>()).Select(Json.AsString).Where(x => !string.IsNullOrEmpty(x)).ToList();
                 return s;
             }
             catch (Exception ex) { Log.Write("Could not read " + p + ": " + ex.Message); return null; }
@@ -122,6 +153,13 @@ namespace IsvsMcp
             if (!string.IsNullOrEmpty(s.Note)) o["note"] = s.Note;
             o["train"] = s.Train.Select(rel).Cast<object>().ToList();
             o["test"] = s.Test.Select(rel).Cast<object>().ToList();
+            if (s.Labels.Count > 0)
+            {
+                var labels = new JsonObject();
+                foreach (var f in s.Train.Concat(s.Test).Select(rel)) { string v; if (s.Labels.TryGetValue(f, out v)) labels[f] = v; }
+                o["labels"] = labels;
+            }
+            if (s.Classes.Count > 0) o["classes"] = s.Classes.Cast<object>().ToList();
             Directory.CreateDirectory(s.Folder);
             File.WriteAllText(ManifestPath(s.Folder), Json.Write(o, true), new UTF8Encoding(false));
         }

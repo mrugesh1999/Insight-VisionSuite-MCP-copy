@@ -337,6 +337,7 @@ namespace IsvsMcp
                   holds("ViDiELSegment($A$0,0,0,0,10,10,100,100,0)", Json.Obj("images", Json.Arr())) &&
                   holds("TrainPatMaxPattern($A$0,0,0,0,10,10,50,50)", Json.Obj("$type", "FileRef", "id", "data/1")) &&
                   holds("Foo(A1)", Json.Obj("model", Json.Arr(Json.Obj("$type", "FileRef", "id", "data/2")))) &&
+                  holds("Toolchain($A$0,0,0,0,0,0,2448,2048,0,D3,D4,0,0,1)", Json.Obj("id", "efbb21d1")) &&
                   !holds("EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,H10,1,70,2)", new JsonObject()) &&
                   !holds("CheckBox(\"Collect Samples\")", Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(3), "base64", "AAAA")),
                 "trained or labelled data is recognised in cell states (nested files, Edge AI datasets, Edge AI tools with state)");
@@ -347,25 +348,34 @@ namespace IsvsMcp
             var acts = new[]
             {
                 act(true, "Cap@IS3800", own), act(false, "Cap@IS3800", own), act(false, "Cap__check@IS3800", own), act(false, "Cap@IS3800", elsewhere),
-                act(false, "[Unsaved Job]@IS3800", own), act(false, "Other@IS3800", own), act(false, "Cap_backup_20261013-0808@IS3800", own), act(false, "", own)
+                act(false, "[Unsaved Job]@IS3800", own), act(false, "Other@IS3800", own), act(false, "Cap_backup_20261013-0808@IS3800", own), act(false, "", own),
+                act(false, "Cap__v2@IS3800", own), act(false, "Cap*@IS3800", own),
+                // a job file only found by its name (not job_file, not the job Claude works on) is never saved over
+                Toolbox.UnsavedWorkAction(false, "Cap@IS3800", own, null, null)
             };
-            check(string.Join(",", acts) == "same,save,save,stop,other,other,other,other", "unsaved work before a run: " + string.Join(", ", acts));
+            check(string.Join(",", acts) == "same,save,save,stop,other,other,other,other,other,save,stop", "unsaved work before a run: " + string.Join(", ", acts));
             // what counts as unsaved work: a control value or Edge AI samples do, the last text of a FormatString does not
             Func<string, JsonObject> bin = b64 => Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(1), "base64", b64);
-            Func<string, string, int, JobArchive> job = (text, box, samples) =>
+            Func<string, string, int, int, string, string, JobArchive> job = (text, box, samples, seen, beadSettings, beadResult) =>
             {
                 var sh = new Sheet(new JsonObject());
                 sh.GetOrCreate("B2").Expression = "FormatString(\"%d\",A1)"; sh.Get("B2").State = bin(text);
                 sh.GetOrCreate("B3").Expression = "CheckBox(\"Collect Samples\")"; sh.Get("B3").State = bin(box);
                 sh.GetOrCreate("A10").Expression = "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,B3,1,70,2)"; sh.Get("A10").State = Json.Obj("num_images", JsonNumber.From(samples));
+                sh.GetOrCreate("B4").Expression = "ComputeStats($A$0,B5,0)"; sh.Get("B4").State = Json.Obj("initialized", true, "samples", JsonNumber.From(seen));
+                sh.GetOrCreate("B6").Expression = "InspectBead($A$0,B7,176,10)";
+                sh.Get("B6").State = Json.Obj("parameters", Json.Obj("$type", "FileRef", "id", beadSettings), "results", Json.Obj("$type", "FileRef", "id", beadResult));
                 var j = new JobArchive();
                 j.Sheets["Inspection"] = sh;
                 return j;
             };
-            var j0 = job("AA==", "AA==", 46);
-            check(!VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46)) && VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46), true) &&
-                  !VisionSuiteImport.SameCells(j0, job("AA==", "AQ==", 46), true) && !VisionSuiteImport.SameCells(j0, job("AA==", "AA==", 47), true),
-                "unsaved work = formulas, names, control values and trained data, not the last output kept in a state");
+            var j0 = job("AA==", "AA==", 46, 5, "data/p0", "data/r0");
+            check(!VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46, 5, "data/p0", "data/r0")) &&
+                  VisionSuiteImport.SameCells(j0, job("AQ==", "AA==", 46, 6, "data/p0", "data/r1"), true) &&
+                  !VisionSuiteImport.SameCells(j0, job("AA==", "AQ==", 46, 5, "data/p0", "data/r0"), true) &&
+                  !VisionSuiteImport.SameCells(j0, job("AA==", "AA==", 47, 5, "data/p0", "data/r0"), true) &&
+                  !VisionSuiteImport.SameCells(j0, job("AA==", "AA==", 46, 5, "data/p1", "data/r0"), true),
+                "unsaved work = formulas, names, control values, settings and trained data, not the last output kept in a state");
 
             Console.WriteLine("knowledge selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
             return fails.Count == 0 ? 0 : 1;

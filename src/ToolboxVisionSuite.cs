@@ -348,10 +348,14 @@ namespace IsvsMcp
             Directory.CreateDirectory(runDir);
             string shotMode = args["screenshots"] is bool ? ((bool)args["screenshots"] ? "all" : "none") : (args.Str("screenshots") ?? (frames.Count <= 8 ? "all" : "fails"));
             int maxSize = Json.AsInt(args["max_size"] ?? 1200, 1200);
+            // a file found by the job's name only may be another job of the same name: it is never saved over, unless it
+            // is the job Claude works on
+            bool chosenFile = args.Has("job_file") || string.Equals(jobFile, Cfg.DefaultJob, StringComparison.OrdinalIgnoreCase) ||
+                              Setup.IsInside(jobFile, Cfg.JobFolder);
             return Tasks.Run("vision_suite_run_images", say =>
             {
                 // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
-                var saved = SaveUnsavedWork(main, jobFile, runDir, title, say);
+                var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
                 var list = frames;
                 bool byFile = images.Count > 0;
                 if (playback)
@@ -375,8 +379,10 @@ namespace IsvsMcp
         /// - different, and the open job is this job file inside the job folder or project: the file is copied to
         ///   Claude-Backups and the open job saved over it (Vision Suite signs it); returns a note saying so;
         /// - different otherwise: the check copy is moved to Claude-Backups and the run stops.
+        /// <paramref name="chosenFile"/> is false when the job file was only found by the job's name (another job of that
+        /// name may be open): then it is never saved over, the run stops instead.
         /// </summary>
-        private string SaveUnsavedWork(System.Windows.Automation.AutomationElement main, string jobFile, string runDir, string title, Action<string> say)
+        private string SaveUnsavedWork(System.Windows.Automation.AutomationElement main, string jobFile, string runDir, string title, bool chosenFile, Action<string> say)
         {
             var name = Path.GetFileNameWithoutExtension(jobFile);
             var check = Path.Combine(runDir, name + "__check.jobx");
@@ -384,26 +390,41 @@ namespace IsvsMcp
             // without the old copy Windows does not ask "already exists, replace?"
             try { if (File.Exists(check)) File.Delete(check); } catch (Exception) { }
             VisionSuiteImport.SaveJobAs(main, check, true, s => { });
-            bool same;
+            bool same, blank = false;
             // work only: a job that merely ran on other images (FormatString text, counters, Now) is not "changed"
-            try { same = VisionSuiteImport.SameCells(JobArchive.Load(check), JobArchive.Load(jobFile), true); }
+            try
+            {
+                var open = JobArchive.Load(check);
+                blank = VisionSuiteImport.IsBlank(open);
+                same = VisionSuiteImport.SameCells(open, JobArchive.Load(jobFile), true);
+            }
             catch (Exception ex) { Log.Write("Could not compare the open job with " + jobFile + ": " + ex.Message); same = false; }
-            var action = UnsavedWorkAction(same, title, jobFile, Cfg.JobFolder, Cfg.DefaultProject);
+            var action = UnsavedWorkAction(same, title, jobFile, chosenFile ? Cfg.JobFolder : null, chosenFile ? Cfg.DefaultProject : null);
             if (action == "same")
             {
                 try { File.Delete(check); } catch (Exception) { }
                 return null;
             }
+            if (action == "other" && blank)
+            {
+                // nothing to keep, but the run would test an empty job
+                try { File.Delete(check); } catch (Exception) { }
+                throw new ToolException("Vision Suite has a blank job open, not " + Path.GetFileName(jobFile) + ", so nothing was run. Open " + Path.GetFileName(jobFile) +
+                                        " in Vision Suite (File > Open Job), then run again.");
+            }
             var backups = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Backups");
             Directory.CreateDirectory(backups);
-            var backup = Path.Combine(backups, name + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             var openName = (title ?? "").Split('@')[0].Trim().Trim('[', ']');
+            // another job's copy is named after that job, so it is not taken for (or pruned with) this job's backups
+            var backup = Path.Combine(backups, (action == "other" ? VisionSuiteImport.BaseJobName(title) : name) + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             if (action == "save")
             {
                 File.Copy(jobFile, backup, false);
+                // a copy keeps the file's old date, and backups are pruned by date: date it now so it is the newest one
+                File.SetLastWriteTimeUtc(backup, DateTime.UtcNow);
                 say("Saving the unsaved changes to " + Path.GetFileName(jobFile));
                 try { VisionSuiteImport.SaveJobAs(main, jobFile, true, s => { }); }
-                catch (ToolException ex)
+                catch (Exception ex)
                 {
                     throw new ToolException("Could not save the unsaved changes over " + Path.GetFileName(jobFile) + ": " + ex.Message + " Nothing was run. They are in " +
                                             Cfg.Display(check) + "; the previous " + Path.GetFileName(jobFile) + " is in Claude-Backups (" + Path.GetFileName(backup) + ").");
@@ -417,9 +438,9 @@ namespace IsvsMcp
             bool other = action == "other";
             throw new ToolException((other ? "Vision Suite has '" + (openName.Length > 0 ? openName : "another job") + "' open, which differs from " + Path.GetFileName(jobFile) + "."
                                            : "The job open in Vision Suite has changes that are not saved in " + Path.GetFileName(jobFile) + ".") +
-                                    " A run re-opens " + Path.GetFileName(jobFile) + " at the end, which would drop that work, so nothing was run. A copy of the open job is in Claude-Backups (" +
-                                    Path.GetFileName(backup) + "). Save the job in Vision Suite first (File > Save Job As: it now shows as " + name + "__check, the check copy), " +
-                                    "then run again" + (other ? " with job_file set to the job you saved." : "."));
+                                    " A run re-opens " + Path.GetFileName(jobFile) + " at the end, which would drop that work, so nothing was run. A copy of the open job is in " +
+                                    Cfg.Display(backup) + ". Save the job in Vision Suite first (File > Save Job As: it now shows as " + name + "__check, the check copy), " +
+                                    "then run again" + (other || !chosenFile ? " with job_file set to the job you saved." : "."));
         }
 
         /// <summary>
@@ -431,11 +452,12 @@ namespace IsvsMcp
         {
             if (sameCells) return "same";
             var name = Path.GetFileNameWithoutExtension(jobFile);
-            var openName = (title ?? "").Split('@')[0].Trim().Trim('[', ']');
+            var openName = (title ?? "").Split('@')[0].Trim().TrimEnd('*').Trim().Trim('[', ']');
             // "Cap__check" / "Cap__run" (the connector's copies, left by a stopped run) are still the job Cap;
-            // "[Unsaved Job]" or an opened backup ("Cap_backup_...") is not the job file
+            // "[Unsaved Job]", an opened backup ("Cap_backup_...") or another job ("Cap__v2") is not the job file
             bool sameJob = openName.Length > 0 && (string.Equals(openName, name, StringComparison.OrdinalIgnoreCase) ||
-                                                   openName.StartsWith(name + "__", StringComparison.OrdinalIgnoreCase));
+                                                   string.Equals(openName, name + "__check", StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(openName, name + "__run", StringComparison.OrdinalIgnoreCase));
             if (!sameJob) return "other";
             return Setup.IsInside(jobFile, jobFolder) || Setup.IsInside(jobFile, project) ? "save" : "stop";
         }
@@ -645,7 +667,8 @@ namespace IsvsMcp
                 var baseArchive = JobArchive.Load(baseJob);
                 sheetName = args.Str("sheet") ?? (baseArchive.Sheets.ContainsKey("Inspection") ? "Inspection" : baseArchive.Sheets.Keys.First());
                 baseSheet = baseArchive.Sheets[sheetName];
-                var refusal = KeepTrainedData(baseArchive, baseSheet, cells, thenSteps, range, extraAddrs, layoutNotes);
+                var retrained = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var refusal = KeepTrainedData(baseArchive, baseSheet, cells, thenSteps, range, extraAddrs, layoutNotes, retrained);
                 if (refusal != null) throw new ToolException(refusal);
                 spec["sheet"] = sheetName;
                 spec["delete"] = range;
@@ -653,6 +676,13 @@ namespace IsvsMcp
                 foreach (var st in thenSteps) allCells.AddRange(st.Arr("cells") ?? new List<object>());
                 spec["cells"] = allCells;
                 res = JobBuilder.Build(baseJob, spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature, Cfg.DefaultModel);
+                // a retrained cell outside the paste block keeps its old pattern in the build when its formula is the same;
+                // the paste cannot carry that pattern, so the cell is pasted untrained (Vision Suite trains it again)
+                foreach (var a in retrained)
+                {
+                    var rc = res.Sheet.Get(a);
+                    if (rc != null && JobBuilder.HoldsTrainedData(rc) && Json.Write(rc.State) == Json.Write(baseSheet.Get(a).State)) rc.State = null;
+                }
             }
             var sheet = res.Sheet;
             // What gets pasted first: the design's own cells (a 'then' step may later change some of them).
@@ -949,10 +979,10 @@ namespace IsvsMcp
         /// cell's state, which a paste cannot carry: pasting over the cell deletes it. A design may only paste over such a
         /// cell of the job it changes when it puts a training function back (Train* or LatchImage: the cell then retrains);
         /// an Edge AI, ViDi EL or OneVision cell is never pasted over, cleared or re-pasted. Returns the refusal, or null
-        /// (retrained cells are added to <paramref name="notes"/>).
+        /// (retrained cells are added to <paramref name="notes"/> and <paramref name="retrained"/>).
         /// </summary>
         private static string KeepTrainedData(JobArchive baseArchive, Sheet baseSheet, List<object> cells, List<JsonObject> thenSteps, string range,
-                                              List<string> extraAddrs, List<string> notes)
+                                              List<string> extraAddrs, List<string> notes, HashSet<string> retrained)
         {
             var main = cells.OfType<JsonObject>().ToList();
             var later = thenSteps.SelectMany(st => (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>()).ToList();
@@ -969,7 +999,7 @@ namespace IsvsMcp
                 bool touched = CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address) || thenAddrs.Contains(c.Address);
                 if (!touched || !JobBuilder.HoldsTrainedData(c)) continue;
                 bool isLearned = EdgeAiState.IsLearnedTool(c.Expression);
-                if (!isLearned && retrain.Contains(c.Address)) { notes.Add("Cell " + c.Address + " is retrained: its old model is replaced."); continue; }
+                if (!isLearned && retrain.Contains(c.Address)) { notes.Add("Cell " + c.Address + " is retrained: its old model is replaced."); retrained.Add(c.Address); continue; }
                 learned |= isLearned;
                 var how = listed.Contains(c.Address) ? "the design pastes over it" : thenAddrs.Contains(c.Address) ? "a 'then' step pastes over it" : "the paste block " + range + " clears it";
                 refused.Add(c.Address + " holds " + EdgeAiState.Holds(c, baseArchive.FileData) + " (" + how + ")");

@@ -15,7 +15,8 @@ namespace IsvsMcp
     /// </summary>
     public static class EdgeAiState
     {
-        private static readonly Regex LearnedToolRx = new Regex(@"^\s*=?\s*(EdgeAI|ViDiEL|OneVision)\w*\s*\(", RegexOptions.IgnoreCase);
+        // Toolchain: the OneVision toolchain function (same state as OneVision: the downloaded toolchain archive)
+        private static readonly Regex LearnedToolRx = new Regex(@"^\s*=?\s*((EdgeAI|ViDiEL|OneVision)\w*|Toolchain)\s*\(", RegexOptions.IgnoreCase);
         private static readonly Regex SampleIdRx = new Regex(@"^\d+id$");
 
         /// <summary>An Edge AI, ViDi EL or OneVision tool: its samples, labels and model live in the cell's state.</summary>
@@ -56,17 +57,19 @@ namespace IsvsMcp
             var o = c.State as JsonObject;
             if (IsLearnedTool(c.Expression))
             {
+                if (fn.StartsWith("OneVision", StringComparison.OrdinalIgnoreCase) || fn.Equals("Toolchain", StringComparison.OrdinalIgnoreCase))
+                    return "a OneVision toolchain and its trained models (" + fn + ")";
                 string kind = fn.IndexOf("Classify", StringComparison.OrdinalIgnoreCase) >= 0 ? "classifier"
                     : fn.IndexOf("Segment", StringComparison.OrdinalIgnoreCase) >= 0 ? "segmenter"
                     : fn.IndexOf("Anomaly", StringComparison.OrdinalIgnoreCase) >= 0 ? "anomaly detector"
                     : fn.IndexOf("Read", StringComparison.OrdinalIgnoreCase) >= 0 ? "reader" : "tool";
-                string tool = fn.StartsWith("OneVision", StringComparison.OrdinalIgnoreCase) ? "a OneVision " + kind
-                    : fn.StartsWith("ViDiEL", StringComparison.OrdinalIgnoreCase) ? "a ViDi EL " + kind : "an Edge AI " + kind;
+                string tool = fn.StartsWith("ViDiEL", StringComparison.OrdinalIgnoreCase) ? "a ViDi EL " + kind : "an Edge AI " + kind;
                 if (o == null || !IsDataset(o)) return tool + " with its training data (" + fn + ")";
                 return tool + " with " + Counts(o, file) + (HasModel(o) ? " and its trained model" : " (not trained yet)");
             }
             if (Regex.IsMatch(fn, @"^LatchImage$", RegexOptions.IgnoreCase)) return "a latched image (LatchImage)";
             if (Regex.IsMatch(fn, @"^Train", RegexOptions.IgnoreCase)) return "a trained pattern or model (" + fn + ")";
+            if (Regex.IsMatch(fn, @"^Script$", RegexOptions.IgnoreCase)) return "a script (its code is stored with the job)";
             if (o != null && IsDataset(o)) return "Edge AI samples: " + Counts(o, file);
             return "data stored with the job" + (fn.Length > 0 ? " (" + fn + ")" : "");
         }

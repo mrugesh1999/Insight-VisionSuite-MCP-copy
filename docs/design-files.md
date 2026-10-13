@@ -394,6 +394,8 @@ the Collect Samples checkbox, can still be patched. A build from a blank job has
 **Test runs keep unsaved work.** A run (`vision_suite_run_images`) re-opens the job file at the end. Before the first
 image it saves the open job to `Claude-Runs/<Job>__check.jobx` and compares it with the job file: formulas, names and
 the state that is work (control values, regions, tool settings, trained patterns, Edge AI samples and labels), not the
-last output some functions keep in their state (FormatString text, counters, the time). If they differ and the open job is that file, inside the project folder, the job file is copied to
-`Claude-Backups` and the open job is saved over it first; the result says so. For a job elsewhere (or another job
-open), the open job's copy goes to `Claude-Backups` and the run stops until the job is saved in Vision Suite.
+last output some functions keep in their state (FormatString text, counters, statistics, the time). If they differ and
+the open job is that file, inside the job folder or the project folder, the job file is copied to `Claude-Backups` and
+the open job is saved over it first; the result says so. For a job elsewhere, another job open, or a job file the run
+only found by its name (no `job_file`), the open job's copy goes to `Claude-Backups` and the run stops until the job is
+saved in Vision Suite.

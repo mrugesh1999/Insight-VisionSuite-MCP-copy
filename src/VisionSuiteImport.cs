@@ -438,28 +438,40 @@ namespace IsvsMcp
         private static string CellKey(Cell c, bool workOnly)
         {
             return c.Address + "\u0001" + c.Expression + "\u0001" + Json.Write(c.Enable) + "\u0001" + c.Name + "\u0001" +
-                   (workOnly && !IsWorkState(c) ? "" : Json.Write(c.State));
+                   (workOnly ? WorkState(c) : Json.Write(c.State));
         }
 
         private static readonly System.Text.RegularExpressions.Regex ControlRx =
             new System.Text.RegularExpressions.Regex(@"^\s*(Edit\w*|CheckBox|ListBox|Button)\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+        // functions whose structured state only holds running statistics of the images seen so far
+        private static readonly System.Text.RegularExpressions.Regex OutputStateRx =
+            new System.Text.RegularExpressions.Regex(@"^\s*ComputeStats\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         /// <summary>
-        /// State that is someone's work: control values and regions, tool settings, scripts, trained patterns, Edge AI
-        /// samples and labels (structured states, and the binary state of a control). Other functions keep their last
-        /// output there, which changes on every image: the text of FormatString / Stringf / Concatenate, Status lights,
-        /// CountPassFail / Accumulate / ShiftRegister counts, the time of Now / GetClock (binary or list states).
+        /// The part of a cell's state that is someone's work ("" when none): control values and regions, tool settings,
+        /// scripts, trained patterns, Edge AI samples and labels (structured states, and the binary state of a control).
+        /// Other functions keep their last output there, which changes on every image: the text of FormatString /
+        /// Stringf / Concatenate, Status lights, CountPassFail / Accumulate / ShiftRegister counts, the time of Now /
+        /// GetClock (binary or list states), ComputeStats statistics and the last bead found by InspectBead ('results').
         /// </summary>
-        private static bool IsWorkState(Cell c)
+        private static string WorkState(Cell c)
         {
             var o = c.State as JsonObject;
-            if (o == null) return false;
-            return o.Str("$type") != "Byte[]" || ControlRx.IsMatch(c.Expression);
+            if (o == null || OutputStateRx.IsMatch(c.Expression)) return "";
+            if (o.Str("$type") == "Byte[]") return ControlRx.IsMatch(c.Expression) ? Json.Write(o) : "";
+            if (o.Str("$type") == null && o.Has("results"))
+            {
+                var settings = new JsonObject();
+                foreach (var kv in o) if (kv.Key != "results") settings[kv.Key] = kv.Value;
+                return Json.Write(settings);
+            }
+            return Json.Write(o);
         }
 
         /// <summary>Same cells in every sheet: formulas, enables, names and state (control values, regions, models,
         /// Edge AI samples and labels). Cached results and styles are not compared. <paramref name="workOnly"/> also
-        /// leaves out states that only hold a function's last output (see IsWorkState), so a job that merely ran on
+        /// leaves out states that only hold a function's last output (see WorkState), so a job that merely ran on
         /// another image counts as the same.</summary>
         public static bool SameCells(JobArchive a, JobArchive b, bool workOnly = false)
         {
@@ -475,7 +487,7 @@ namespace IsvsMcp
             return true;
         }
 
-        private static bool IsBlank(JobArchive a)
+        internal static bool IsBlank(JobArchive a)
         {
             return a.Sheets.Values.All(s => s.Cells.All(c => c.Address == "A0" || (c.Expression.Length == 0 && c.Name.Length == 0)));
         }

@@ -26,8 +26,8 @@ Found while building a real cap orientation job (rules-based and Edge AI) with 1
   anything not saved, such as Edge AI samples labelled since the last save. It now saves the open job to a check copy
   first and compares it with the job file (formulas, names, control values and training data; not the text, counts or
   time some functions keep from the last image). If they differ and the job is the project's own, the old file goes to
-  `Claude-Backups` and the open job is saved over it, and the result says so; for any other job the run stops and
-  asks you to save in Vision Suite first (a copy is kept in `Claude-Backups`).
+  `Claude-Backups` and the open job is saved over it, and the result says so; for any other job, or a job file only
+  found by its name, the run stops and asks you to save in Vision Suite first (a copy is kept in `Claude-Backups`).
 - **`read_job` shows an Edge AI tool's training data in one line**, for example "Edge AI state: 46 samples (36
   labelled: NG 20, OK 16; 10 unlabelled), 282x211 px each, model data, fails on NG", instead of hundreds of raw keys.
 

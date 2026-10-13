@@ -1,10 +1,15 @@
-.top { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--card); }
-.report-title { flex: 1; min-width: 150px; }.report-title .eyebrow { color: var(--muted); }.top h1 { font: 500 19px/1.25 var(--font-display); letter-spacing: -.025em; margin: 4px 0 0; overflow-wrap: anywhere; }
-.top h1 span { font: 12px var(--font-body); color: var(--muted); }
-.report-actions { display: flex; gap: 8px; align-items: center; }.report-actions button { font-size: 12px; }
-.more { position: relative; }.more > summary { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); font-size: 12px; }
-.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; padding: 6px; min-width: 180px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); box-shadow: var(--shadow-popover); }
-.menu button { display: block; width: 100%; text-align: left; border: 0; }.menu button + button { margin-top: 4px; }
-.msg { padding: 20px; color: var(--muted); font-size: 13px; }.msg.err { color: var(--fail); white-space: pre-wrap; }.msg.busy::before { content: ''; display: inline-block; width: 10px; height: 10px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; margin-right: 8px; animation: spin .8s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
-#frame { max-height: 720px; overflow: auto; background: #fff; border-bottom: 1px solid var(--line); }body.full #frame { max-height: none; }pre.text { padding: 20px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono); }
-@media (max-width: 480px) { .top { padding: 16px; }.report-actions { width: 100%; }.report-actions > .primary { flex: 1; } }
+/* In-chat job report: product bar with the report actions, then the report itself in a scroll area. */
+.report-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.report-title .label { font: 700 10.5px/1.2 var(--font-body); letter-spacing: .09em; text-transform: uppercase; color: #a6a6a6; }
+.report-title h1 { font-size: 15px; line-height: 1.2; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appbar { min-height: 52px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+.report-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.report-actions .btn { min-height: 30px; padding: 0 var(--s3); font-size: 11px; }
+.report-actions .btn.on-dark { min-height: 30px; }
+.msg { padding: var(--s4); color: var(--muted); font-size: 13px; }
+.msg.err { color: var(--fail); white-space: pre-wrap; }
+.msg.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; margin-right: 8px; animation: spin .8s linear infinite; vertical-align: -1px; }
+#frame { max-height: 720px; overflow: auto; background: #e6e6e6; }
+.full #frame { max-height: calc(100vh - 60px); }
+pre.text { margin: 0; padding: var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono); }
+@media (max-width: 520px) { .report-actions { width: 100%; } .report-actions .btn { flex: 1; } }

@@ -12,11 +12,32 @@ namespace IsvsMcp
         public ToolException(string message) : base(message) { }
     }
 
+    /// <summary>stderr (shown by some hosts) plus a daily file in %LOCALAPPDATA%\ISVS-MCP\logs, kept 14 days, so a
+    /// problem in Claude Desktop can be traced afterwards.</summary>
     public static class Log
     {
+        private static readonly object Gate = new object();
+        private static string _file;
+
+        public static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ISVS-MCP", "logs"); } }
+
         public static void Write(string msg)
         {
             try { Console.Error.WriteLine("[isvs-mcp] " + msg); } catch (Exception) { }
+            try
+            {
+                lock (Gate)
+                {
+                    if (_file == null)
+                    {
+                        Directory.CreateDirectory(Folder);
+                        foreach (var old in Directory.GetFiles(Folder, "isvs-mcp-*.log")) if (File.GetLastWriteTime(old) < DateTime.Now.AddDays(-14)) File.Delete(old);
+                    }
+                    _file = Path.Combine(Folder, "isvs-mcp-" + DateTime.Now.ToString("yyyyMMdd") + ".log");
+                    File.AppendAllText(_file, DateTime.Now.ToString("HH:mm:ss.fff") + " [" + System.Diagnostics.Process.GetCurrentProcess().Id + "] " + msg + Environment.NewLine, new UTF8Encoding(false));
+                }
+            }
+            catch (Exception) { }
         }
     }
 
@@ -264,6 +285,7 @@ namespace IsvsMcp
                 _current = this;
                 _progressToken = meta == null ? null : meta["progressToken"];
                 _progress = 0;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 try { r = tool.Handler(args); }
                 catch (ToolException tex) { r = ToolResult.Error(tex.Message); }
                 catch (Exception ex)
@@ -272,6 +294,11 @@ namespace IsvsMcp
                     r = ToolResult.Error(name + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 }
                 finally { _progressToken = null; }
+                if (name != "session_status")
+                {
+                    var err = r.IsError ? r.Content.OfType<JsonObject>().Select(c => c.Str("text")).FirstOrDefault() : null;
+                    Log.Write("tool " + name + " " + Json.Write(args).Substring(0, Math.Min(300, Json.Write(args).Length)) + " -> " + (r.IsError ? "ERROR " + (err ?? "").Replace("\n", " | ").Substring(0, Math.Min(600, (err ?? "").Length)) : "ok") + " (" + sw.ElapsedMilliseconds + " ms)");
+                }
             }
             var o = new JsonObject();
             o["content"] = r.Content;

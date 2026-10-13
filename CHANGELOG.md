@@ -1,6 +1,53 @@
 # Changelog
 
-## Unreleased — presentation refresh
+## 1.1.0 – 2026-10-13
+
+### Quick Start, in step with the chat
+- **Four-step panel** in the Cognex design system: Check PC, Choose, Prepare, Ready. It always starts at step 1 and
+  never preselects last time's project or camera (they are one-click suggestions). Folders are picked inside the panel.
+- **Ready page with live activity**: what Claude is doing right now (step and seconds), the latest run and a short
+  timeline. The panel moves to Ready by itself when Claude starts building, and an older panel shrinks to one line.
+- **Claude no longer asks in the chat** what the panel asks (`quick_start` opens the panel once; `workspace_setup` does
+  the steps without a panel). The panel also tells Claude its state (`ui/update-model-context`).
+- **No wasted space**: every panel reports its exact content height. The Details log is gone.
+- **IS2802** added to the spreadsheet cameras; the panel suggests camera models whose sensor matches the image size;
+  **switch emulator** keeps a backup of the open job if needed, stops the running emulator and starts the chosen model.
+- The Edge AI **USB licence key** (CodeMeter) is detected and shown.
+
+### Jobs, images and backups
+- **A folder per new job**: `<project>\<Name>-Claude-<MMdd-HHmm>`, created on the first build; nothing mixes with the
+  customer's files.
+- **Training and test sets** (`image_sets`): images.json lists which originals Claude develops on and which are held
+  back to measure the job. Nothing is copied. Runs accept `images='train'` / `'test'` and report per set.
+- **Record/Playback filmstrip**: `vision_suite_filmstrip` and `vision_suite_run_images playback=true` load a set with
+  Vision Suite's open-folder button (a folder of hard links outside OneDrive, no extra disk space).
+- **Backups only when needed**: the open job is compared cell by cell with its own file; identical, blank and the
+  connector's own copies are no longer backed up (newest 5 kept). Per-image run copies are deleted after reading.
+- Fixes: the design is saved before a build starts and a one-cell patch merges into the job's design instead of
+  replacing it; retraining a trained cell is allowed when the design puts the training function back; menus retry when
+  Vision Suite builds them slowly; diagnostic copies in Claude-Runs get no report package.
+
+### Expert knowledge
+- **Reference library** (`camera_reference`, `search_reference`, `read_reference`): curated cards for the IS2800,
+  IS3800 (incl. line scan), IS3900, IS6900, IS8900 and L38, lighting, lenses and optics, accessories, communications and
+  PLC integration, validation, Vision Suite tools, the product guide, Edge AI, a spreadsheet playbook and a catalogue
+  of every In-Sight 26.2 function; structured camera, lens, light and FOV-table data. The user's own manuals (default:
+  *Helpful Resources*) are indexed with the Windows PDF filter, cached, newest version first.
+- **Optics calculator**: lens, working distance, field of view, mm per pixel and pixels per feature, using Cognex FOV
+  tables where the manuals give them.
+- **Controls in the layout template**: interactive regions (EditRegion / EditCompositeRegion with add and subtract
+  shapes, optionally following a fixture) with a Show checkbox each, Train buttons with a build trigger, checkboxes,
+  lists, text and float settings. Control states are written byte for byte as Vision Suite saves them (self-test).
+
+### See it, report it
+- **Image walkthrough panel**: `view_image`, `contact_sheet` and `vision_suite_snapshot` show images large in the chat
+  with Claude's note; contact-sheet thumbnails open full size. Images are analysed locally, never uploaded.
+- **Job and application report** in the Cognex feasibility-deck style, as HTML and **PDF** (Microsoft Edge prints it):
+  cover, assessment and findings, requirements and proposed system, camera / optics / lighting, results per set,
+  evidence, how it works, appendix, maintenance. `document_job application={...}` fills the application pages.
+- `report_issue` and a daily log in `%LOCALAPPDATA%\ISVS-MCP\logs` replace guesswork when a tool misbehaves.
+
+## Earlier — presentation refresh
 
 - Sentence-case interface copy, clean metadata lines and report rows without decorative punctuation.
 - Industrial aperture product icon and official Cognex branding for the widgets and reports.

@@ -99,9 +99,47 @@ which has 1,239 cells and is built and verified in about 20 seconds.
 
 ### Settings
 
-`name`, `label`, `min`, `max`, `value`, `unit` (optional) and `decimals` (optional). Whole numbers become `EditInt`;
-`decimals` or a non-whole value makes an `EditFloat`. Each setting is named `Setting_<name>`. With `after_build: 0`,
-the setting is 1 while the job is built (e.g. train now) and set to 0 afterwards.
+Every setting has a `name` and a `label`, and a `type` that picks the control an engineer would expect. Pick the
+control for the job a person does with it, never "type 1 for yes":
+
+| `type` | Control | Extra fields | Use it for |
+|---|---|---|---|
+| `number` (default) | `EditInt` / `EditFloat` | `min`, `max`, `value`, `unit`, `decimals` | counts, thresholds, limits |
+| `float` | `EditFloat` | as above | scores, tolerances, gains |
+| `checkbox` | `CheckBox` | `checked` | on/off: show graphics, use an option |
+| `button` | `Button` | `caption`, `build_trigger` | one-shot actions: train a pattern, reset counters |
+| `list` | `ListBox` | `options` (names), `value` (index) | a named choice: which side counts as forward |
+| `text` | `EditString` | `value`, `max_length` | a part name, a code to compare |
+| `region` | `EditRegion` | `x`, `y`, `w`, `h`, `angle` (image pixels), `fixture`, `fixture_at`, `show`, `color` | a search or inspection area |
+| `composite_region` | `EditCompositeRegion` | `shapes`: `{shape: rect / circle / annulus, add: false to subtract, x, y, w, h, r, inner, outer}` | areas with holes, rings, combined areas |
+
+Numbers are named `Setting_<name>`; whole numbers become `EditInt`, `decimals` or a non-whole value an `EditFloat`.
+With `after_build: 0` a number is 1 while the job is built and 0 afterwards.
+
+**Regions** are the way to place every search and inspection area. The engineer double-clicks the cell and drags the
+region on the image instead of editing X and Y numbers. The starting shape is stored in the cell, so it appears where
+the part is on the training image. Each region gets a **Show** checkbox next to it and is drawn in the last step while
+the box is ticked. In formulas `{SearchRegion}` is the region cell. Tools with an external-region argument
+(`ExtractHistogram`, `DetectBlobs`, `FindPatMaxRedLine`, `TrainPatMaxRedLine`, `MatchColor`, `TrainMatchColor`,
+`ExtractColor`, `TrainExtractColor`) take it as their 11th argument after placeholder region numbers:
+`FindPatMaxRedLine($A$0,0,0,0,0,0,100,100,0,0,{SearchRegion},{Model},...)`. Other tools take the region's values:
+`GetX({R}),GetY({R}),GetWidth({R}),GetHeight({R}),GetAngle({R})` (and `GetCurve({R})`), with fixture 0,0,0.
+
+A region that must follow the part goes in a **step row** right after its locator, with `fixture` and `fixture_at`:
+
+```json
+{"name": "TabWindow", "label": "Tab window (follows the cap)",
+ "region": {"x": 1300, "y": 900, "w": 200, "h": 120,
+            "fixture": ["GetX({FindCap},0)", "GetY({FindCap},0)", "GetAngle({FindCap},0)"],
+            "fixture_at": [1250, 780, 0]}}
+```
+
+`fixture_at` is where the locator found the part on the training image; the shape is given in image pixels on that
+image.
+
+**Training** a pattern: a `button` setting (`"caption": "Train hinge", "build_trigger": true}`) and the training
+function's Train argument `{TrainHinge}`. The engineer presses the button to retrain on the current image; the build
+presses it once for you (a small switch next to the button is set to 1 while pasting and back to 0 afterwards).
 
 Two settings are added for you:
 
@@ -121,7 +159,19 @@ Two settings are added for you:
 
 Each step has a `title` and `rows`. Each row has `label`, `formula` (or `formulas` for several cells side by side),
 `name`, `note`, `enable` and `timed`. A row with **`"timed": true`** gets its own line in the SPEED panel
-(`Speed_<label>Ms`), so you can see what costs time.
+(`Speed_<label>Ms`), so you can see what costs time. A row with **`region`** instead of a formula places an interactive
+region there (see Regions above), usually right after the locator it follows.
+
+### The application (for the report)
+
+`application` describes the customer's application for the job and application report (PDF): `title`, `subtitle`,
+`prepared_for`, `prepared_by`, `goal`, `summary`, `assessment` (`feasible`, `feasible_with_conditions`,
+`not_feasible`, `in_progress`), `findings` (`[{title, text}]`, three is ideal), `requirements`
+(`{"Product and part": [["Part", "PP caps"], ...], "Operation and integration": [["Line speed", "600 ppm"], ...]}`),
+`proposed_system` (`camera`, `lens`, `light`, `filter`, `working_distance_mm`, `fov_mm`, `mounting`, `io`,
+`communication`), `lighting_notes`, `mounting_notes`, `limits` and `next_steps`. Give it to `import_to_vision_suite`
+or later to `document_job`. Use `optics_calculator` and `camera_reference` for the proposed system and ask the user
+for customer facts instead of guessing them.
 
 ### Tables (one row per part)
 

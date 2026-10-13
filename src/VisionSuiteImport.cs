@@ -29,6 +29,7 @@ namespace IsvsMcp
             public bool Overwrite;
             public string BackupPath;       // where to save the currently open job first (null = no backup)
             public bool DiscardCurrent;     // the user said the open job may be discarded (no backup needed)
+            public Func<string, string> FindJobFile;   // job name -> its .jobx (to tell whether the open job has unsaved changes)
             /// <summary>The block as paste parts (top-left cell → CopyBufferObject). Normally one part: a 6,000-cell,
             /// 930 KB block pastes fine in one go. "WebException: NotFound" on a paste means Vision Suite rejected a
             /// cell's content (bad cell name, unsupported function form), not the size — fix the content.</summary>
@@ -113,11 +114,7 @@ namespace IsvsMcp
             step("Vision Suite ready (Offline). Open job: " + (CurrentJobTitle(main) ?? "?"));
 
             if (plan.BackupPath != null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(plan.BackupPath));
-                SaveJobAs(main, plan.BackupPath, false, step);
-                step("Backed up the job that was open to " + plan.BackupPath);
-            }
+                BackupIfChanged(main, Path.GetDirectoryName(plan.BackupPath), plan.FindJobFile ?? (n => null), step);
 
             bool mayClear = plan.BackupPath != null || plan.DiscardCurrent;
             if (plan.StartBlank)
@@ -366,6 +363,94 @@ namespace IsvsMcp
             throw new ToolException("Timed out waiting for Vision Suite to save " + Path.GetFileName(path) + ".");
         }
 
+        // ------------------------------------------------------------------ backups that are worth keeping
+
+        /// <summary>The job's own name without the connector's suffixes ("Cap__img_0012", "Cap_backup_20261013-0808").</summary>
+        public static string BaseJobName(string title)
+        {
+            var name = (title ?? "").Split('@')[0].Trim('[', ']', ' ');
+            var i = name.IndexOf("_backup_", StringComparison.OrdinalIgnoreCase);
+            if (i > 0) name = name.Substring(0, i);
+            i = name.IndexOf("__", StringComparison.Ordinal);
+            if (i > 0) name = name.Substring(0, i);
+            foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
+            return name.Length == 0 ? "job" : name;
+        }
+
+        /// <summary>
+        /// Keeps a backup of the job open in Vision Suite only when it holds work that exists nowhere else. The open job is
+        /// saved to a temporary file (Save As, so Vision Suite signs it) and compared cell by cell (formulas, enables,
+        /// names, region and control state) with its own file; identical or blank jobs are not kept. Returns the backup
+        /// path, or null. Note: like any Save As, the open document then refers to the saved copy, so callers use this
+        /// only right before they open, create or close a job.
+        /// </summary>
+        public static string BackupIfChanged(AutomationElement main, string backupFolder, Func<string, string> findJobFile, Action<string> step)
+        {
+            var title = CurrentJobTitle(main) ?? "";
+            if (title.Length == 0) return null;
+            var rawName = title.Split('@')[0].Trim();
+            var name = BaseJobName(title);
+            var tmpDir = Path.Combine(Path.GetTempPath(), "isvs-mcp-check");
+            Directory.CreateDirectory(tmpDir);
+            foreach (var old in Directory.GetFiles(tmpDir, "*.jobx")) { try { if (File.GetLastWriteTime(old) < DateTime.Now.AddDays(-1)) File.Delete(old); } catch (Exception) { } }
+            var tmp = Path.Combine(tmpDir, name + "_check_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
+            SaveJobAs(main, tmp, false, s => { });
+            string reason;
+            bool keep = true;
+            string file = rawName.StartsWith("[", StringComparison.Ordinal) ? null : findJobFile(rawName.Trim('[', ']'));
+            try
+            {
+                var now = JobArchive.Load(tmp);
+                if (file != null && File.Exists(file))
+                {
+                    keep = !SameCells(now, JobArchive.Load(file));
+                    reason = keep ? "it has changes not saved in " + Path.GetFileName(file) : "identical to " + Path.GetFileName(file);
+                }
+                else
+                {
+                    keep = !IsBlank(now);
+                    reason = keep ? "never saved to a file" : "a blank job";
+                }
+            }
+            catch (Exception ex) { reason = "could not compare (" + ex.Message + "), kept to be safe"; }
+            if (!keep)
+            {
+                try { File.Delete(tmp); } catch (Exception) { }
+                step("No backup needed: the open job (" + title + ") is " + reason + ".");
+                return null;
+            }
+            Directory.CreateDirectory(backupFolder);
+            var backup = Path.Combine(backupFolder, name + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
+            File.Move(tmp, backup);
+            step("Backed up the open job (" + title + "; " + reason + ") to " + backup);
+            JobFolders.PruneBackups(backupFolder, 5);
+            return backup;
+        }
+
+        private static string CellKey(Cell c)
+        {
+            return c.Address + "\u0001" + c.Expression + "\u0001" + Json.Write(c.Enable) + "\u0001" + c.Name + "\u0001" + Json.Write(c.State);
+        }
+
+        private static bool SameCells(JobArchive a, JobArchive b)
+        {
+            if (a.Sheets.Count != b.Sheets.Count) return false;
+            foreach (var kv in a.Sheets)
+            {
+                Sheet other;
+                if (!b.Sheets.TryGetValue(kv.Key, out other)) return false;
+                var x = new HashSet<string>(kv.Value.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(CellKey));
+                var y = new HashSet<string>(other.Cells.Where(c => c.Expression.Length > 0 || c.Name.Length > 0).Select(CellKey));
+                if (!x.SetEquals(y)) return false;
+            }
+            return true;
+        }
+
+        private static bool IsBlank(JobArchive a)
+        {
+            return a.Sheets.Values.All(s => s.Cells.All(c => c.Address == "A0" || (c.Expression.Length == 0 && c.Name.Length == 0)));
+        }
+
         // ------------------------------------------------------------------ helpers
 
         /// <summary>"JobName@SensorName" from the document tab, e.g. "MyJob@MySensor".</summary>
@@ -388,38 +473,52 @@ namespace IsvsMcp
 
         public static void InvokeMenuItem(AutomationElement main, string menuName, string itemId)
         {
-            var menu = VisionSuiteUi.TopMenu(main, menuName);
-            object p;
-            if (!menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) throw new ToolException("Menu '" + menuName + "' cannot be opened.");
-            ((ExpandCollapsePattern)p).Expand();
-            AutomationElement item = null;
-            WaitFor(3000, () => (item = menu.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, itemId))) != null);
-            if (item == null) { try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { } throw new ToolException("Menu item " + itemId + " not found."); }
-            if (!item.Current.IsEnabled) { try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { } throw new ToolException("Menu item " + item.Current.Name + " is disabled."); }
-            object ip;
-            if (!item.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("Menu item " + item.Current.Name + " cannot be clicked via UI Automation.");
-            ((InvokePattern)ip).Invoke();
+            InvokeMenu(main, menuName, itemId, new PropertyCondition(AutomationElement.AutomationIdProperty, itemId));
         }
 
         /// <summary>Clicks a menu item that has no AutomationId, by its caption.</summary>
         public static void InvokeMenuItemByName(AutomationElement main, string menuName, string itemName)
         {
-            var menu = VisionSuiteUi.TopMenu(main, menuName);
-            object p;
-            if (!menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) throw new ToolException("Menu '" + menuName + "' cannot be opened.");
-            ((ExpandCollapsePattern)p).Expand();
-            AutomationElement item = null;
-            WaitFor(3000, () => (item = menu.FindFirst(TreeScope.Descendants, new AndCondition(
+            InvokeMenu(main, menuName, menuName + " > " + itemName, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                new PropertyCondition(AutomationElement.NameProperty, itemName)))) != null);
-            if (item == null || !item.Current.IsEnabled)
+                new PropertyCondition(AutomationElement.NameProperty, itemName)));
+        }
+
+        /// <summary>
+        /// Opens a top-level menu and clicks an item. Vision Suite builds its menus lazily and greys items out for a
+        /// moment while the job runs or saves, so this brings the window forward and retries (three tries, about 15 s)
+        /// before reporting the item as missing or disabled.
+        /// </summary>
+        private static void InvokeMenu(AutomationElement main, string menuName, string what, Condition itemCondition)
+        {
+            string problem = null;
+            for (int attempt = 1; attempt <= 3; attempt++)
             {
-                try { ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { }
-                throw new ToolException("Menu item " + menuName + " > " + itemName + (item == null ? " not found." : " is disabled."));
+                VisionSuiteUi.BringToFront(main);
+                AutomationElement menu;
+                try { menu = VisionSuiteUi.TopMenu(main, menuName); }
+                catch (ToolException ex) { problem = ex.Message; Thread.Sleep(800); continue; }
+                object p;
+                if (!menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) { problem = "Menu '" + menuName + "' cannot be opened."; Thread.Sleep(800); continue; }
+                var ec = (ExpandCollapsePattern)p;
+                try { ec.Expand(); } catch (InvalidOperationException) { }
+                AutomationElement item = null;
+                WaitFor(4000, () =>
+                {
+                    try { item = menu.FindFirst(TreeScope.Descendants, itemCondition); return item != null && item.Current.IsEnabled; }
+                    catch (ElementNotAvailableException) { item = null; return false; }
+                });
+                object ip;
+                if (item != null && item.Current.IsEnabled && item.TryGetCurrentPattern(InvokePattern.Pattern, out ip))
+                {
+                    ((InvokePattern)ip).Invoke();
+                    return;
+                }
+                problem = "Menu item " + what + (item == null ? " not found." : !item.Current.IsEnabled ? " is disabled." : " cannot be clicked via UI Automation.");
+                try { ec.Collapse(); } catch (Exception) { }
+                Thread.Sleep(1000 * attempt);
             }
-            object ip;
-            if (!item.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("Menu item " + itemName + " cannot be clicked via UI Automation.");
-            ((InvokePattern)ip).Invoke();
+            throw new ToolException(problem + " (tried 3 times; check for a message or a busy indicator in Vision Suite)");
         }
 
         private static void SetFileName(AutomationElement fileDialog, string path)
@@ -579,6 +678,68 @@ namespace IsvsMcp
                 if (same >= 2) return true;
             }
             return changed;
+        }
+
+        /// <summary>
+        /// Loads every image in a folder into the Record/Playback filmstrip with its open-folder button - the way an
+        /// engineer plays test images back in Vision Suite (Play, Loop, Next). Returns the frame labels afterwards.
+        /// </summary>
+        public static List<string> LoadFilmstripFolder(AutomationElement main, string folder, Action<string> step)
+        {
+            var panel = VisionSuiteUi.Locate(main, "FilmstripPanel", required: false);
+            if (panel == null) throw new ToolException("The Record/Playback panel is not shown in Vision Suite (open it from the View menu), so the filmstrip cannot be loaded.");
+            var button = panel.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FilmstripActionsControl_OpenDirectory"));
+            object ip;
+            if (button == null || !button.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("The Record/Playback open-folder button was not found.");
+            var framesBefore = FrameNames(main);
+            var before = Handles();
+            VisionSuiteUi.BringToFront(main);
+            ((InvokePattern)ip).Invoke();
+            var dlg = WaitNewDialog(before, 15000);
+            if (dlg == null) throw new ToolException("Vision Suite did not show the Record/Playback folder dialog.");
+            // The modern folder picker has a "Folder:" box and a "Select Folder" button; the classic one may have a path box too.
+            AutomationElement edit = null;
+            foreach (AutomationElement e in dlg.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)))
+            {
+                string id, name;
+                try { id = e.Current.AutomationId; name = e.Current.Name ?? ""; } catch (ElementNotAvailableException) { continue; }
+                if (id == "1152" || id == "1148" || id == "1001" || id == "14148" || name.StartsWith("Folder", StringComparison.OrdinalIgnoreCase) || name.StartsWith("File name", StringComparison.OrdinalIgnoreCase)) { edit = e; break; }
+            }
+            object vp;
+            if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out vp))
+            {
+                VisionSuiteUi.Cancel(dlg);
+                throw new ToolException("The Record/Playback folder dialog has no path box to fill in. Load the folder by hand (Record/Playback > open folder): " + folder);
+            }
+            ((ValuePattern)vp).SetValue(folder);
+            Thread.Sleep(250);
+            if (!VisionSuiteUi.PressButton(dlg, "Select Folder", "OK", "Open"))
+            {
+                VisionSuiteUi.Cancel(dlg);
+                throw new ToolException("No Select Folder / OK button in the Record/Playback folder dialog.");
+            }
+            step("Loading " + folder + " into the Record/Playback filmstrip");
+            var sw = Stopwatch.StartNew();
+            List<string> frames = framesBefore;
+            while (sw.ElapsedMilliseconds < 45000)
+            {
+                Thread.Sleep(700);
+                VisionSuiteUi.ForgetElements();
+                var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => { try { return !before.Contains(x.Current.NativeWindowHandle) && !IsProgress(x); } catch (ElementNotAvailableException) { return false; } });
+                if (d != null)
+                {
+                    string text;
+                    try { text = (d.Current.Name ?? "") + ": " + VisionSuiteUi.DialogText(d); } catch (ElementNotAvailableException) { continue; }
+                    if (VisionSuiteUi.FindButton(d, "Select Folder") != null) continue;   // the picker is still closing
+                    PressSafest(d);
+                    throw new ToolException("Vision Suite said while loading the filmstrip: " + text);
+                }
+                try { frames = FrameNames(main); } catch (Exception) { continue; }
+                if (frames.Count > 0 && !frames.SequenceEqual(framesBefore) && sw.ElapsedMilliseconds > 2000) break;
+            }
+            if (frames.Count == 0) throw new ToolException("The filmstrip is still empty after loading " + folder + ".");
+            step("Filmstrip: " + frames.Count + " frame(s) (" + frames.First() + " .. " + frames.Last() + ")");
+            return frames;
         }
 
         /// <summary>Labels of the frames in the Record/Playback filmstrip, in order.</summary>

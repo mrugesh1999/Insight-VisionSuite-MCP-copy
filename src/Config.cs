@@ -23,6 +23,21 @@ namespace IsvsMcp
         public string ConfigPath;
         /// <summary>Quick-start choices remembered between conversations (camera model, job, images, account folder).</summary>
         public string DefaultModel, DefaultJob, DefaultImages, DefaultProject;
+        /// <summary>The folder Claude made for the job it is building (&lt;project&gt;\&lt;Name&gt;-Claude-&lt;MMdd-HHmm&gt;), if any.</summary>
+        public string JobFolder;
+        /// <summary>Project folders and camera models used before, newest first: offered as one-click suggestions,
+        /// never chosen automatically.</summary>
+        public List<string> RecentProjects = new List<string>(), RecentModels = new List<string>();
+        /// <summary>Folders of manuals, datasheets and catalogues for the reference library (default: "Helpful Resources" in Documents).</summary>
+        public List<string> ReferenceFolders = new List<string>();
+
+        public static void PushRecent(List<string> list, string value, int max)
+        {
+            if (string.IsNullOrEmpty(value)) return;
+            list.RemoveAll(x => string.Equals(x, value, StringComparison.OrdinalIgnoreCase));
+            list.Insert(0, value);
+            while (list.Count > max) list.RemoveAt(list.Count - 1);
+        }
 
         public static string DefaultConfigPath
         {
@@ -68,7 +83,11 @@ namespace IsvsMcp
                             cfg.DefaultJob = d.Str("jobFile");
                             cfg.DefaultImages = d.Str("imageFolder");
                             cfg.DefaultProject = d.Str("projectFolder") ?? d.Str("accountFolder");
+                            cfg.JobFolder = d.Str("jobFolder");
                         }
+                        foreach (var x in o.Arr("recentProjects") ?? new List<object>()) PushRecentEnd(cfg.RecentProjects, Json.AsString(x));
+                        foreach (var x in o.Arr("recentModels") ?? new List<object>()) PushRecentEnd(cfg.RecentModels, Json.AsString(x));
+                        foreach (var x in o.Arr("referenceFolders") ?? new List<object>()) PushRecentEnd(cfg.ReferenceFolders, Environment.ExpandEnvironmentVariables(Json.AsString(x) ?? ""));
                     }
                 }
                 catch (Exception ex)
@@ -91,6 +110,11 @@ namespace IsvsMcp
                 .Select(g => g.First())
                 .ToList();
             return cfg;
+        }
+
+        private static void PushRecentEnd(List<string> list, string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !list.Contains(value, StringComparer.OrdinalIgnoreCase)) list.Add(value);
         }
 
         /// <summary>Looks for an "Accounts" folder in Documents (OneDrive or local) plus the
@@ -135,7 +159,11 @@ namespace IsvsMcp
             if (!string.IsNullOrEmpty(DefaultJob)) d["jobFile"] = DefaultJob;
             if (!string.IsNullOrEmpty(DefaultImages)) d["imageFolder"] = DefaultImages;
             if (!string.IsNullOrEmpty(DefaultProject)) d["projectFolder"] = DefaultProject;
+            if (!string.IsNullOrEmpty(JobFolder)) d["jobFolder"] = JobFolder;
             if (d.Count > 0) o["defaults"] = d;
+            if (RecentProjects.Count > 0) o["recentProjects"] = RecentProjects.Cast<object>().ToList();
+            if (RecentModels.Count > 0) o["recentModels"] = RecentModels.Cast<object>().ToList();
+            if (ReferenceFolders.Count > 0) o["referenceFolders"] = ReferenceFolders.Cast<object>().ToList();
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(ConfigPath));
             File.WriteAllText(ConfigPath, Json.Write(o, true), new UTF8Encoding(false));
         }

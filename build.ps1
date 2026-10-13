@@ -40,7 +40,10 @@ $src = Get-ChildItem (Join-Path $here 'src') -Filter *.cs | ForEach-Object { $_.
 $resources = @()
 $resources += Get-ChildItem (Join-Path $here 'docs') -Filter *.md | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.docs.$($_.Name)" }
 $resources += Get-ChildItem (Join-Path $here 'ui') -Filter *.html | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.ui.$($_.Name)" }
-$resources += Get-ChildItem (Join-Path $here 'ui/assets') -File | Where-Object { $_.Extension -in '.css', '.png', '.woff2' } | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.assets.$($_.Name)" }
+$resources += Get-ChildItem (Join-Path $here 'ui/assets') -File | Where-Object { $_.Extension -in '.css', '.png', '.svg' } | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.assets.$($_.Name)" }
+# The reference library: curated cards and camera / lens / light data.
+$resources += Get-ChildItem (Join-Path $here 'docs/reference') -Filter *.md -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.reference.$($_.Name)" }
+$resources += Get-ChildItem (Join-Path $here 'docs/reference/data') -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.refdata.$($_.Name)" }
 
 $cscArgs = @(
     '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/utf8output',

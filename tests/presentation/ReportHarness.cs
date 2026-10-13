@@ -68,12 +68,20 @@ public static class ReportHarness
             "Design preview with synthetic data and illustrative timings.\n\nInspect a tray of 24 rings. Reject the tray if a ring is missing or its rim has a gap.",
             "- Adjust inspection settings in Vision Suite.\n- Re-run all test images after changing lighting or camera position.\n- Keep the report package with the job.",
             runs, f => f == "FindPatterns" ? "Locate trained ring patterns in the inspection image." : "Standard In-Sight spreadsheet function.",
-            "Demo-Ring-Check.design.json", null, null);
+            "Demo-Ring-Check.design.json", null, null,
+            (JsonObject)Json.Parse("{\"title\":\"Ring integrity inspection\",\"subtitle\":\"Demo ring check\",\"prepared_for\":\"Synthetic demo (no customer data)\"," +
+                "\"goal\":\"Reject a tray when any of its 24 rings is missing or has a gap in the rim.\",\"assessment\":\"feasible\"," +
+                "\"findings\":[{\"title\":\"Gaps read by brightness\",\"text\":\"Eight slices around each ring compare the dimmest with the brightest; a gap drops below 40 %.\"}," +
+                "{\"title\":\"Whole tray, one camera\",\"text\":\"A 12 MP sensor covers all 24 rings at about 0.08 mm per pixel.\"},{\"title\":\"Inside 50 ms\",\"text\":\"Illustrative timings stay under the 50 ms budget.\"}]," +
+                "\"requirements\":{\"Product and part\":[[\"Part\",\"Rings, 24 per tray\"],[\"Defect\",\"Gap in the rim\"]],\"Operation and integration\":[[\"Budget\",\"50 ms per tray\"],[\"Output\",\"Pass bit to the PLC\"]]}," +
+                "\"proposed_system\":{\"camera\":\"IS3812M\",\"lens\":\"16 mm C-mount\",\"light\":\"red ring light\",\"working_distance_mm\":400}," +
+                "\"next_steps\":[\"Confirm the light position on the machine\",\"Run the held-back test images\"]}"),
+            new JobDocument.ReportCamera { Model = "IS3812M", Family = "In-Sight 3800", Width = 4096, Height = 3000, PixelUm = 3.45, SensorW = 14.13, SensorH = 10.35 });
         var html = File.ReadAllText(path);
-        Require(html.Contains("data:image/png;base64,"), "Brand assets not embedded");
-        Require(html.Contains("font/woff2;base64,"), "Font not embedded");
+        Require(html.Contains("<svg") && html.Contains("aria-label=\"Cognex\""), "Cognex wordmark not embedded");
+        Require(!html.Contains("https://"), "Report must not load anything from the network");
         Require(html.Contains("48 ms") && html.Contains("45 ms"), "Timing summary incorrect");
-        Require(html.Contains("<thead>") && html.Contains("<details"), "Report structure missing");
+        Require(html.Contains("<thead>") && html.Contains("class=\"slide cover\"") && html.Contains("Assessment"), "Report structure missing");
         var incomplete = new List<JobDocument.ImageRun> { Run("<img src=x onerror=alert(1)>", null, null, "", ""), Run("known", "1", "42", "24", "0") };
         var edge = Path.Combine(dest, "edge-report.html");
         JobDocument.Write(fixture, "<script>bad</script>", edge, "<script>bad</script>", "A & B", "", incomplete, f => "<unsafe>", null, null, null);

@@ -6,99 +6,127 @@ const http = require('node:http');
 const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const artifacts = path.join(root, 'artifacts/presentation');
-const quick = fs.readFileSync(path.join(root, 'ui/quick-start.html'), 'utf8');
-const sample = new Function('return ' + quick.match(/var SAMPLE = (\{[\s\S]*?\});\s*function demo/)[1])();
 const report = fs.readFileSync(path.join(artifacts, 'demo-report.html'), 'utf8');
-const initial = structuredClone(sample.structuredContent);
-initial.ready = false; initial.choices.projectFolder = null;
-const host = `<!doctype html><html><head><style>body{margin:0}iframe{border:0;width:100%;height:1300px}</style></head><body><iframe title="MCP widget" src="/ui/quick-start.html"></iframe><script>
-window.calls=[];window.state=${JSON.stringify(initial)};window.report=${JSON.stringify(report).replace(/</g,'\\u003c')};window.failNext=false;
+// a fresh Quick Start: everything installed, nothing chosen yet, Vision Suite not running
+const fresh = {
+  ready: false, installed: true, panelId: 1,
+  install: { visionSuite: { ok: true, version: '3.1.0.0' }, editor: { ok: true, version: '26.2.0' }, emulator: { ok: true, version: '26.2.0' }, newest: '26.2.0', wanted: '26.2.0' },
+  running: { visionSuite: 'stopped', emulator: null, spreadsheet: { connected: false } },
+  edgeAiKey: { present: false },
+  choices: { emulatorModel: null, emulatorVersion: '26.2.0', projectFolder: null, newJob: true },
+  suggested: { recentProjects: [{ path: 'C:/Demo/Project', label: 'Project' }], recentModels: ['IS3905M'], matchingModels: [] },
+  models: ['IS2802M', 'IS3812M', 'IS3905M', 'IS8905M'],
+  modelInfo: { IS3905M: { width: 2448, height: 2048, mp: 5 }, IS3812M: { width: 4096, height: 3000, mp: 12.3 } },
+  checks: [{ id: 'job', state: 'ok' }, { id: 'images', state: 'ok' }],
+  session: { rev: 1, latestPanel: 1, started: false, events: [] }
+};
+const host = `<!doctype html><html><head><style>body{margin:0}iframe{border:0;width:100%;height:1400px}</style></head><body><iframe title="MCP widget" src="/ui/quick-start.html"></iframe><script>
+window.calls=[];window.state=${JSON.stringify(fresh)};window.report=${JSON.stringify(report).replace(/</g, '\\u003c')};window.failNext=false;window.latestPanel=1;
 const frame=document.querySelector('iframe');
 function send(method,params){frame.contentWindow.postMessage({jsonrpc:'2.0',method,params},'*')};window.send=send;
 addEventListener('message',async e=>{const m=e.data;if(!m||!m.method)return;window.calls.push(m);if(m.id===undefined)return;
 let result={};
 if(m.method==='ui/initialize'){result={hostContext:{theme:'light',availableDisplayModes:['inline','fullscreen']}};setTimeout(()=>send('ui/notifications/tool-result',{structuredContent:window.state}),20)}
 if(m.method==='tools/call'){
- const a=m.params.arguments;
- if(window.failNext){window.failNext=false;result={isError:true,content:[{type:'text',text:'Test error: connection unavailable'}]}}
- else if(m.params.name==='quick_start'){
-  if(a.project_folder)window.state.choices.projectFolder=a.project_folder;
-  if(a.emulator_model)window.state.choices.emulatorModel=a.emulator_model;
-  if(a.action==='ready'){await new Promise(r=>setTimeout(r,80));window.state.ready=true}
-  result={structuredContent:window.state};
- } else if(m.params.name==='browse_folders')result={structuredContent:{path:a.path||'C:/Demo',parent:'C:/',folders:[{name:'Demo project',path:'C:/Demo/Project',jobs:1,images:4}],here:{jobs:1,images:4}}};
- else if(m.params.name==='job_report_view')result={structuredContent:{job:'demo',title:'Ring integrity inspection',report:'demo.html',folder:'demo',zip:'demo.zip',html:window.report}};
- else if(m.params.name==='document_job')result={structuredContent:{task:{id:'report-task',running:true,step:'Rendering',seconds:1}}};
- else if(m.params.name==='wait_for_task')result={structuredContent:{job:'demo'}};
+ const a=m.params.arguments, n=m.params.name;
+ if(window.failNext){window.failNext=false;result={isError:true,content:[{type:'text',text:'STOPPED: Test error: connection unavailable'}]}}
+ else if(n==='workspace_setup'){
+  const s=window.state;
+  if(a.emulator_model)s.choices.emulatorModel=a.emulator_model;
+  if(a.project_folder){s.choices.projectFolder=a.project_folder;s.choices.projectLabel='Accounts/Project';s.jobs=[];s.imageFolders=[{path:'C:/Demo/Project/images',label:'images',count:4}];s.images={count:4,width:2448,height:2048};s.suggested.matchingModels=['IS3905M','IS8905M']}
+  if(a.action==='ready'){await new Promise(r=>setTimeout(r,80));s.ready=true;s.running={visionSuite:'running',emulator:{model:s.choices.emulatorModel,version:'26.2.0',matches:true},spreadsheet:{connected:true,job:'[Unsaved Job]@PC',runMode:'Offline'}}}
+  if(a.action==='start'){s.session.started=true}
+  result={structuredContent:s};
+ } else if(n==='session_status')result={structuredContent:Object.assign({},window.state.session,{rev:window.state.session.rev+(window.latestPanel>1?1:0),latestPanel:window.latestPanel})};
+ else if(n==='browse_folders')result={structuredContent:{path:a.path||'C:/Demo',display:a.path?'Accounts/Project':'Accounts',parent:'C:/',folders:a.path?[]:[{name:'Project',path:'C:/Demo/Project',jobs:0,images:4}],here:{jobs:0,images:4}}};
+ else if(n==='job_report_view')result={structuredContent:{job:'demo',title:'Ring integrity inspection',report:'demo.pdf',pdf:'demo.pdf',folder:'demo',zip:'demo.zip',html:window.report}};
+ else if(n==='document_job')result={structuredContent:{task:{id:'report-task',running:true,step:'Rendering',seconds:1}}};
+ else if(n==='wait_for_task')result={structuredContent:{job:'demo'}};
 }
 frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},'*');});
 <\/script></body></html>`;
-const server = http.createServer((req,res)=>{
- const target = decodeURIComponent(req.url.split('?')[0]);
- if(target==='/host'){res.setHeader('Content-Type','text/html');res.end(host);return;}
- const file=path.resolve(root,'.'+target);
- if(!file.startsWith(root+path.sep)){res.writeHead(403);res.end();return;}
- try{res.setHeader('Content-Type',file.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(file));}catch{res.writeHead(404);res.end();}
+const server = http.createServer((req, res) => {
+  const target = decodeURIComponent(req.url.split('?')[0]);
+  if (target === '/host') { res.setHeader('Content-Type', 'text/html'); res.end(host); return; }
+  const file = path.resolve(root, '.' + target);
+  if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+  try { res.setHeader('Content-Type', file.endsWith('.html') ? 'text/html' : 'application/octet-stream'); res.end(fs.readFileSync(file)); } catch { res.writeHead(404); res.end(); }
 });
-(async()=>{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true});
- try{
- const page=await browser.newPage({viewport:{width:760,height:1000}});const errors=[];const external=[];
- page.on('pageerror',e=>errors.push(e.message));
- page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))external.push(r.url());});
- await page.goto(origin+'/host');const f=page.frameLocator('iframe');
- await f.locator('#continue').filter({hasText:'Choose project folder'}).waitFor();
- assert.equal(await f.locator('button.primary:visible').count(),1);
- await f.locator('#continue').click();await f.locator('#useFolder:enabled').waitFor();
- assert.equal(await f.locator('button.primary:visible').count(),1);
- await f.locator('.folder-button').focus();await page.keyboard.press('Enter');
- await f.locator('#where').filter({hasText:'Project'}).waitFor();
- await f.locator('#useFolder').click();await f.locator('#continue').filter({hasText:'Prepare workspace'}).waitFor();
- await f.locator('#continue').click();await f.locator('#continue').filter({hasText:'Start working'}).waitFor();
- assert.equal(await f.locator('button.primary:visible').count(),1);
- await f.locator('#continue').click();await f.locator('#status').filter({hasText:'Continue in the chat'}).waitFor();
- const calls=await page.evaluate(()=>calls);
- assert.equal(calls.filter(c=>c.method==='tools/call'&&c.params.name==='quick_start'&&c.params.arguments.action==='ready').length,1);
- assert.equal(calls.filter(c=>c.method==='ui/message').length,1);
- await page.evaluate(()=>{state.ready=false;state.checks=[{label:'Vision Suite unavailable',state:'fail',fix:'Start Vision Suite and check again.'}];send('ui/notifications/tool-result',{structuredContent:state});});
- await f.locator('#checkPanel[open]').waitFor();assert.match(await f.locator('#checks').innerText(),/Start Vision Suite/);
- await page.evaluate(()=>{failNext=true});await f.locator('#continue').click();await f.locator('#logPanel[open]').waitFor();
- assert.match(await f.locator('#log').innerText(),/Test error/);assert.equal(await f.locator('#continue').isEnabled(),true);
- // Reuse the bridge to load the actual generated report, refresh through a task, and surface open errors.
- await page.evaluate(()=>document.querySelector('iframe').src='/ui/job-report.html');
- await f.locator('#title').waitFor();await page.evaluate(()=>send('ui/notifications/tool-result',{structuredContent:{job:'demo'}}));
- await f.locator('#frame .report-cover').waitFor();await f.locator('#open:enabled').waitFor();
- assert.equal(await f.locator('.result-chip.pass').count(),2);
- await f.locator('#more summary').click();await f.locator('#refresh').click();await f.locator('#open:enabled').waitFor();
- await page.waitForFunction(()=>calls.some(c=>c.params&&c.params.name==='wait_for_task'));
- await page.evaluate(()=>{failNext=true});await f.locator('#open').click();await f.locator('#msg.err').waitFor();
- assert.match(await f.locator('#msg').innerText(),/Test error/);
- // Viewport and offline asset coverage for both presentation surfaces.
- for(const width of [320,390,760,1280]){
-  await page.setViewportSize({width,height:1000});
-  for(const file of ['/ui/quick-start.html#screenshot','/artifacts/presentation/demo-report.html']){
-   await page.goto(origin+file);await page.evaluate(()=>document.fonts.ready);
-   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page overflow at '+width+' '+file);
-   assert.ok(await page.evaluate(()=>Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)),'Missing image');
-   if(file.includes('quick')){await page.evaluate(()=>document.documentElement.dataset.theme='dark');assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(22, 23, 25)');}
-  }
- }
- // Technical disclosures must print in full and restore their collapsed state.
- await page.evaluate(()=>dispatchEvent(new Event('beforeprint')));assert.equal(await page.locator('details:not([open])').count(),0);
- await page.evaluate(()=>dispatchEvent(new Event('afterprint')));
- assert.equal(await page.locator('details[open]').count(),0);
- await page.pdf({path:path.join(artifacts,'report-print.pdf'),format:'A4',printBackground:true});
- assert.equal(await page.locator('details[open]').count(),0);
- // Captures are generated from real HTML, never drawn mock screenshots.
- fs.mkdirSync(path.join(root,'docs/images'),{recursive:true});
- await page.setViewportSize({width:760,height:1000});await page.goto(origin+'/ui/quick-start.html#screenshot');await page.evaluate(()=>document.fonts.ready);
- await page.locator('.shell').screenshot({path:path.join(root,'docs/images/quick-start-panel.png')});
- await page.setViewportSize({width:390,height:1000});await page.locator('.shell').screenshot({path:path.join(root,'docs/images/quick-start-mobile.png')});
- await page.setViewportSize({width:1120,height:1020});await page.goto(origin+'/artifacts/presentation/demo-report.html');await page.evaluate(()=>document.fonts.ready);
- await page.screenshot({path:path.join(root,'docs/images/job-report.png')});
- await page.screenshot({path:path.join(artifacts,'report-full.png'),fullPage:true});
- assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
- console.log('Widgets: one-path setup, keyboard folders, busy/action dispatch, errors, report task refresh, 4 widths, dark mode, print and offline assets passed.');
- } finally {await browser.close();server.close();}
-})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ headless: true, channel: process.env.PW_CHANNEL || undefined });
+  try {
+    const page = await browser.newPage({ viewport: { width: 760, height: 1000 } }); const errors = []; const external = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('request', r => { if (!r.url().startsWith(origin) && !r.url().startsWith('data:')) external.push(r.url()); });
+    await page.goto(origin + '/host'); const f = page.frameLocator('iframe');
+    // 1 Check: starts on step 1, nothing preselected
+    await f.locator('#s-check[aria-current="step"]').waitFor();
+    await f.locator('#primary:enabled').filter({ hasText: 'Continue' }).waitFor();
+    assert.equal(await f.locator('.btn.primary:visible').count(), 1);
+    await f.locator('#primary').click();
+    // 2 Choose: Continue stays disabled until camera and project are chosen
+    await f.locator('#p-choose:visible').waitFor();
+    assert.equal(await f.locator('#primary').isEnabled(), false);
+    await f.locator('#model').selectOption('IS3905M');
+    await f.locator('#modelInfo').filter({ hasText: '2448 x 2048' }).waitFor();
+    await f.locator('.folder').first().focus(); await page.keyboard.press('Enter');
+    await f.locator('#where').filter({ hasText: 'Project' }).waitFor();
+    await f.locator('#useFolder:enabled').click();
+    await f.locator('#selected:visible').waitFor();
+    await f.locator('#primary:enabled').click();
+    // 3 Prepare: one batch action, then the Ready page
+    await f.locator('#primary').filter({ hasText: 'Prepare workspace' }).waitFor();
+    await f.locator('#primary').click();
+    await f.locator('#p-ready:visible').waitFor();
+    assert.match(await f.locator('#recap').innerText(), /IS3905M/);
+    // 4 Ready: the setup goes to the chat once
+    await f.locator('#primary').filter({ hasText: 'Start in chat' }).click();
+    await f.locator('#primary').filter({ hasText: 'Sent to the chat' }).waitFor();
+    let calls = await page.evaluate(() => calls);
+    assert.equal(calls.filter(c => c.method === 'tools/call' && c.params.name === 'workspace_setup' && c.params.arguments.action === 'ready').length, 1);
+    assert.equal(calls.filter(c => c.method === 'ui/message').length, 1);
+    assert.ok(calls.some(c => c.method === 'ui/notifications/size-changed'), 'The panel reports its size');
+    // errors stay visible in the action bar
+    await f.locator('#s-choose').click(); await f.locator('#p-choose:visible').waitFor();
+    await page.evaluate(() => { failNext = true }); await f.locator('#model').selectOption('IS3812M');
+    await f.locator('#status.error').filter({ hasText: 'Test error' }).waitFor();
+    // a newer Quick Start panel shrinks this one to one line
+    await page.evaluate(() => { latestPanel = 2 });
+    await f.locator('#compact:visible').waitFor({ timeout: 20000 });
+    // the job report panel: actual generated report, refresh through a task, open errors
+    await page.evaluate(() => document.querySelector('iframe').src = '/ui/job-report.html');
+    await f.locator('#title').waitFor(); await page.evaluate(() => send('ui/notifications/tool-result', { structuredContent: { job: 'demo' } }));
+    await f.locator('#frame').locator('.slide.cover').waitFor(); await f.locator('#open:enabled').waitFor();
+    assert.equal(await f.locator('#frame').locator('.chip.ok').count(), 2);
+    await f.locator('#refresh').click(); await f.locator('#open:enabled').waitFor();
+    await page.waitForFunction(() => calls.some(c => c.params && c.params.name === 'wait_for_task'));
+    await page.evaluate(() => { failNext = true }); await f.locator('#open').click(); await f.locator('#msg.err').waitFor();
+    assert.match(await f.locator('#msg').innerText(), /Test error/);
+    // widths, dark mode and offline assets for every surface
+    for (const width of [320, 390, 760, 1280]) {
+      await page.setViewportSize({ width, height: 1000 });
+      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/image-walkthrough.html', '/artifacts/presentation/demo-report.html']) {
+        await page.goto(origin + file);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflow at ' + width + ' ' + file);
+        assert.ok(await page.evaluate(() => Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)), 'Missing image');
+        if (file.includes('/ui/')) { await page.evaluate(() => document.documentElement.dataset.theme = 'dark'); assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(18, 18, 18)'); }
+      }
+    }
+    // the report prints as 16:9 pages
+    await page.goto(origin + '/artifacts/presentation/demo-report.html');
+    await page.pdf({ path: path.join(artifacts, 'report-print.pdf'), preferCSSPageSize: true, printBackground: true });
+    // captures come from the real HTML, never drawn mock screenshots
+    fs.mkdirSync(path.join(root, 'docs/images'), { recursive: true });
+    await page.setViewportSize({ width: 760, height: 1000 }); await page.goto(origin + '/ui/quick-start.html#screenshot');
+    await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/quick-start-panel.png') });
+    await page.setViewportSize({ width: 390, height: 1000 }); await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/quick-start-mobile.png') });
+    await page.setViewportSize({ width: 760, height: 1000 }); await page.goto(origin + '/ui/image-walkthrough.html'); await page.waitForTimeout(300);
+    await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/image-walkthrough.png') });
+    await page.setViewportSize({ width: 1120, height: 700 }); await page.goto(origin + '/artifacts/presentation/demo-report.html');
+    await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
+    await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
+    assert.deepEqual(errors, []); assert.deepEqual(external, []);
+    console.log('Widgets: four-step setup, in-panel folders, prepare and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
+  } finally { await browser.close(); server.close(); }
+})().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

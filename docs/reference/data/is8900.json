@@ -1,0 +1,905 @@
+{
+  "id": "is8900",
+  "family": "In-Sight 8900",
+  "sources": [
+    {
+      "file": "IS8900/Datasheet_IS8900_01-2025.pdf",
+      "title": "In-Sight 8900 Series datasheet (Lit. No. IS8900DS-EN-02-2025)",
+      "date": "2025-02"
+    },
+    {
+      "file": "IS8900/IS8900_Reference_Manual.pdf",
+      "title": "In-Sight 8900 Series Reference Manual",
+      "date": "2025-05-08"
+    },
+    {
+      "file": "https://docs.cognex.com/isvs_2620/web/EN/is8900-manual/",
+      "title": "In-Sight 8900 Series Reference Manual (online, In-Sight 26.2, revision 26.2.0.11)",
+      "date": "2026-08-17"
+    },
+    {
+      "file": "https://www.cognex.com/en/products/2d-machine-vision-systems/in-sight-8900",
+      "title": "In-Sight 8900 product page",
+      "date": "viewed 2026-10-13"
+    },
+    {
+      "file": "In-Sight Emulator 26.2.0/Cognex.InSight.Liger.Emulator.dll",
+      "title": "Emulator model table (model codes and image sizes)",
+      "date": "26.2.0"
+    }
+  ],
+  "models": [
+    {
+      "model": "IS8900M",
+      "name": "In-Sight 8900M",
+      "family": "In-Sight 8900",
+      "color": false,
+      "resolution": [
+        800,
+        600
+      ],
+      "megapixels": 0.5,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        2.19,
+        1.64
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 142,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        800,
+        600
+      ],
+      "notes": "Catalogue label SVGA (0.5 MP). CMOS, 2.7 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 8-bit mono. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8900MX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8900C",
+      "name": "In-Sight 8900C",
+      "family": "In-Sight 8900",
+      "color": true,
+      "resolution": [
+        800,
+        600
+      ],
+      "megapixels": 0.5,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        2.19,
+        1.64
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 100,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        800,
+        600
+      ],
+      "notes": "Catalogue label SVGA (0.5 MP). CMOS, 2.7 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 24-bit colour. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8900CX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8902M",
+      "name": "In-Sight 8902M",
+      "family": "In-Sight 8900",
+      "color": false,
+      "resolution": [
+        1920,
+        1200
+      ],
+      "megapixels": 2.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        5.26,
+        3.29
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 86,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        1920,
+        1200
+      ],
+      "notes": "Catalogue label 2 MP. CMOS, 6.2 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 8-bit mono. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8902MX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8902C",
+      "name": "In-Sight 8902C",
+      "family": "In-Sight 8900",
+      "color": true,
+      "resolution": [
+        1920,
+        1200
+      ],
+      "megapixels": 2.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        5.26,
+        3.29
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 49,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        1920,
+        1200
+      ],
+      "notes": "Catalogue label 2 MP. CMOS, 6.2 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 24-bit colour. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8902CX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8905M",
+      "name": "In-Sight 8905M",
+      "family": "In-Sight 8900",
+      "color": false,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        6.71,
+        5.61
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 47,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "Catalogue label 5 MP. CMOS, 8.8 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 8-bit mono. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8905MX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8905C",
+      "name": "In-Sight 8905C",
+      "family": "In-Sight 8900",
+      "color": true,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        6.71,
+        5.61
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 29,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "Catalogue label 5 MP. CMOS, 8.8 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 24-bit colour. Lenses: Moritex UR series or HSLL-HR 16/25/35 mm. Part numbers IS8905CX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8912M",
+      "name": "In-Sight 8912M",
+      "family": "In-Sight 8900",
+      "color": false,
+      "resolution": [
+        4096,
+        3000
+      ],
+      "megapixels": 12.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        11.22,
+        8.22
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 21,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        4096,
+        3000
+      ],
+      "notes": "Catalogue label 12 MP. CMOS, 14 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 8-bit mono. Lenses: Moritex SR series or HSLL-HR 16/25/35 mm. Part numbers IS8912MX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "IS8912C",
+      "name": "In-Sight 8912C",
+      "family": "In-Sight 8900",
+      "color": true,
+      "resolution": [
+        4096,
+        3000
+      ],
+      "megapixels": 12.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        11.22,
+        8.22
+      ],
+      "optical_format": null,
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 10,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (-02 part numbers)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        4096,
+        3000
+      ],
+      "notes": "Catalogue label 12 MP. CMOS, 14 mm sensor diagonal (optical format not stated). Exposure 29.1-200,000 us. 24-bit colour. Lenses: Moritex SR series or HSLL-HR 16/25/35 mm. Part numbers IS8912CX-01 (C-mount only) / -02 (HSLL adapter), -SA = all tools incl. Edge AI (edge learning), -SR = rule-based only. 4 GB memory, 7.5 GB job memory. No integrated light; 1 input, 2 outputs; 1 Ethernet port with PoE Class 3. sensor_mm computed from resolution x pixel size."
+    }
+  ],
+  "lenses": [
+    {
+      "part": "ML-M0625UR",
+      "focal_mm": 6,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M0822UR",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M1218UR",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M1616UR",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M2516UR",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M3520UR",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-M5025UR",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "CLN-C16F65-HSLL-HR",
+      "focal_mm": 16,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 150,
+      "max_wd_mm": 1000,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905",
+        "IS8912"
+      ],
+      "notes": "Needs an -02 (HSLL adapter) unit. WD range = HSLL min/max focus distance used in the datasheet FOV diagrams."
+    },
+    {
+      "part": "CLN-C25F65-HSLL-HR",
+      "focal_mm": 25,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 300,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905",
+        "IS8912"
+      ],
+      "notes": "Needs an -02 (HSLL adapter) unit. WD range = HSLL min/max focus distance used in the datasheet FOV diagrams."
+    },
+    {
+      "part": "CLN-C35F06-HSLL-HR",
+      "focal_mm": 35,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 500,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS8900",
+        "IS8902",
+        "IS8905",
+        "IS8912"
+      ],
+      "notes": "Needs an -02 (HSLL adapter) unit. WD range = HSLL min/max focus distance used in the datasheet FOV diagrams."
+    },
+    {
+      "part": "ML-U0618SR-18C",
+      "focal_mm": 6,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-U0817SR-18C",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": "Listed in the reference manuals, not in the datasheet."
+    },
+    {
+      "part": "ML-U1217SR-18C",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-U1615SR-18C",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-U2515SR-18C",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-U3518SR-18C",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    },
+    {
+      "part": "ML-U5022SR-18C",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "max_wd_mm": null,
+      "fits": [
+        "IS8912"
+      ],
+      "notes": ""
+    }
+  ],
+  "lights": [],
+  "fov_tables": [
+    {
+      "model": "IS8900",
+      "resolution": [
+        800,
+        600
+      ],
+      "focal_mm": 16,
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            20.6,
+            15.4
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            68.4,
+            51.3
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            136.9,
+            102.6
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8900",
+      "resolution": [
+        800,
+        600
+      ],
+      "focal_mm": 25,
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            26.3,
+            19.7
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            87.7,
+            65.8
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            350.6,
+            263
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8900",
+      "resolution": [
+        800,
+        600
+      ],
+      "focal_mm": 35,
+      "rows": [
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            31.3,
+            23.5
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            62.6,
+            47
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            250.5,
+            187.9
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8902",
+      "resolution": [
+        1920,
+        1200
+      ],
+      "focal_mm": 16,
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            49.3,
+            30.8
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            164.2,
+            102.7
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            328.5,
+            205.3
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8902",
+      "resolution": [
+        1920,
+        1200
+      ],
+      "focal_mm": 25,
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            63.1,
+            39.5
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            210.4,
+            131.5
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            841.5,
+            526.1
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8902",
+      "resolution": [
+        1920,
+        1200
+      ],
+      "focal_mm": 35,
+      "rows": [
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            75.2,
+            47
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            150.3,
+            93.9
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            601.2,
+            375.8
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8905",
+      "resolution": [
+        2448,
+        2048
+      ],
+      "focal_mm": 16,
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            62.9,
+            52.6
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            209.6,
+            175.4
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            419.2,
+            350.7
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8905",
+      "resolution": [
+        2448,
+        2048
+      ],
+      "focal_mm": 25,
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            80.5,
+            67.3
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            268.3,
+            224.4
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1073.1,
+            897.8
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8905",
+      "resolution": [
+        2448,
+        2048
+      ],
+      "focal_mm": 35,
+      "rows": [
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            95.8,
+            80.2
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            191.6,
+            160.3
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            766.6,
+            641.3
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8912",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 16,
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            105.2,
+            77.1
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            350.7,
+            256.8
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            701.4,
+            513.7
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8912",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 25,
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            134.7,
+            98.6
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            448.9,
+            328.8
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1795.6,
+            1315.1
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    },
+    {
+      "model": "IS8912",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 35,
+      "rows": [
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            160.3,
+            117.4
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            320.7,
+            234.9
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1282.6,
+            939.4
+          ]
+        }
+      ],
+      "notes": "Reference manual table (2025 May 08, unchanged in the 26.2 online manual)."
+    }
+  ]
+}

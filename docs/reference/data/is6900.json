@@ -1,0 +1,583 @@
+{
+  "id": "is6900",
+  "family": "In-Sight 6900",
+  "sources": [
+    {
+      "file": "IS6900/Datasheet_IS6900_EN.pdf",
+      "title": "In-Sight 6900 Vision Controller datasheet (Lit. No. ISVCDS-EN-05-2026)",
+      "date": "2026-05"
+    },
+    {
+      "file": "IS6900/IS6900_Reference_Manual.pdf",
+      "title": "In-Sight 6900 Series Reference Manual",
+      "date": "2026-04-23"
+    },
+    {
+      "file": "https://docs.cognex.com/isvs_2620/web/EN/is6900-manual/",
+      "title": "In-Sight 6900 Series Reference Manual (online, In-Sight 26.2)",
+      "date": "2026-08-17"
+    },
+    {
+      "file": "https://www.cognex.com/en/products/2d-machine-vision-systems/in-sight-6900-vision-controller",
+      "title": "In-Sight 6900 product page",
+      "date": "viewed 2026-10-13"
+    },
+    {
+      "file": "In-Sight Emulator 26.2.0/Cognex.InSight.Liger.Emulator.dll",
+      "title": "Emulator model table (IS6900X-2 modes)",
+      "date": "26.2.0"
+    }
+  ],
+  "models": [
+    {
+      "model": "IS6900X-2",
+      "name": "In-Sight 6900 Vision Controller",
+      "family": "In-Sight 6900",
+      "color": null,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "controller": true,
+      "emulator_resolutions": [
+        [
+          1920,
+          1200
+        ],
+        [
+          2448,
+          2048
+        ],
+        [
+          4096,
+          3000
+        ],
+        [
+          4504,
+          4504
+        ],
+        [
+          5328,
+          4608
+        ],
+        [
+          9344,
+          7000
+        ]
+      ],
+      "notes": "Vision controller (NVIDIA Jetson GPU module), no sensor of its own; resolution comes from the connected Cognex Industrial Camera (CIC). Up to two cameras (CAM A, CAM B) on 5 Gb Ethernet. 16 GB job memory, 256 GB storage. IS6900X-2 is the emulator model code (26.2 emulator offers the six CIC image sizes, mono and colour); the orderable part number is not stated in the sources. Edge AI tools listed in the toolset; Advanced AI on OneVision-enabled models. cognex.com (2026-10-13) also announces line scan support (up to 8K), no details in the sources."
+    },
+    {
+      "model": "CIC-A023-MG-168-5G",
+      "name": "Cognex Industrial Camera CIC-A023-MG-168-5G mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        1920,
+        1200
+      ],
+      "megapixels": 2.3,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        6.62,
+        4.14
+      ],
+      "optical_format": "1/2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        1920,
+        1200
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 2.3 MP mono, global shutter, 7.9 mm sensor diagonal. Exposure 21-10,000,000 us. Lenses: Moritex HR series. Y-cable CCB-Y-AS-1. Catalogue label 2.3 MP. Frame rate not stated in the sources. 8-bit mono. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 1920x1200 mono mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A023-CG-168-5G",
+      "name": "Cognex Industrial Camera CIC-A023-CG-168-5G colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        1920,
+        1200
+      ],
+      "megapixels": 2.3,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        6.62,
+        4.14
+      ],
+      "optical_format": "1/2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        1920,
+        1200
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 2.3 MP colour, global shutter, 7.9 mm sensor diagonal. Exposure 21-10,000,000 us. Lenses: Moritex HR series. Y-cable CCB-Y-AS-1. Catalogue label 2.3 MP. Frame rate not stated in the sources. 24-bit colour. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 1920x1200 colour mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A05-MG-105-5G",
+      "name": "Cognex Industrial Camera CIC-A05-MG-105-5G mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        6.71,
+        5.61
+      ],
+      "optical_format": "1/1.8\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 5 MP mono, global shutter, 8.8 mm sensor diagonal. Exposure 10-10,000,000 us. Lenses: Moritex UR series. Y-cable CCB-Y-AS-1. Catalogue label 5 MP. Frame rate not stated in the sources. 8-bit mono. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 2448x2048 mono mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A05-CG-105-5G",
+      "name": "Cognex Industrial Camera CIC-A05-CG-105-5G colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        6.71,
+        5.61
+      ],
+      "optical_format": "1/1.8\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 5 MP colour, global shutter, 8.8 mm sensor diagonal. Exposure 10-10,000,000 us. Lenses: Moritex UR series. Y-cable CCB-Y-AS-1. Catalogue label 5 MP. Frame rate not stated in the sources. 24-bit colour. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 2448x2048 colour mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A12-MG-44-5G",
+      "name": "Cognex Industrial Camera CIC-A12-MG-44-5G mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        4096,
+        3000
+      ],
+      "megapixels": 12.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        11.22,
+        8.22
+      ],
+      "optical_format": "1/1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        4096,
+        3000
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 12.3 MP mono, global shutter, 14.0 mm sensor diagonal. Exposure 13-10,000,000 us. Lenses: Moritex SR series. Y-cable CCB-Y-AS-1. Catalogue label 12.3 MP. Frame rate not stated in the sources. 8-bit mono. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 4096x3000 mono mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A12-CG-44-5G",
+      "name": "Cognex Industrial Camera CIC-A12-CG-44-5G colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        4096,
+        3000
+      ],
+      "megapixels": 12.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        11.22,
+        8.22
+      ],
+      "optical_format": "1/1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        4096,
+        3000
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 12.3 MP colour, global shutter, 14.0 mm sensor diagonal. Exposure 13-10,000,000 us. Lenses: Moritex SR series. Y-cable CCB-Y-AS-1. Catalogue label 12.3 MP. Frame rate not stated in the sources. 24-bit colour. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 4096x3000 colour mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A20-MG-27-5G",
+      "name": "Cognex Industrial Camera CIC-A20-MG-27-5G mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        4504,
+        4504
+      ],
+      "megapixels": 20.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        12.34,
+        12.34
+      ],
+      "optical_format": "1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        4504,
+        4504
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 20.2 MP mono, global shutter, 17.5 mm sensor diagonal. Exposure 16-10,000,000 us. Lenses: Moritex ZR series. Y-cable CCB-Y-AS-1. Catalogue label 20.2 MP. Frame rate not stated in the sources. 8-bit mono. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 4504x4504 mono mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A20-CG-27-5G",
+      "name": "Cognex Industrial Camera CIC-A20-CG-27-5G colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        4504,
+        4504
+      ],
+      "megapixels": 20.3,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        12.34,
+        12.34
+      ],
+      "optical_format": "1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        4504,
+        4504
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 20.2 MP colour, global shutter, 17.5 mm sensor diagonal. Exposure 16-10,000,000 us. Lenses: Moritex ZR series. Y-cable CCB-Y-AS-1. Catalogue label 20.2 MP. Frame rate not stated in the sources. 24-bit colour. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 4504x4504 colour mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A25-MG-22-5G",
+      "name": "Cognex Industrial Camera CIC-A25-MG-22-5G mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        5328,
+        4608
+      ],
+      "megapixels": 24.6,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.6,
+        12.63
+      ],
+      "optical_format": "1.2\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        5328,
+        4608
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 24.4 MP mono, global shutter, 19.3 mm sensor diagonal. Exposure 16-10,000,000 us. Lenses: Moritex ZR series. Y-cable CCB-Y-AS-1. Catalogue label 24.4 MP. Frame rate not stated in the sources. 8-bit mono. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 5328x4608 mono mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A25-CG-22-5G",
+      "name": "Cognex Industrial Camera CIC-A25-CG-22-5G colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        5328,
+        4608
+      ],
+      "megapixels": 24.6,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.6,
+        12.63
+      ],
+      "optical_format": "1.2\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        5328,
+        4608
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 24.4 MP colour, global shutter, 19.3 mm sensor diagonal. Exposure 16-10,000,000 us. Lenses: Moritex ZR series. Y-cable CCB-Y-AS-1. Catalogue label 24.4 MP. Frame rate not stated in the sources. 24-bit colour. Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 5328x4608 colour mode). sensor_mm computed from resolution x pixel size."
+    },
+    {
+      "model": "CIC-A65-MG-17-T",
+      "name": "Cognex Industrial Camera CIC-A65-MG-17-T mono",
+      "family": "In-Sight 6900",
+      "color": false,
+      "resolution": [
+        9344,
+        7000
+      ],
+      "megapixels": 65.4,
+      "pixel_um": 3.2,
+      "sensor_mm": [
+        29.9,
+        22.4
+      ],
+      "optical_format": "2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "M58 x 0.75"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        9344,
+        7000
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 65 MP mono, global shutter, 37.4 mm sensor diagonal. Exposure 16-15,000,000 us. Lenses: Moritex FF series with ML-TUBE-M58 (or ML-EXR-M35M39) adapter. Y-cable CCB-Y-AS-2. Catalogue label 65 MP. Frame rate not stated in the sources. Pixel bit depth listed as 8 bits for both A65 versions (datasheet and manual). Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 9344x7000 mono mode). sensor_mm computed from resolution x pixel size. 10GigE camera; runs at 5 Gbps on the 6900."
+    },
+    {
+      "model": "CIC-A65-CG-17-T",
+      "name": "Cognex Industrial Camera CIC-A65-CG-17-T colour",
+      "family": "In-Sight 6900",
+      "color": true,
+      "resolution": [
+        9344,
+        7000
+      ],
+      "megapixels": 65.4,
+      "pixel_um": 3.2,
+      "sensor_mm": [
+        29.9,
+        22.4
+      ],
+      "optical_format": "2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": null,
+      "lens_mount": [
+        "M58 x 0.75"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "emulator": "IS6900X-2",
+      "emulator_resolution": [
+        9344,
+        7000
+      ],
+      "notes": "Cognex Industrial Camera for the In-Sight 6900, 65 MP colour, global shutter, 37.4 mm sensor diagonal. Exposure 16-15,000,000 us. Lenses: Moritex FF series with ML-TUBE-M58 (or ML-EXR-M35M39) adapter. Y-cable CCB-Y-AS-2. Catalogue label 65 MP. Frame rate not stated in the sources. Pixel bit depth listed as 8 bits for both A65 versions (datasheet and manual). Runs spreadsheet jobs through the 6900 controller (emulator IS6900X-2, 9344x7000 colour mode). sensor_mm computed from resolution x pixel size. 10GigE camera; runs at 5 Gbps on the 6900."
+    }
+  ],
+  "lenses": [
+    {
+      "part": "ML-TUBE-M58",
+      "focal_mm": null,
+      "mount": "M58 x 0.75",
+      "type": "lens adapter",
+      "min_wd_mm": null,
+      "fits": [
+        "CIC-A65-MG-17-T",
+        "CIC-A65-CG-17-T"
+      ],
+      "notes": "Adapter for Moritex FF series lenses on the 65 MP camera (datasheet and manuals)."
+    },
+    {
+      "part": "ML-EXR-M35M39",
+      "focal_mm": null,
+      "mount": "M58 x 0.75",
+      "type": "lens adapter",
+      "min_wd_mm": null,
+      "fits": [
+        "CIC-A65-MG-17-T",
+        "CIC-A65-CG-17-T"
+      ],
+      "notes": "Alternative adapter for FF series lenses, listed in the reference manuals only."
+    }
+  ],
+  "lights": [
+    {
+      "part": "CEL-BA",
+      "type": "bar (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available lengths 41-242 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-BL",
+      "type": "backlight (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available lengths 27-224 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-CX",
+      "type": "coaxial (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available lengths 20-50 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-DM3",
+      "type": "dome (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available diameters 80-285 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-DQH",
+      "type": "diffuse square (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available lengths 48-120 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-DRW",
+      "type": "diffuse ring (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available diameter 150 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-RH",
+      "type": "ring (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available diameters 42-210 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    },
+    {
+      "part": "CEL-RL",
+      "type": "low-angle ring (Cognex smart light)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS6900X-2"
+      ],
+      "notes": "Available lengths 75-120 mm. Wavelengths not stated. Connects to the camera Y-cable (CCB-Y-AS-1/-2), optionally via CCB-M12-5P-1/-5; camera strobes it, controller powers and detects it (plug in before power-up). Max CAM IO cable 10 m when the controller powers CEL lights."
+    }
+  ],
+  "fov_tables": []
+}

@@ -1,0 +1,777 @@
+{
+  "id": "l38",
+  "family": "In-Sight L38",
+  "sources": [
+    {
+      "file": "L38/In-Sight-L38-Datasheet.pdf",
+      "title": "In-Sight L38 Series datasheet",
+      "date": "2025-02",
+      "version": "Lit. No. L38DS-02-2025"
+    },
+    {
+      "file": "In-Sight 26.2.0/Docs/L38_Manual.pdf (installed with In-Sight 26.2.0)",
+      "title": "In-Sight L38 Series Vision System Reference Guide",
+      "date": "2026-07-23",
+      "version": "26.2.0.2"
+    },
+    {
+      "file": "L38/L38_Manual.pdf",
+      "title": "In-Sight L38 Series Vision System Reference Guide",
+      "date": "2024-04-02",
+      "version": "24.1.0.48"
+    },
+    {
+      "file": "L38/Datasheet_L38-Encoder_03-2024_EN.pdf",
+      "title": "In-Sight L38 Series Encoder datasheet",
+      "date": "2025-07",
+      "version": "Lit. No. L38EncoderDS-07-2025"
+    },
+    {
+      "file": "L38/ISL38-RobotHandEyeCalibration-Technique.pdf",
+      "title": "L38 Robot Hand Eye",
+      "date": "2024"
+    },
+    {
+      "file": "L38/3D_Applications_Guide.pdf",
+      "title": "3D Machine Vision Applications Guide",
+      "date": "2024-05",
+      "version": "Lit. No. 3DMVSG-05-2024"
+    },
+    {
+      "file": "In-Sight 26.2.0/Docs/Help_InSight3D (installed)",
+      "title": "In-Sight 3D Spreadsheet Help",
+      "date": "2026-08-08",
+      "version": "26.2.0.88"
+    }
+  ],
+  "common": {
+    "interface": "Gigabit Ethernet, M12-8 X-coded female (ENET); power/I/O on M12 17-pin (PWR); M/S TRIG connectors not supported",
+    "protocols": [
+      "TCP/IP",
+      "PROFINET",
+      "EtherNet/IP",
+      "SLMP",
+      "Modbus TCP",
+      "(S)FTP",
+      "RS-232C (listed on datasheet; no serial pins on the breakout cable)"
+    ],
+    "power": "24 VDC +/-10%, 750 mA (datasheet: minimum supply rating; manual: maximum consumption); LPS/NEC Class 2 supply, < 50 VA, short circuit < 4 A, at least 1 A continuous (2024 manual; 2026 manual prints '1A1,5 A')",
+    "inputs": "1 trigger, 1 laser enable (shared IN COMMON, NPN or PNP), encoder A/B differential 5-24 V or single ended 12-24 V, 1 MHz max",
+    "outputs": "2 opto-isolated (OUT 0, OUT 1, OUT COMMON), NPN or PNP, 24 V max, 50 mA max per line",
+    "job_memory_gb": 32,
+    "ram_gb": 8,
+    "ip_rating": "IP65 (cables attached, M/S TRIG capped)",
+    "operating_temp_c": "0-35 without heat sink, 0-45 with heat sink (400 mm aluminium bar on top)",
+    "storage_temp_c": [
+      -20,
+      70
+    ],
+    "humidity": "< 80% non-condensing",
+    "shock": "15 G, 6 ms",
+    "vibration": "10-57 Hz, 1.5 mm double amplitude, 3 h per axis",
+    "z_temperature_drift_pct_fs_per_c": 0.01,
+    "certifications": [
+      "CE",
+      "FCC",
+      "KCC",
+      "TUV SUD NRTL",
+      "RoHS"
+    ],
+    "software": "In-Sight Vision Suite: In-Sight 3D Spreadsheet and 3D EasyBuilder; Edge AI (formerly ViDi EL) 3D/2D tools on -SA units",
+    "field_correction_limits_deg": {
+      "roll": 5,
+      "yaw": 10,
+      "pitch": 5
+    }
+  },
+  "models": [
+    {
+      "model": "ISL38-33",
+      "name": "In-Sight L38-33",
+      "family": "In-Sight L38",
+      "color": false,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [
+        "integrated fixed optics (no lens choice)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "notes": "3D laser-line profiler: no 2D pixel grid, so resolution, megapixels, pixel_um, sensor_mm, shutter and max_fps are null. 1920 points per profile across the laser line; X spacing = FOV width / 1920 (17.2 to 20.3 um from the near to the far end of the range). Y spacing (motion direction) and scan length are acquisition settings (Requested Y Resolution 0.001-100 mm, Requested Scan Length 0-10000 mm). Profile rate: datasheet up to 7 kHz (reduced measurement range), up to 10 kHz binned and windowed; manual: up to 7.5 kHz full X, 10-11 kHz binned. Product IDs: -SA = all tools incl. Edge AI, -SR = rule-based tools only. Blue laser only.",
+      "type": "3D laser line triangulation profiler",
+      "points_per_profile": 1920,
+      "max_profile_rate_hz": 7000,
+      "max_profile_rate_binned_hz": 10000,
+      "clearance_distance_mm": 93,
+      "measurement_range_mm": 44,
+      "wd_range_mm": [
+        93,
+        137
+      ],
+      "fov_width_mm": {
+        "near": 33,
+        "mid": 36,
+        "far": 39
+      },
+      "x_resolution_um": {
+        "top": 17.2,
+        "bottom": 20.3
+      },
+      "z_resolution_um": {
+        "top": 1.7,
+        "bottom": 2.7
+      },
+      "z_repeatability_um": 0.5,
+      "z_linearity_pct_fs": 0.06,
+      "lens_to_laser_angle_deg": 41.0,
+      "lasers": [
+        {
+          "color": "blue",
+          "variant": "speckle-free blue",
+          "wavelength_nm": 450,
+          "laser_class": "2M",
+          "power": "4.7 mW output, < 5 mW accessible (manual); datasheet table: 45 mW output"
+        }
+      ],
+      "spot_size_mid_fov_um": {
+        "blue": 72
+      },
+      "laser_fan_angle_deg": 32,
+      "beam_half_divergence_y_mrad": 2.4,
+      "weight_kg": 0.94,
+      "dimensions_mm": [
+        150.5,
+        101,
+        45
+      ],
+      "product_ids": [
+        "ISL38-33B-SA",
+        "ISL38-33B-SR"
+      ],
+      "correction_target": null,
+      "encoders": {
+        "recommended": [
+          "LS-Encoder-5000-00"
+        ],
+        "usable": [
+          "LS-Encoder-2500-00 (not suitable for high resolution)"
+        ]
+      }
+    },
+    {
+      "model": "ISL38-50",
+      "name": "In-Sight L38-50",
+      "family": "In-Sight L38",
+      "color": false,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [
+        "integrated fixed optics (no lens choice)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "notes": "3D laser-line profiler: no 2D pixel grid, so resolution, megapixels, pixel_um, sensor_mm, shutter and max_fps are null. 1920 points per profile across the laser line; X spacing = FOV width / 1920 (28.6 to 46.9 um from the near to the far end of the range). Y spacing (motion direction) and scan length are acquisition settings (Requested Y Resolution 0.001-100 mm, Requested Scan Length 0-10000 mm). Profile rate: datasheet up to 7 kHz (reduced measurement range), up to 10 kHz binned and windowed; manual: up to 7.5 kHz full X, 10-11 kHz binned. Product IDs: -SA = all tools incl. Edge AI, -SR = rule-based tools only.",
+      "type": "3D laser line triangulation profiler",
+      "points_per_profile": 1920,
+      "max_profile_rate_hz": 7000,
+      "max_profile_rate_binned_hz": 10000,
+      "clearance_distance_mm": 92,
+      "measurement_range_mm": 106,
+      "wd_range_mm": [
+        92,
+        198
+      ],
+      "fov_width_mm": {
+        "near": 55,
+        "mid": 73,
+        "far": 90
+      },
+      "x_resolution_um": {
+        "top": 28.6,
+        "bottom": 46.9
+      },
+      "z_resolution_um": {
+        "top": 2.5,
+        "bottom": 6.9
+      },
+      "z_repeatability_um": 0.5,
+      "z_linearity_pct_fs": 0.06,
+      "lens_to_laser_angle_deg": 34.6,
+      "lasers": [
+        {
+          "color": "blue",
+          "variant": "speckle-free blue",
+          "wavelength_nm": 450,
+          "laser_class": "2M",
+          "power": "4.7 mW output, < 5 mW accessible (manual); datasheet table: 45 mW output"
+        },
+        {
+          "color": "red",
+          "variant": "speckle-free red",
+          "wavelength_nm": 640,
+          "laser_class": "2M",
+          "power": "4.4 mW output, < 5 mW accessible (manual); datasheet table: 48 mW output"
+        }
+      ],
+      "spot_size_mid_fov_um": {
+        "blue": 110,
+        "red": 140
+      },
+      "laser_fan_angle_deg": 32,
+      "beam_half_divergence_y_mrad": 1.54,
+      "weight_kg": 0.94,
+      "dimensions_mm": [
+        150.5,
+        101,
+        45
+      ],
+      "product_ids": [
+        "ISL38-50B-SA",
+        "ISL38-50B-SR",
+        "ISL38-50R-SA",
+        "ISL38-50R-SR"
+      ],
+      "correction_target": "IS3D-CORR10-00",
+      "encoders": {
+        "recommended": [
+          "LS-Encoder-2500-00"
+        ],
+        "usable": [
+          "LS-Encoder-5000-00 (suitable for high resolution)"
+        ]
+      }
+    },
+    {
+      "model": "ISL38-100",
+      "name": "In-Sight L38-100",
+      "family": "In-Sight L38",
+      "color": false,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [
+        "integrated fixed optics (no lens choice)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "notes": "3D laser-line profiler: no 2D pixel grid, so resolution, megapixels, pixel_um, sensor_mm, shutter and max_fps are null. 1920 points per profile across the laser line; X spacing = FOV width / 1920 (39.1 to 93.8 um from the near to the far end of the range). Y spacing (motion direction) and scan length are acquisition settings (Requested Y Resolution 0.001-100 mm, Requested Scan Length 0-10000 mm). Profile rate: datasheet up to 7 kHz (reduced measurement range), up to 10 kHz binned and windowed; manual: up to 7.5 kHz full X, 10-11 kHz binned. Product IDs: -SA = all tools incl. Edge AI, -SR = rule-based tools only.",
+      "type": "3D laser line triangulation profiler",
+      "points_per_profile": 1920,
+      "max_profile_rate_hz": 7000,
+      "max_profile_rate_binned_hz": 10000,
+      "clearance_distance_mm": 130,
+      "measurement_range_mm": 235,
+      "wd_range_mm": [
+        130,
+        365
+      ],
+      "fov_width_mm": {
+        "near": 75,
+        "mid": 128,
+        "far": 180
+      },
+      "x_resolution_um": {
+        "top": 39.1,
+        "bottom": 93.8
+      },
+      "z_resolution_um": {
+        "top": 4.4,
+        "bottom": 25.9
+      },
+      "z_repeatability_um": 1,
+      "z_linearity_pct_fs": 0.04,
+      "lens_to_laser_angle_deg": 22.0,
+      "lasers": [
+        {
+          "color": "blue",
+          "variant": "speckle-free blue",
+          "wavelength_nm": 450,
+          "laser_class": "2M",
+          "power": "4.7 mW output, < 5 mW accessible (manual); datasheet table: 45 mW output"
+        },
+        {
+          "color": "red",
+          "variant": "speckle-free red",
+          "wavelength_nm": 640,
+          "laser_class": "2M",
+          "power": "4.4 mW output, < 5 mW accessible (manual); datasheet table: 48 mW output"
+        }
+      ],
+      "spot_size_mid_fov_um": {
+        "blue": 181,
+        "red": 235
+      },
+      "laser_fan_angle_deg": 32,
+      "beam_half_divergence_y_mrad": 0.93,
+      "weight_kg": 0.94,
+      "dimensions_mm": [
+        150.5,
+        101,
+        45
+      ],
+      "product_ids": [
+        "ISL38-100B-SA",
+        "ISL38-100B-SR",
+        "ISL38-100R-SA",
+        "ISL38-100R-SR"
+      ],
+      "correction_target": "IS3D-CORR20-00",
+      "encoders": {
+        "recommended": [
+          "LS-Encoder-2500-00"
+        ],
+        "usable": []
+      }
+    },
+    {
+      "model": "ISL38-300",
+      "name": "In-Sight L38-300",
+      "family": "In-Sight L38",
+      "color": false,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [
+        "integrated fixed optics (no lens choice)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "notes": "3D laser-line profiler: no 2D pixel grid, so resolution, megapixels, pixel_um, sensor_mm, shutter and max_fps are null. 1920 points per profile across the laser line; X spacing = FOV width / 1920 (49.5 to 239.6 um from the near to the far end of the range). Y spacing (motion direction) and scan length are acquisition settings (Requested Y Resolution 0.001-100 mm, Requested Scan Length 0-10000 mm). Profile rate: datasheet up to 7 kHz (reduced measurement range), up to 10 kHz binned and windowed; manual: up to 7.5 kHz full X, 10-11 kHz binned. Product IDs: -SA = all tools incl. Edge AI, -SR = rule-based tools only.",
+      "type": "3D laser line triangulation profiler",
+      "points_per_profile": 1920,
+      "max_profile_rate_hz": 7000,
+      "max_profile_rate_binned_hz": 10000,
+      "clearance_distance_mm": 180,
+      "measurement_range_mm": 745,
+      "wd_range_mm": [
+        180,
+        925
+      ],
+      "fov_width_mm": {
+        "near": 95,
+        "mid": 278,
+        "far": 460
+      },
+      "x_resolution_um": {
+        "top": 49.5,
+        "bottom": 239.6
+      },
+      "z_resolution_um": {
+        "top": 6.9,
+        "bottom": 147.5
+      },
+      "z_repeatability_um": 2,
+      "z_linearity_pct_fs": 0.05,
+      "lens_to_laser_angle_deg": 10.3,
+      "lasers": [
+        {
+          "color": "blue",
+          "variant": "speckle-free blue",
+          "wavelength_nm": 450,
+          "laser_class": "2M",
+          "power": "4.7 mW output, < 5 mW accessible (manual); datasheet table: 45 mW output"
+        },
+        {
+          "color": "red",
+          "variant": "speckle-free red",
+          "wavelength_nm": 640,
+          "laser_class": "2M",
+          "power": "4.4 mW output, < 5 mW accessible (manual); datasheet table: 48 mW output"
+        }
+      ],
+      "spot_size_mid_fov_um": {
+        "blue": 240,
+        "red": 350
+      },
+      "laser_fan_angle_deg": 32,
+      "beam_half_divergence_y_mrad": 0.8,
+      "weight_kg": 0.94,
+      "dimensions_mm": [
+        150.5,
+        101,
+        45
+      ],
+      "product_ids": [
+        "ISL38-300B-SA",
+        "ISL38-300B-SR",
+        "ISL38-300R-SA",
+        "ISL38-300R-SR"
+      ],
+      "correction_target": "IS3D-CORR40-00",
+      "encoders": {
+        "recommended": [
+          "LS-Encoder-2500-00"
+        ],
+        "usable": [
+          "LS-Encoder-1000-00 (suitable for high speed)"
+        ]
+      }
+    },
+    {
+      "model": "ISL38-500",
+      "name": "In-Sight L38-500",
+      "family": "In-Sight L38",
+      "color": false,
+      "resolution": null,
+      "megapixels": null,
+      "pixel_um": null,
+      "sensor_mm": null,
+      "optical_format": null,
+      "sensor": null,
+      "shutter": null,
+      "max_fps": null,
+      "lens_mount": [
+        "integrated fixed optics (no lens choice)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "license",
+      "notes": "3D laser-line profiler: no 2D pixel grid, so resolution, megapixels, pixel_um, sensor_mm, shutter and max_fps are null. 1920 points per profile across the laser line; X spacing = FOV width / 1920 (213 to 574 um from the near to the far end of the range). Y spacing (motion direction) and scan length are acquisition settings (Requested Y Resolution 0.001-100 mm, Requested Scan Length 0-10000 mm). Profile rate: datasheet up to 7 kHz (reduced measurement range), up to 10 kHz binned and windowed; manual: up to 7.5 kHz full X, 10-11 kHz binned. Product IDs: -SA = all tools incl. Edge AI, -SR = rule-based tools only. Datasheet X resolution 213/574 um matches the 2024 manual FOV 410/1100 mm; with the current 405/1082 mm FOV it computes to about 211/564 um. High-power laser; no rear mounting; 250.5 mm long.",
+      "type": "3D laser line triangulation profiler",
+      "points_per_profile": 1920,
+      "max_profile_rate_hz": 7000,
+      "max_profile_rate_binned_hz": 10000,
+      "clearance_distance_mm": 600,
+      "measurement_range_mm": 1100,
+      "wd_range_mm": [
+        600,
+        1700
+      ],
+      "fov_width_mm": {
+        "near": 405,
+        "mid": 744,
+        "far": 1082
+      },
+      "x_resolution_um": {
+        "top": 213,
+        "bottom": 574
+      },
+      "z_resolution_um": {
+        "top": 42,
+        "bottom": 302
+      },
+      "z_repeatability_um": 10,
+      "z_linearity_pct_fs": 0.1,
+      "lens_to_laser_angle_deg": 9.6,
+      "lasers": [
+        {
+          "color": "blue",
+          "variant": "Blue HPLL (high-power laser)",
+          "wavelength_nm": 445,
+          "laser_class": "2",
+          "power": "< 30 mW (manual); datasheet table: 300 mW output, class 2M"
+        },
+        {
+          "color": "red",
+          "variant": "Red HPLL (high-power laser)",
+          "wavelength_nm": 638,
+          "laser_class": "2",
+          "power": "< 30 mW (manual); datasheet table: 280 mW output, class 2M"
+        }
+      ],
+      "spot_size_mid_fov_um": {
+        "blue": 360,
+        "red": 480
+      },
+      "laser_fan_angle_deg": 40,
+      "beam_half_divergence_y_mrad": 0.5,
+      "weight_kg": 1.28,
+      "dimensions_mm": [
+        250.5,
+        101,
+        45
+      ],
+      "product_ids": [
+        "ISL38-500B-SA",
+        "ISL38-500B-SR",
+        "ISL38-500R-SA",
+        "ISL38-500R-SR"
+      ],
+      "correction_target": "IS3D-CORR100-00",
+      "encoders": {
+        "recommended": [
+          "LS-Encoder-1000-00"
+        ],
+        "usable": [
+          "LS-Encoder-2500-00 (not suitable for high speed)"
+        ]
+      }
+    }
+  ],
+  "lights": [
+    {
+      "part": "integrated laser (ISL38-xxB)",
+      "type": "laser line",
+      "colors": [
+        "blue 450 nm (445 +/-10 nm), class 2M; -500: 445 nm high-power, class 2"
+      ],
+      "fits": [
+        "ISL38-33",
+        "ISL38-50",
+        "ISL38-100",
+        "ISL38-300",
+        "ISL38-500"
+      ],
+      "notes": "Speckle-free on -33 to -300. Built in, no external lighting needed."
+    },
+    {
+      "part": "integrated laser (ISL38-xxR)",
+      "type": "laser line",
+      "colors": [
+        "red 640 nm (638 +/-10 nm), class 2M; -500: 638 nm high-power, class 2"
+      ],
+      "fits": [
+        "ISL38-50",
+        "ISL38-100",
+        "ISL38-300",
+        "ISL38-500"
+      ],
+      "notes": "Not available on ISL38-33."
+    }
+  ],
+  "accessories": [
+    {
+      "part": "CCB-84901-2001-xx",
+      "description": "X-coded Ethernet cable M12 to RJ-45, straight",
+      "lengths_m": [
+        2,
+        5,
+        10,
+        30
+      ],
+      "notes": "manual also lists 15 m"
+    },
+    {
+      "part": "CCB-84901-2002-xx",
+      "description": "X-coded Ethernet cable, right angle",
+      "lengths_m": [
+        2,
+        5,
+        10
+      ]
+    },
+    {
+      "part": "CCB-PWIO17-S-xx",
+      "description": "M12 17-pin power/I/O cable to flying leads, straight",
+      "lengths_m": [
+        2,
+        5,
+        10,
+        20
+      ]
+    },
+    {
+      "part": "CCB-PWIO17-R-xx",
+      "description": "M12 17-pin power/I/O cable to flying leads, right angle",
+      "lengths_m": [
+        2,
+        5,
+        10,
+        20
+      ]
+    },
+    {
+      "part": "IS3D-CORR10-00",
+      "description": "10 mm correction target (CT10: top 10 mm, height 2 mm)",
+      "fits": [
+        "ISL38-50"
+      ]
+    },
+    {
+      "part": "IS3D-CORR20-00",
+      "description": "20 mm correction target (CT20: top 20 mm, height 10 mm)",
+      "fits": [
+        "ISL38-100"
+      ]
+    },
+    {
+      "part": "IS3D-CORR40-00",
+      "description": "40 mm correction target (CT40: top 40 mm, height 20 mm)",
+      "fits": [
+        "ISL38-300"
+      ]
+    },
+    {
+      "part": "IS3D-CORR100-00",
+      "description": "100 mm correction target (CT100: top 100 mm, height 50 mm)",
+      "fits": [
+        "ISL38-500"
+      ]
+    },
+    {
+      "part": "LS-Encoder-1000-00",
+      "description": "Rotary incremental encoder 1000 ppr, RS-422, synchro flange, 6 mm shaft, 5 m flying leads"
+    },
+    {
+      "part": "LS-Encoder-2500-00",
+      "description": "Rotary incremental encoder 2500 ppr, RS-422, synchro flange, 6 mm shaft, 5 m flying leads"
+    },
+    {
+      "part": "LS-Encoder-5000-00",
+      "description": "Rotary incremental encoder 5000 ppr, RS-422, synchro flange, 6 mm shaft, 5 m flying leads"
+    }
+  ],
+  "fov_tables": [
+    {
+      "model": "ISL38-33",
+      "focal_mm": null,
+      "notes": "FOV is the width along the laser line (X); the Y extent is the user-set scan length, so fov_mm[1] is null. Near FOV at WD = clearance distance, far FOV at WD = clearance + measurement range; the mid row WD is derived (CD + MR/2) and its FOV equals the near/far midpoint. FOV is linear in WD between near and far.",
+      "rows": [
+        {
+          "wd_mm": 93,
+          "fov_mm": [
+            33,
+            null
+          ]
+        },
+        {
+          "wd_mm": 115,
+          "fov_mm": [
+            36,
+            null
+          ]
+        },
+        {
+          "wd_mm": 137,
+          "fov_mm": [
+            39,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "model": "ISL38-50",
+      "focal_mm": null,
+      "notes": "FOV is the width along the laser line (X); the Y extent is the user-set scan length, so fov_mm[1] is null. Near FOV at WD = clearance distance, far FOV at WD = clearance + measurement range; the mid row WD is derived (CD + MR/2) and its FOV equals the near/far midpoint. FOV is linear in WD between near and far.",
+      "rows": [
+        {
+          "wd_mm": 92,
+          "fov_mm": [
+            55,
+            null
+          ]
+        },
+        {
+          "wd_mm": 145,
+          "fov_mm": [
+            73,
+            null
+          ]
+        },
+        {
+          "wd_mm": 198,
+          "fov_mm": [
+            90,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "model": "ISL38-100",
+      "focal_mm": null,
+      "notes": "FOV is the width along the laser line (X); the Y extent is the user-set scan length, so fov_mm[1] is null. Near FOV at WD = clearance distance, far FOV at WD = clearance + measurement range; the mid row WD is derived (CD + MR/2) and its FOV equals the near/far midpoint. FOV is linear in WD between near and far.",
+      "rows": [
+        {
+          "wd_mm": 130,
+          "fov_mm": [
+            75,
+            null
+          ]
+        },
+        {
+          "wd_mm": 247.5,
+          "fov_mm": [
+            128,
+            null
+          ]
+        },
+        {
+          "wd_mm": 365,
+          "fov_mm": [
+            180,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "model": "ISL38-300",
+      "focal_mm": null,
+      "notes": "FOV is the width along the laser line (X); the Y extent is the user-set scan length, so fov_mm[1] is null. Near FOV at WD = clearance distance, far FOV at WD = clearance + measurement range; the mid row WD is derived (CD + MR/2) and its FOV equals the near/far midpoint. FOV is linear in WD between near and far.",
+      "rows": [
+        {
+          "wd_mm": 180,
+          "fov_mm": [
+            95,
+            null
+          ]
+        },
+        {
+          "wd_mm": 552.5,
+          "fov_mm": [
+            278,
+            null
+          ]
+        },
+        {
+          "wd_mm": 925,
+          "fov_mm": [
+            460,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "model": "ISL38-500",
+      "focal_mm": null,
+      "notes": "FOV is the width along the laser line (X); the Y extent is the user-set scan length, so fov_mm[1] is null. Near FOV at WD = clearance distance, far FOV at WD = clearance + measurement range; the mid row WD is derived (CD + MR/2) and its FOV equals the near/far midpoint. FOV is linear in WD between near and far.",
+      "rows": [
+        {
+          "wd_mm": 600,
+          "fov_mm": [
+            405,
+            null
+          ]
+        },
+        {
+          "wd_mm": 1150,
+          "fov_mm": [
+            744,
+            null
+          ]
+        },
+        {
+          "wd_mm": 1700,
+          "fov_mm": [
+            1082,
+            null
+          ]
+        }
+      ]
+    }
+  ]
+}

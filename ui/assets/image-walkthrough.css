@@ -1,0 +1,23 @@
+/* Image walkthrough: the image Claude is studying, full width on a dark viewport, with its note beside it. */
+.shell { background: var(--bg); }
+.appbar .kind { font: 700 11px/1.2 var(--font-body); letter-spacing: .09em; text-transform: uppercase; color: #d9d9d9; }
+.wt-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px var(--s3); padding: var(--s3) var(--s4) var(--s2); }
+.wt-head h1 { font-size: 17px; line-height: 1.15; min-width: 0; overflow-wrap: anywhere; flex: 1 1 260px; }
+.wt-head .meta { font: 12px/1.3 var(--font-mono); color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px var(--s3); align-items: center; }
+.viewport { position: relative; background: var(--viewport); display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 120px; }
+.viewport img { display: block; max-width: 100%; height: auto; max-height: 620px; object-fit: contain; image-rendering: auto; }
+:root.full .viewport img { max-height: calc(100vh - 170px); }
+.viewport.sheet img { cursor: zoom-in; }
+.viewport .wait { color: #8f9296; font-size: 12px; padding: var(--s8) var(--s4); display: flex; align-items: center; gap: var(--s2); }
+.lightbar { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; gap: 6px; align-items: center; pointer-events: none; }
+.lightbar > * { pointer-events: auto; }
+.lightbar .label { margin-left: auto; background: rgba(0,0,0,.72); color: #f2f2f2; font: 12px/1 var(--font-mono); padding: 6px 8px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navbtn { min-height: 28px; padding: 0 10px; border: 1px solid #6f6f6f; background: rgba(0,0,0,.72); color: #fff; border-radius: var(--radius); cursor: pointer; font: 700 11px/1 var(--font-body); letter-spacing: .04em; text-transform: uppercase; }
+.navbtn:hover { border-color: var(--yellow); }
+.note { display: grid; grid-template-columns: 4px minmax(0, 1fr); gap: var(--s3); padding: var(--s3) var(--s4) var(--s4); }
+.note::before { content: ""; background: var(--yellow); }
+.note .body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.note .text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 78ch; font-size: 13.5px; line-height: 1.5; }
+.note .text.streaming::after { content: ""; display: inline-block; width: 7px; height: 14px; margin-left: 2px; background: var(--ink); vertical-align: -2px; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.facts { padding: 0 var(--s4) var(--s3); font: 12px/1.45 var(--font-mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }

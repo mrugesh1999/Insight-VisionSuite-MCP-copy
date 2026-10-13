@@ -24,6 +24,11 @@ access. Claude Desktop or Claude Code starts it and talks to it over stdin/stdou
       +-- ImageTools.cs         local image measurements used to choose regions and thresholds
       +-- HelpIndex.cs          the installed In-Sight help (function syntax, summaries)
       +-- Tasks.cs              long Vision Suite work in the background (task ids, progress)
+      +-- Session.cs            what happened this session (events, current task) for the Quick Start panel's live view
+      +-- ControlStates.cs      saved state of CheckBox, Button, ListBox, EditRegion, EditCompositeRegion (byte layout)
+      +-- JobFolders.cs         <Name>-Claude-<MMdd-HHmm> job folders, images.json train/test sets, playback folders
+      +-- Reference.cs          reference cards + camera/lens/light data (docs/reference) and the user's indexed manuals
+      +-- PdfText.cs            PDF text via the Windows PDF filter (no PDF library)
 ```
 
 ## The rules it lives by

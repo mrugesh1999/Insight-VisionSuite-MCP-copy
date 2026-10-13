@@ -75,8 +75,9 @@ namespace IsvsMcp
             var server = new McpServer { Version = Toolbox.ServerVersion, Instructions = Guides.ServerInstructions };
             tb.Register(server);
             Guides.Register(server, tb);
-            Log.Write("ready: " + server.Tools.Count + " tools, roots: " + string.Join("; ", tb.Cfg.Roots.Select(r => r.Path).ToArray()) +
+            Log.Write("ready: " + Toolbox.ServerVersion + ", " + server.Tools.Count + " tools, roots: " + string.Join("; ", tb.Cfg.Roots.Select(r => r.Path).ToArray()) +
                       ", In-Sight editor: " + (tb.Install.ActiveEditor == null ? "none" : tb.Install.ActiveEditor.Version));
+            Reference.StartIndex(tb.Cfg);   // index the user's manuals in the background (cached: quick after the first time)
             server.Run();
             return 0;
         }
@@ -119,6 +120,10 @@ namespace IsvsMcp
         /// <summary>Round-trips every .jobx/.cxdx: tar bytes, sheet decode/encode and JSON writer must reproduce the originals exactly.</summary>
         private static int SelfTest(string[] paths)
         {
+            var controlFails = ControlStates.SelfTest();
+            foreach (var f in controlFails) Console.WriteLine("CONTROL STATE FAIL " + f);
+            Console.WriteLine("Control states (checkbox, button, list, regions): " + (controlFails.Count == 0 ? "match Vision Suite byte for byte" : controlFails.Count + " failed"));
+            if (controlFails.Count > 0) return 1;
             var files = new List<string>();
             if (paths.Length == 0) foreach (var r in Config.Load().Roots) files.AddRange(JobLibrary.SafeEnumerate(r.Path).Where(JobLibrary.IsJobFile));
             else foreach (var p in paths) files.AddRange(Directory.Exists(p) ? JobLibrary.SafeEnumerate(p).Where(JobLibrary.IsJobFile) : new[] { p });
@@ -225,6 +230,25 @@ namespace IsvsMcp
                     VisionSuiteImport.SaveJobAs(VisionSuiteUi.MainWindow(), Path.GetFullPath(args[2]), args.Length > 3 && args[3] == "--overwrite", Console.WriteLine);
                     Console.WriteLine("saved; open: " + VisionSuiteImport.CurrentJobTitle(VisionSuiteUi.MainWindow()));
                     break;
+                case "dump":
+                    {
+                        // read-only: the controls of every open dialog, or of a named part of the main window (e.g. FilmstripPanel)
+                        var main = VisionSuiteUi.MainWindow();
+                        int depth = args.Length > 3 ? int.Parse(args[3]) : 8;
+                        if (args.Length > 2 && args[2] != "dialogs")
+                        {
+                            var part = VisionSuiteUi.Locate(main, args[2], required: false);
+                            if (part == null) { Console.WriteLine("not found: " + args[2]); break; }
+                            foreach (var line in VisionSuiteUi.Dump(part, depth)) Console.WriteLine(line);
+                        }
+                        else
+                            foreach (var d in VisionSuiteUi.Dialogs())
+                            {
+                                Console.WriteLine("=== dialog: " + d.Current.Name + " (" + d.Current.ClassName + ")");
+                                foreach (var line in VisionSuiteUi.Dump(d, depth)) Console.WriteLine(line);
+                            }
+                        break;
+                    }
                 case "dialog":
                     {
                         // Open a dialog via a button id, dump its controls, then cancel it.

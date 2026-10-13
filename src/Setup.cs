@@ -80,16 +80,30 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// Spreadsheet jobs run on the In-Sight 3800, 3900, 6900 Controller, 8900 and L38 series. The 2800 series and
-        /// Advantage cameras are EasyBuilder-only, so their emulators cannot host a spreadsheet job.
+        /// Spreadsheet jobs run on the In-Sight 2802, 3800, 3900, 6900 Controller, 8900 and L38. The other 2800
+        /// models and Advantage cameras are EasyBuilder-only, so their emulators cannot host a spreadsheet job.
         /// </summary>
         public static bool RunsSpreadsheet(string model)
         {
             var k = ModelKey(model);
-            return k.StartsWith("38") || k.StartsWith("39") || k.StartsWith("69") || k.StartsWith("89") || k.StartsWith("L38");
+            return k.StartsWith("2802") || k.StartsWith("38") || k.StartsWith("39") || k.StartsWith("69") || k.StartsWith("89") || k.StartsWith("L38");
         }
 
-        public const string SpreadsheetSeries = "3800, 3900, 6900 Controller, 8900 or L38";
+        public const string SpreadsheetSeries = "2802, 3800, 3900, 6900 Controller, 8900 or L38";
+
+        /// <summary>The USB licence key (WIBU CodeMeter) that the PC emulator needs to run Edge AI tools, or null.
+        /// Without it EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect and EdgeAIRead cells show errors in the emulator.</summary>
+        public static string EdgeAiKey()
+        {
+            try
+            {
+                using (var q = new ManagementObjectSearcher("SELECT Name, DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\\\VID_064F%'"))
+                    foreach (ManagementObject mo in q.Get())
+                        return "CodeMeter USB key" + (Process.GetProcessesByName("CodeMeter").Length > 0 ? ", CodeMeter running" : ", CodeMeter service NOT running");
+            }
+            catch (Exception ex) { Log.Write("Could not look for the licence key: " + ex.Message); }
+            return null;
+        }
 
         public static bool VersionMatches(string version, string wanted)
         {
@@ -391,7 +405,7 @@ namespace IsvsMcp
         {
             if (string.IsNullOrEmpty(model)) throw new ToolException("Choose the camera model to emulate (e.g. IS3812M).");
             if (!RunsSpreadsheet(model))
-                throw new ToolException(model + " cannot run spreadsheet jobs (the 2800 series and Advantage are EasyBuilder-only). Choose a " + SpreadsheetSeries + " model, e.g. IS3812M.");
+                throw new ToolException(model + " cannot run spreadsheet jobs (only the IS2802 of the 2800 series has the spreadsheet; Advantage is EasyBuilder-only). Choose a " + SpreadsheetSeries + " model, e.g. IS3812M.");
             if (!install.Emulators.Any(e => VersionMatches(e.Version, version)))
                 throw new ToolException("The In-Sight " + version + " emulator is not installed (installed: " + string.Join(", ", install.Emulators.Select(e => e.Version).ToArray()) +
                                         "). Install In-Sight " + version + " for Vision Suite from cognex.com.");
@@ -458,6 +472,52 @@ namespace IsvsMcp
                 // let it register on the network so the Home page lists it
                 Thread.Sleep(4000);
                 return "Started the emulator: " + up.Describe() + " in " + (sw.ElapsedMilliseconds / 1000) + " s.";
+            }
+            finally
+            {
+                CloseWindow(win);
+                if (before != null) { try { SelectTab(before); } catch (ElementNotAvailableException) { } }
+            }
+        }
+
+        /// <summary>
+        /// Stops the emulator Vision Suite is running (Home > gear > Emulator > Stop) and waits for its process to
+        /// end. The caller saves a backup of the open job first: stopping closes the spreadsheet that is connected to it.
+        /// </summary>
+        public static string StopEmulator(Action<string> say)
+        {
+            var running = RunningEmulators().Where(e => e.FromVisionSuite).ToList();
+            if (running.Count == 0) return "No emulator was running.";
+            var main = VisionSuiteUi.MainWindow();
+            var before = SelectedTab(main);
+            var win = OpenEmulatorWindow(main, say);
+            try
+            {
+                var button = Child(win, "StartStop_Button", 5000, TreeScope.Descendants);
+                if (button == null || !button.Current.IsEnabled) throw new ToolException("The emulator Stop button is not available.");
+                var dialogsBefore = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
+                Click(button, "Stop");
+                say("Stopping the " + running[0].Model + " emulator");
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 90000)
+                {
+                    Thread.Sleep(1000);
+                    if (!RunningEmulators().Any(e => e.FromVisionSuite)) break;
+                    var msg = VisionSuiteUi.Dialogs().FirstOrDefault(d =>
+                    {
+                        try { return d.Current.AutomationId != "EmulatorSettings_Window" && !dialogsBefore.Contains(d.Current.NativeWindowHandle); }
+                        catch (ElementNotAvailableException) { return false; }
+                    });
+                    if (msg != null)
+                    {
+                        string text;
+                        try { text = msg.Current.Name + ": " + VisionSuiteUi.DialogText(msg); } catch (ElementNotAvailableException) { continue; }
+                        throw new ToolException("Vision Suite asked something while stopping the emulator: " + text + " - answer it in Vision Suite, then try again.");
+                    }
+                }
+                if (RunningEmulators().Any(e => e.FromVisionSuite)) throw new ToolException("The emulator did not stop within 90 s.");
+                Thread.Sleep(2000);
+                return "Stopped the " + running[0].Describe() + " emulator (" + (sw.ElapsedMilliseconds / 1000) + " s).";
             }
             finally
             {

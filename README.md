@@ -6,11 +6,13 @@ Build, test and document **Cognex In-Sight spreadsheet jobs** by talking to Clau
 
 You show Claude the customer's images and say what must pass or fail. Claude then:
 
-1. Studies the images.
-2. Designs the inspection with standard Cognex In-Sight functions.
-3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it.
-4. Runs it on every test image.
-5. Hands you a job report with results, inspection times and screenshots.
+1. Studies the images on your PC and walks you through what it sees, image by image, in the chat.
+2. Designs the inspection with standard Cognex In-Sight functions, using the Cognex reference library for the
+   camera, lens, lighting and wiring (plus your own manuals).
+3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder.
+4. Runs it on the training images while improving it, then once on held-back test images.
+5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, results, inspection times
+   and evidence images.
 
 The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no network service or telemetry. Your AI host (for example, Claude Desktop) controls what conversation and tool content is sent to its model provider.
 
@@ -50,25 +52,20 @@ the company certificate, silent install for many PCs, and the Claude organisatio
 
 ## First use: type "quick start"
 
-Open a new chat and type **quick start**. The Quick Start panel (top of this page) appears in the chat and checks
-everything:
+Open a new chat and type **quick start** (or just describe the job you want). The Quick Start panel appears in the
+chat and takes you through four steps, one button each:
 
-- Vision Suite installed and running
-- the In-Sight 26.2 editor and emulator
-- an emulator for your camera model, connected and Offline
-- your project folder, its job and test images
+1. **Check PC**: In-Sight Vision Suite, the In-Sight 26.2 spreadsheet editor and emulator, what is running, and the
+   Edge AI USB licence key.
+2. **Choose**: the camera model (the panel suggests models whose sensor matches your images; the IS2802 is included),
+   the project folder (browse right in the panel; recent projects are one click), a new or existing job and the test
+   images. Nothing from last time is picked for you.
+3. **Prepare**: one click opens Vision Suite, starts (or switches) the emulator, connects the editor and loads an
+   image. Leave Vision Suite untouched while it works.
+4. **Ready**: a recap of the setup and a live view of what Claude is doing in the chat. **Start in chat** hands over.
 
-Then follow the single next-step button:
-
-1. Choose the **Camera model**.
-2. Click **Choose project folder →** and select the folder with your job and test images.
-3. Click **Prepare workspace →**. Vision Suite and the emulator start, and the editor connects. Leave Vision Suite untouched while it works.
-4. When the checks pass, the same button becomes **Start working →**. Continue in the chat.
-
-The newest job and image folder are selected automatically. Open **Job and test images** to change them, or choose **New job**. Checks stay collapsed when ready; any blockers open automatically. **Check again** is inside the checks section.
-
-Your choices are remembered for next time. In Claude Code the same checklist appears as text; ask Claude to "get
-everything ready".
+Claude waits for the panel instead of asking the same questions in the chat. In Claude Code the same checklist appears
+as text; ask Claude to "get everything ready".
 
 ## Building a job, step by step
 
@@ -76,45 +73,52 @@ This walkthrough uses the included demo (synthetic images of 24 rings, so it can
 
 > *Project folder Accounts/Demo-Ring-Check. Build a job that finds every ring and fails the tray if any ring has a gap.*
 
-**1. Claude studies the images.** It looks at good and bad images and measures the parts (positions, sizes,
-brightness, lighting fall-off), so every region and threshold has a reason. It explains the plan in plain language
-first.
+**1. Claude studies the images, locally.** A contact sheet shows all of them at once; single images open large in
+the chat with Claude's notes, so you can follow its reasoning. It measures the parts (positions, sizes, brightness,
+lighting fall-off) so every region and threshold has a reason, splits the images into a **training set** and a
+held-back **test set**, and explains the plan in plain language first. Nothing is uploaded.
+
+<p align="center"><img src="docs/images/image-walkthrough.png" width="560" alt="Image walkthrough panel with Claude's note"></p>
 
 **2. Claude designs the sheet and shows you a preview** before anything touches Vision Suite. Every job uses the same
 easy-to-read layout:
 
-- the settings you may change in yellow boxes
+- the settings you may change, as the control that fits: regions you drag on the image (each with a **Show**
+  checkbox), a **Train** button per pattern, checkboxes, lists and number boxes
 - the result and the **total inspection time** at the top right
 - each Cognex tool on its own labelled row
 - one row per part
 
 ![Sheet layout preview](docs/images/sheet-layout.png)
 
-**3. Claude builds it in Vision Suite**, starting from a blank job. It backs up the job that was open, pastes the
-design, trains the pattern on the training image, checks it, and saves. Vision Suite signs the job. The demo
-(1,239 cells) takes about 20 seconds.
+**3. Claude builds it in Vision Suite**, starting from a blank job, in a new folder of its own inside the project
+(`<Name>-Claude-<MMdd-HHmm>`). It keeps a backup of the open job only if it has unsaved changes, pastes the design,
+trains the pattern on a training image, checks it and saves. Vision Suite signs the job. The demo (1,239 cells) takes
+about 20 seconds.
 
 ![The demo job in Vision Suite](docs/images/vision-suite-demo.png)
 
-**4. Claude runs it on every test image** and reports PASS/FAIL and the total inspection time per image. The result is
-drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
+**4. Claude runs it** on the training images while improving it, then once on the held-back test images (optionally
+from Vision Suite's Record/Playback filmstrip), and reports PASS/FAIL per set and the total inspection time. The
+result is drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>
 
-**5. You get the job report.** It appears in the chat, and a copy sits next to the job as a web page and a `.zip`. It
-contains:
+**5. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
+to the job, and in the chat. It contains:
 
-- an overview and results per image
-- the slowest and average time, and where the time goes
-- a step-by-step breakdown of the sheet
-- the settings and the Cognex functions used
-- screenshots and maintenance notes
+- a cover and the assessment with three findings
+- the system overview and customer requirements, and the proposed system
+- camera, lens, working distance, field of view and resolution (from the Cognex reference data)
+- results per training and test set, the slowest and average time, and where the time goes
+- OK/NG evidence images, how the job works, settings, functions, maintenance and next steps
 
 ![Branded job report with image results and inspection times](docs/images/job-report.png)
 
 *Presentation preview using synthetic demo data and illustrative timings, not a new measured inspection run.*
 
-Reports use the official Cognex logo, embedded typography, clear Pass and Fail labels, and expandable technical detail. **Open report** is the main action in the chat; **More** holds package and refresh options. Fonts and images work offline. Printing expands all report sections.
+Reports use the Cognex wordmark and design system (Arial Black titles, yellow rules, OK/NG chips) and work offline.
+**Open PDF** is the main action in the chat.
 
 <details>
 <summary>Quick Start on a narrow screen</summary>
@@ -128,11 +132,13 @@ the same way.
 
 ```
 <project folder>/
-  Cap-Check.jobx                        the job, saved and signed by Vision Suite
-  Claude-Docs/Cap-Check/                job report (.html), sheet picture, screenshots, Cap-Check-package.zip
-  Claude-Designs/Cap-Check.design.json  the design: reuse it for the next job, or rebuild this one from it
-  Claude-Runs/                          a saved copy per test image (where the results come from)
-  Claude-Backups/                       the job that was open in Vision Suite before each change
+  (the customer's own files, untouched)
+  Cap-Check-Claude-1013-1031/            one folder per new job
+    Cap-Check.jobx                        the job, saved and signed by Vision Suite
+    images.json                           which original images are the training set and which the test set (no copies)
+    Claude-Docs/Cap-Check/                report (.pdf and .html), sheet picture, screenshots, Cap-Check-package.zip
+    Claude-Designs/Cap-Check.design.json  the design: reuse it for the next job, or rebuild this one from it
+    Claude-Backups/                       the open job, only when it had unsaved changes (newest 5 kept)
 ```
 
 Ask *"open the job report"* or *"show me the package"* and Claude opens it on your PC. The `.zip` holds everything,
@@ -148,18 +154,26 @@ including the signed job, so it's easy to e-mail.
 - *Explain this existing job cell by cell and point out problems.* (works on any `.jobx`)
 - *Make the job faster without changing the results.*
 - *Write the job report with a maintenance section for the customer's technicians.*
+- *Which lens and working distance for a 70 mm field of view on the IS3905M?*
+- *What is the pinout of the 3900 breakout cable?* / *How do I set up EtherNet/IP with a ControlLogix?*
+- *These scratches vary a lot. Would Edge AI be better here?*
 
 ## The tools (for reference)
 
 | Tool | What it does |
 |---|---|
-| `quick_start` | Checks the PC and gets Vision Suite, the 26.2 emulator, the project folder and job ready (panel in the chat). |
+| `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, follow Claude's work. |
+| `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator). |
 | `browse_folders`, `choose_path` | Pick a project folder in the chat, or with the Windows picker. |
+| `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets (no copies), many images at once, loading the Record/Playback filmstrip. |
+| `camera_reference`, `search_reference`, `read_reference` | Cognex cameras, lenses, lighting, wiring, protocols, validation, the spreadsheet playbook, every In-Sight function, and your own manuals. |
+| `optics_calculator` | Lens, working distance, field of view, mm per pixel and pixels per feature for a camera. |
+| `report_issue` | Logs a connector problem for the developers instead of guessing. |
 | `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots. |
 | `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the chat. |
-| `document_job`, `open_path` | Job report and package; opens files and folders on your PC. |
+| `document_job`, `open_path` | Job and application report (PDF and HTML) and package; opens files and folders on your PC. |
 | `view_image`, `analyze_image` | Look at and measure the customer's images: blobs, bands, rings, sectors, ring inspection. |
 | `read_job`, `compare_jobs`, `validate_job`, `get_cells`, `search_jobs` | Read, diff and check any existing job, and find how a function was used before. |
 | `lookup_function`, `search_help`, `read_help`, `list_functions` | The In-Sight help installed on your PC. |
@@ -170,7 +184,7 @@ including the signed job, so it's easy to e-mail.
 - **Only Vision Suite writes job files.** In-Sight signs every `.jobx`. The connector never edits or signs one; it
   pastes cells into Vision Suite like a person would.
 - **Nothing is lost.**
-  - The job open in Vision Suite is backed up before every change.
+  - Before the open job is replaced, it is backed up if it has changes that are not saved anywhere else.
   - If Vision Suite rejects something or a check fails, it is reset to a clean job and nothing is saved.
   - Existing files are never overwritten without a backup.
 - **Only your folders.** The connector reads and writes only inside the folders you choose.
@@ -178,16 +192,26 @@ including the signed job, so it's easy to e-mail.
 
 ## Design and presentation
 
-- [Design system](design.md): typography, Cognex palette, components, responsive behavior, tokens, references, accessibility and report rules.
-- [Latest reference mockup](docs/design/reference-mockup.png) and [industrial product logo](docs/branding/insight-industrial-logo.png).
+- [Design system](design.md): the Cognex design system as used by the panels and the report.
 - [Presentation checks](tests/presentation/README.md): reproduce report fixtures, UI checks and screenshots.
 
-The visual refresh covers Claude widgets and generated reports. The imported spreadsheet layout, formulas, inspection behavior and signing workflow are unchanged. Screenshots above reflect this source revision; released installers update when a new release is built.
+## Reference library and Edge AI
+
+The connector ships curated Cognex reference cards (`docs/reference`): every spreadsheet camera family (IS2800,
+IS3800 incl. line scan, IS3900, IS6900, IS8900, L38) with models, sensors, lens and field-of-view tables, lights, I/O
+wiring and accessories; lighting, lenses and optics, communications and PLC integration, validation, Vision Suite
+tools, the product guide, an expert **spreadsheet playbook** and a catalogue of every In-Sight 26.2 function. It also
+indexes your own manuals and datasheets (by default the *Helpful Resources* folder in Documents/OneDrive; newest
+version first, cached on the PC). For anything that may have changed, Claude cross-checks cognex.com.
+
+Edge AI (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) is used where it beats rule-based tools: high
+part variation, cosmetic defects, long tuning. In the PC emulator these tools need the USB licence key; Quick Start
+shows whether it is plugged in.
 
 ## More
 
-- [docs/design-files.md](docs/design-files.md): the layout template and design files (settings, steps, results,
-  tables, `{Name}` references, checks).
+- [docs/design-files.md](docs/design-files.md): the layout template and design files (settings and their controls,
+  regions, steps, results, tables, `{Name}` references, the application block, checks).
 - [docs/spreadsheet-primer.md](docs/spreadsheet-primer.md): the In-Sight rules the connector follows (names, timers,
   pasting, graphics, speed).
 - [docs/troubleshooting.md](docs/troubleshooting.md): common problems and fixes.

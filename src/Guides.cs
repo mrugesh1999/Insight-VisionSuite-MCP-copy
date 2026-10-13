@@ -10,22 +10,31 @@ namespace IsvsMcp
     public static class Guides
     {
         public const string ServerInstructions =
-@"Connector for Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): Claude designs, builds, tests and documents In-Sight spreadsheet jobs (.jobx) with the user.
+@"Connector for Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): Claude designs, builds, tests and documents In-Sight spreadsheet jobs (.jobx) with the user, working like an experienced Cognex application engineer.
 
-START every conversation with quick_start (action 'check'). In Claude Desktop it shows a Quick Start panel in the chat. If something is missing, offer quick_start action='ready': it starts Vision Suite, starts the 26.2 emulator for the camera model, connects the spreadsheet editor, opens the job and loads a test image. Ask for the camera model and the PROJECT FOLDER (one folder holding the customer's job and images) if unknown; browse_folders lists folders, choose_path opens a Windows picker. Spreadsheet jobs need a 3800, 3900, 6900 Controller, 8900 or L38 camera; the 2800 and Advantage are EasyBuilder-only.
+START: call quick_start ONCE at the beginning of a conversation. In Claude Desktop it opens the Quick Start panel, where the user checks the PC, picks the camera model, the project folder, a new or existing job and the test images, and prepares Vision Suite with one button. While the panel is open do NOT ask for any of these in the chat, do not open pickers and do not run workspace_setup yourself: point to the panel in one sentence and end your turn. The panel tells you when the user is done. Without a panel, or when the user asks in the chat, use workspace_setup (status, choose, ready, switch_emulator). Spreadsheet cameras: IS2802, 3800, 3900, 6900 controller, 8900 and L38.
 
-BUILDING A JOB - always in this order:
-1. Study: list_files / read_job on the project's jobs; view_image and analyze_image on the customer's images (blobs, bands, radial, sectors, rings, ring_inspection).
-2. Solve it locally first: measure positions, sizes, brightness and expected counts with analyze_image so every region and threshold has a reason. The job itself may only use Cognex In-Sight functions: lookup_function and search_jobs give exact syntax and proven use.
-3. Design with the layout template: import_to_vision_suite 'layout' (title, notes, settings, steps of tools, results, tables; guide isvs://guide/design-files). Settings become Setting_*, results Result_*, timing Speed_*; Speed_TotalMs (total inspection time) is always reported - speed matters.
-4. dry_run=true, fix every error and warning; preview_sheet and show the picture to the user.
-5. import_to_vision_suite with start_from='blank', image=<training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
-6. vision_suite_run_images on all test images; report PASS/FAIL and the total inspection time per image; improve and re-import until it is right.
-7. Every build and run refreshes the job package next to the job (Claude-Docs: report .html, sheet picture, design file, .zip incl. the signed job). In Claude Desktop the report appears in the chat. Tell the user where it is, offer open_path, and attach the files if your app can.
+IMAGES: the connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox. Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a 'note' saying what you check: it shows large in the chat so the user follows your reasoning), and measure with analyze_image. Split them with image_sets: a TRAINING set (5-15 images covering every class and variation) to develop on, and a held-back TEST set to measure the finished job once. A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
+
+KNOW THE HARDWARE AND THE TOOLS (and check that the documentation is current):
+- camera_reference <model>: sensor, pixel size, lens and FOV tables, lights, I/O wiring, protocols, Edge AI licensing, accessories. optics_calculator: lens, working distance, field of view, mm/pixel, pixels per feature.
+- camera_reference spreadsheet-playbook: expert recipes per application type (presence, orientation, counting, gauging, defects, OCR and codes, colour, assembly), regions, image filters, fixturing and speed. camera_reference function-catalog: every In-Sight 26.2 function by category. Exact syntax: lookup_function, search_help, read_help (the installed 26.2 help). Proven use: search_jobs over the user's own jobs.
+- search_reference / read_reference: the user's own manuals, datasheets, catalogues and wiring guides (newest version first). For anything that may have changed, cross-check the latest documents on cognex.com and support.cognex.com.
+- Edge AI tools (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) beat rule-based tools when parts vary a lot, defects are cosmetic or textured, or rules would take long to tune. In the PC emulator they need the USB licence key (quick_start shows whether it is plugged in); without it they show errors - say so and offer a rule-based design.
+
+BUILDING A JOB - in this order:
+1. Study the images and the application (requirements, speed budget, camera); explain the strategy in plain language with the Cognex functions you will use.
+2. Solve it locally first with analyze_image, so every region and threshold has a reason.
+3. Design with the layout template (import_to_vision_suite 'layout'; guide isvs://guide/design-files) using the right controls: interactive regions (type region / composite_region with add and subtract shapes; tools take the region cell) instead of X/Y numbers, a Show checkbox per region (automatic), a button to train each pattern, floats for scores, lists for named choices. Settings become Setting_*, results Result_*, timing Speed_*; Speed_TotalMs (total inspection time) is always reported - speed matters.
+4. dry_run=true, fix every error and warning; preview_sheet and show it.
+5. import_to_vision_suite start_from='blank', image=<a training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
+6. vision_suite_run_images images='train' while improving; images='test' once at the end (playback=true plays them from Vision Suite's Record/Playback filmstrip). Report PASS/FAIL per set and the inspection time.
+7. Every build and run refreshes the job package: the job and application report as PDF and HTML in the Cognex style, sheet picture, design, .zip. Fill its application pages with document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
+ISSUES: when a connector tool fails in a way that looks like a bug, call report_issue and carry on with a workaround. Do not try to find, clone or edit the connector's source code.
 
 IN-SIGHT RULES (Vision Suite rejects violations with 'WebException: NotFound'): cell names use letters, digits and _ only (no dots), unique; GetJobTimeOutElapsed/GetJobTimeOutRemaining must be the whole formula and take single cells or comma lists (no ranges); a text result of If/Choose needs its own cell before it is plotted; no circular references; A0 stays AcquireImage(); result text goes inside the image at the top-left (PlotString font sizes are screen points: 24 for PASS/FAIL, 12 for details). More in isvs://guide/spreadsheet-primer.
 
-SAFETY: only Vision Suite writes and signs .jobx files - never edit one any other way. The job open in Vision Suite is backed up (Claude-Backups) before any change; never pass backup_current=false unless the user said so. Tell the user not to touch Vision Suite while a tool drives it.";
+SAFETY: only Vision Suite writes and signs .jobx files - never edit one any other way. Before the open job is replaced, the connector keeps a backup in Claude-Backups if it has changes that are not saved anywhere else; never pass backup_current=false unless the user said so. Tell the user not to touch Vision Suite while a tool drives it.";
 
         public static void Register(McpServer server, Toolbox tb)
         {
@@ -51,13 +60,25 @@ SAFETY: only Vision Suite writes and signs .jobx files - never edit one any othe
                 Read = () => Embedded("jobx-format.md")
             });
 
+            foreach (var card in Reference.Cards)
+            {
+                var c = card;
+                server.Resources.Add(new ResourceDef
+                {
+                    Uri = "isvs://reference/" + c.Id,
+                    Name = c.Title,
+                    Description = "Reference card: " + (c.Covers ?? c.Title),
+                    Read = () => "# " + c.Title + "\n\n" + c.Text + (string.IsNullOrEmpty(c.Sources) ? "" : "\n\nSources: " + c.Sources)
+                });
+            }
+
             server.Prompts.Add(new PromptDef
             {
                 Name = "quick_start",
                 Title = "Quick start",
                 Description = "Check this PC and get Vision Suite, the In-Sight 26.2 emulator and the project folder ready.",
-                Render = a => "Run quick_start (action 'check') and walk me through anything that is not ready. If Vision Suite, the emulator or the spreadsheet " +
-                              "editor is missing, offer to do it with quick_start action='ready'. Ask me for the camera model and the project folder if they are not set."
+                Render = a => "Open the Quick Start panel (quick_start). I will check the PC, choose the camera, project folder, job and images and prepare " +
+                              "Vision Suite in the panel; wait for it to tell you I'm done."
             });
             server.Prompts.Add(new PromptDef
             {
@@ -73,11 +94,11 @@ SAFETY: only Vision Suite writes and signs .jobx files - never edit one any othe
                     "Project folder: " + (a.Str("project") ?? "?") + "\nGoal: " + (a.Str("goal") ?? "?") + "\n\n" +
                     "Using the insight-vision-suite tools:\n" +
                     "1. quick_start with project_folder set; make sure Vision Suite and the 26.2 emulator are ready.\n" +
-                    "2. Study: read_job on existing jobs, view_image on good and bad images, analyze_image to measure parts, positions, brightness and variation.\n" +
-                    "3. Explain the strategy in plain language first (locate -> measure -> decide -> show -> report), with the Cognex functions you will use (lookup_function each).\n" +
-                    "4. Write the design with the layout template (title, notes, settings, steps, results, tables), dry_run it, fix every issue, preview_sheet and show me.\n" +
-                    "5. import_to_vision_suite from a blank job with the training image and a verify check; then vision_suite_run_images on all test images.\n" +
-                    "6. Report PASS/FAIL and the total inspection time per image, improve until right, and finish with the job report (document_job) - tell me where the package is."
+                    "2. Study: camera_reference for the camera, contact_sheet over all images, view_image (with notes) on good and bad ones, analyze_image to measure parts, positions, brightness and variation. Split the images with image_sets (training and held-back test).\n" +
+                    "3. Explain the strategy in plain language first (locate -> measure -> decide -> show -> report), with the Cognex functions you will use (spreadsheet-playbook, lookup_function each).\n" +
+                    "4. Write the design with the layout template (interactive regions, Show checkboxes, Train buttons, results, speed), dry_run it, fix every issue, preview_sheet and show me.\n" +
+                    "5. import_to_vision_suite from a blank job with a training image and a verify check; run images='train' while improving, then images='test' once.\n" +
+                    "6. Report PASS/FAIL per set and the inspection time, and finish with the job and application report (document_job application={...}): tell me where the PDF is."
             });
             server.Prompts.Add(new PromptDef
             {

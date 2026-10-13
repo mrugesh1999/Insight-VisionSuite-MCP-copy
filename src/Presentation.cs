@@ -22,21 +22,20 @@ namespace IsvsMcp
             return "data:" + mime + ";base64," + Convert.ToBase64String(Asset(name));
         }
 
+        /// <summary>The report's styles: Cognex deck layout with Arial Black / Arial (system fonts, nothing to download).</summary>
         public static string Styles()
         {
-            return "@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url('" +
-                DataUri("space-grotesk.woff2", "font/woff2") + "') format('woff2')}\n" +
-                Encoding.UTF8.GetString(Asset("design-tokens.css")) + "\n" + Encoding.UTF8.GetString(Asset("report.css"));
+            return Encoding.UTF8.GetString(Asset("report.css"));
         }
 
-        public static string Logo()
+        /// <summary>The Cognex wordmark as inline SVG; its colour follows the CSS colour of where it is placed.</summary>
+        public static string Wordmark(string cssClass)
         {
-            return "<img class=\"cognex-logo\" alt=\"Cognex\" width=\"116\" height=\"14\" src=\"" + DataUri("cognex-logo.png", "image/png") + "\">";
+            var svg = Encoding.UTF8.GetString(Asset("cognex-wordmark.svg")).Trim();
+            return svg.Replace("<svg ", "<svg class=\"" + cssClass + "\" ");
         }
 
-        public static string Mark()
-        {
-            return "<img class=\"product-icon\" alt=\"\" width=\"84\" height=\"84\" src=\"" + DataUri("insight-mark.png", "image/png") + "\">";
-        }
+        // kept for older callers: the wordmark in black
+        public static string Logo() { return Wordmark("cognex-logo"); }
     }
 }

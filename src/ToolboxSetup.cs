@@ -7,14 +7,18 @@ using System.Text;
 
 namespace IsvsMcp
 {
-    /// <summary>Quick start (checks + getting Vision Suite and the emulator ready), pickers, opening files, task waiting.</summary>
+    /// <summary>Quick start (the in-chat setup panel), workspace setup, pickers, opening files, task waiting.</summary>
     public sealed partial class Toolbox
     {
         public const string QuickStartUi = "ui://insight-vision-suite/quick-start.html";
         public const string JobReportUi = "ui://insight-vision-suite/job-report.html";
+        public const string WalkthroughUi = "ui://insight-vision-suite/image-walkthrough.html";
 
         /// <summary>Tool _meta that shows an in-chat panel (MCP Apps) with the tool's result.</summary>
         public static JsonObject UiMeta(string uri) { return Json.Obj("ui", Json.Obj("resourceUri", uri), "ui/resourceUri", uri); }
+
+        /// <summary>Tool _meta for tools that only the in-chat panels call (hidden from the model).</summary>
+        public static JsonObject AppOnly() { return Json.Obj("ui", Json.Obj("visibility", Json.Arr("app"))); }
 
         private void RegisterSetupTools(McpServer server)
         {
@@ -25,23 +29,51 @@ namespace IsvsMcp
                 ReadOnly = false,
                 Meta = UiMeta(QuickStartUi),
                 Description =
-                    "START HERE in every new conversation. Checks this PC and gets it ready: In-Sight Vision Suite installed and running, the In-Sight 26.2 " +
-                    "spreadsheet editor and emulator installed, an emulator running for the chosen camera model (3800, 3900, 6900 Controller, 8900 or L38 - the " +
-                    "2800 and Advantage cannot run spreadsheets), the spreadsheet editor connected and Offline, and the PROJECT FOLDER: the one folder holding the " +
-                    "customer's job(s) and test images (found automatically inside it; job_file / image_folder pick others). In Claude Desktop it shows an " +
-                    "interactive Quick Start panel inside the chat. action='check' (default) only looks. action='ready' does every missing step: starts Vision " +
-                    "Suite, starts the emulator, connects the spreadsheet, opens the job (after backing up the open one) and loads the first test image. Single " +
-                    "steps: start_vision_suite, start_emulator, connect, open_job, load_image. Choices are remembered for next time. Long steps may return a " +
-                    "task id: then call wait_for_task. If the user has no project folder yet, use choose_path (purpose 'project').",
+                    "START HERE, once per conversation. In Claude Desktop it opens the Quick Start panel in the chat, where the user checks this PC (In-Sight " +
+                    "Vision Suite and the In-Sight 26.2 editor and emulator), picks the camera model, the project folder, new or existing job and the test " +
+                    "images, and prepares Vision Suite with one button. While the panel is open the user answers there: do NOT ask for the camera, folder, job, " +
+                    "images or setup in the chat, do not open choose_path and do not call workspace_setup yourself - reply with one short sentence pointing to " +
+                    "the panel and end your turn; the panel sends a message when the user is done. Pass project_folder / emulator_model only when the user " +
+                    "already named them. Hosts without panels get the checks as text: then use workspace_setup. Call it again only if the user asks.",
                 InputSchema = S.Object(S.Props(
-                    "action", S.Enum("What to do (default check).", "check", "ready", "start_vision_suite", "start_emulator", "connect", "open_job", "load_image", "remember", "stop_leftover_emulators"),
-                    "emulator_model", S.Str("Camera model to emulate, e.g. IS3812M (the customer's camera). Default: the remembered/last used model."),
+                    "emulator_model", S.Str("Camera model the user named, e.g. IS3905M. Leave out otherwise: the user picks it in the panel."),
+                    "project_folder", S.Str("Project folder the user named (job + test images). Leave out otherwise: the user picks it in the panel."),
+                    "job_file", S.Str("A .jobx in the project to work on, or 'new' for a new job built from scratch."),
+                    "image_folder", S.Str("Folder (or one image) with the test images, if the user named it."))),
+                Handler = QuickStartPanel
+            });
+            server.Tools.Add(new ToolDef
+            {
+                Name = "workspace_setup",
+                Title = "Workspace setup",
+                ReadOnly = false,
+                Description =
+                    "The Quick Start steps without the panel, and the current state. action 'status' (default): what is installed and running, and the chosen " +
+                    "camera model, project folder, job and test images. 'choose': set any of them (remembered). 'ready': start Vision Suite, start the In-Sight " +
+                    "26.2 emulator for the camera model, connect the spreadsheet editor (Offline), open the job (the open one is backed up first) and load the first " +
+                    "test image. 'switch_emulator': back up the open job, stop the running emulator and start the chosen model (also: ready with switch_emulator=true). " +
+                    "Single steps: start_vision_suite, start_emulator, connect, open_job, load_image, stop_leftover_emulators. 'start': record that setup is " +
+                    "finished. Use it when the user asks in the chat or no panel is shown; while the Quick Start panel is open the user does this there. " +
+                    "Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Long steps return a task id: call wait_for_task.",
+                InputSchema = S.Object(S.Props(
+                    "action", S.Enum("What to do (default status).", "status", "choose", "ready", "switch_emulator", "start_vision_suite", "start_emulator", "connect", "open_job", "load_image", "stop_leftover_emulators", "start"),
+                    "emulator_model", S.Str("Camera model to emulate, e.g. IS3905M (the customer's camera; match the image size)."),
                     "emulator_version", S.Str("In-Sight version (default 26.2.0)."),
                     "project_folder", S.Str("The customer's project folder (job files + test images). Added to the workspace folders if needed."),
-                    "job_file", S.Str("A different .jobx than the newest one found in the project folder, or 'new' to build a new job from scratch (the default when the folder has no job)."),
+                    "job_file", S.Str("A different .jobx than the newest one in the project folder, or 'new' to build a new job from scratch (in its own new folder)."),
                     "image_folder", S.Str("A different image folder (or one image) than the one found in the project folder."),
+                    "switch_emulator", S.Bool("ready: if an emulator for another camera model is running, back up the open job, stop it and start the chosen model (default false)."),
                     "remember", S.Bool("Remember these choices for next time (default true)."))),
-                Handler = QuickStart
+                Handler = WorkspaceSetup
+            });
+            server.Tools.Add(new ToolDef
+            {
+                Name = "session_status",
+                Title = "Session status (panel)",
+                Meta = AppOnly(),
+                Description = "Live state for the in-chat Quick Start panel: choices, what is running, Claude's current Vision Suite operation and recent events. Not for the model: use workspace_setup.",
+                InputSchema = S.Object(S.Props("since", S.Int("The revision the panel already shows (the answer is short when nothing changed)."))),
+                Handler = SessionStatus
             });
             server.Tools.Add(new ToolDef
             {
@@ -49,11 +81,11 @@ namespace IsvsMcp
                 Title = "Choose a file or folder",
                 ReadOnly = false,
                 Description = "Opens the normal Windows file or folder picker on the user's screen (in front of Claude) and returns what they chose. " +
-                              "Use it instead of asking the user to type a path: kind='folder' for the project folder (or an image folder), 'job' for a .jobx, 'image' for one image. " +
-                              "With purpose set, the choice is remembered as the default for quick_start and added to the workspace folders. Tell the user to look for the dialog.",
+                              "Use it only when the user asks for a picker or no Quick Start panel is shown: kind='folder' for the project folder (or an image folder), 'job' for a .jobx, 'image' for one image. " +
+                              "With purpose set, the choice is remembered as the default and added to the workspace folders. Tell the user to look for the dialog.",
                 InputSchema = S.Object(S.Props(
                     "kind", S.Enum("What to pick (default folder).", "folder", "job", "image", "file"),
-                    "purpose", S.Enum("Remember the choice as (optional): 'project' = the project folder quick_start uses.", "project", "images", "job"),
+                    "purpose", S.Enum("Remember the choice as (optional): 'project' = the project folder.", "project", "images", "job"),
                     "title", S.Str("Dialog title, e.g. 'Choose the folder with the test images'."),
                     "start_in", S.Str("Folder the dialog opens in (default: the remembered or first workspace folder)."))),
                 Handler = ChoosePath
@@ -63,7 +95,7 @@ namespace IsvsMcp
                 Name = "browse_folders",
                 Title = "Browse folders",
                 Description = "Lists the sub-folders of a folder on this PC with how many jobs (.jobx) and images each holds - the in-chat way to find the " +
-                              "project folder. Without a path it lists the usual starting places (Documents, OneDrive, Desktop, workspace folders, drives).",
+                              "project folder. Without a path it lists the usual starting places (recent projects, workspace folders such as Accounts, Documents, OneDrive, Desktop, drives).",
                 InputSchema = S.Object(S.Props("path", S.Str("Folder to list (default: the starting places)."))),
                 Handler = BrowseFolders
             });
@@ -72,7 +104,7 @@ namespace IsvsMcp
                 Name = "open_path",
                 Title = "Open file or folder",
                 ReadOnly = false,
-                Description = "Opens a file from the workspace on the user's PC with its normal app (job report .html in the browser, images, .json, .zip, .pdf) " +
+                Description = "Opens a file from the workspace on the user's PC with its normal app (job report .pdf/.html, images, .json, .zip) " +
                               "or a folder in File Explorer; reveal=true shows the file selected in its folder. Use it when the user wants to see or download a " +
                               "job package, report, design file or screenshot. Programs and scripts are never opened.",
                 InputSchema = S.Object(S.Props(
@@ -91,27 +123,25 @@ namespace IsvsMcp
                     "wait_seconds", S.Int("How long to wait in this call (default 40).", 1, 600))),
                 Handler = a => Tasks.Wait(a.Str("task_id"), Math.Min(Json.AsInt(a["wait_seconds"] ?? 40, 40) * 1000, Tasks.WaitMs))
             });
-            server.Resources.Add(new ResourceDef
+            foreach (var ui in new[]
             {
-                Uri = JobReportUi,
-                Name = "Job report panel",
-                Description = "In-chat job report (MCP Apps): results and speed per test image, screenshots, sheet picture, settings; buttons to open the files.",
-                MimeType = "text/html;profile=mcp-app",
-                Meta = Json.Obj("ui", Json.Obj("prefersBorder", true)),
-                Read = () => Guides.Embedded("job-report.html")
-            });
-            server.Resources.Add(new ResourceDef
+                new[] { JobReportUi, "Job report panel", "In-chat job report (MCP Apps): results and speed per test image, screenshots, sheet picture, settings; buttons to open the files.", "job-report.html" },
+                new[] { QuickStartUi, "Quick Start panel", "Interactive setup panel shown in the chat (MCP Apps): check the PC, choose camera and project, prepare Vision Suite, live recap.", "quick-start.html" },
+                new[] { WalkthroughUi, "Image walkthrough panel", "Shows the images Claude is studying, large, with its notes as it works (MCP Apps).", "image-walkthrough.html" }
+            })
             {
-                Uri = QuickStartUi,
-                Name = "Quick Start panel",
-                Description = "Interactive setup panel shown in the chat (MCP Apps): checks, start Vision Suite and the emulator, choose job/images.",
-                MimeType = "text/html;profile=mcp-app",
-                Meta = Json.Obj("ui", Json.Obj("prefersBorder", true)),
-                Read = () => Guides.Embedded("quick-start.html")
-            });
+                var file = ui[3];
+                server.Resources.Add(new ResourceDef
+                {
+                    Uri = ui[0], Name = ui[1], Description = ui[2],
+                    MimeType = "text/html;profile=mcp-app",
+                    Meta = Json.Obj("ui", Json.Obj("prefersBorder", true)),
+                    Read = () => Guides.Embedded(file)
+                });
+            }
         }
 
-        // ================================================================= quick start
+        // ================================================================= choices
 
         private sealed class Choices
         {
@@ -119,6 +149,7 @@ namespace IsvsMcp
             public bool NewJob;          // build a new job from scratch (no job in the project yet, or the user chose it)
             public bool NewJobChosen;    // the user picked "new job" (remembered); otherwise it only applies while the folder has no job
             public Setup.Project Scan;
+            public JobFolders.ImageSets Sets;
         }
 
         private const string NewJobChoice = "new";
@@ -127,6 +158,8 @@ namespace IsvsMcp
         /// Paths the user gives join the workspace folders: that is how the user grants access.</summary>
         private Choices CurrentChoices(JsonObject args, List<string> notes)
         {
+            if (args.Has("project_folder") || args.Has("account_folder")) Session.ProjectConfirmed = true;
+            if (args.Has("emulator_model")) Session.ModelConfirmed = true;
             var c = new Choices
             {
                 Version = args.Str("emulator_version") ?? Cfg.PreferredVersion,
@@ -135,6 +168,7 @@ namespace IsvsMcp
                 Job = args.Str("job_file"),
                 Images = args.Str("image_folder")
             };
+            c.Model = c.Model.Trim().ToUpperInvariant();
             bool changed = false;
             Func<string, string> take = p =>
             {
@@ -153,14 +187,16 @@ namespace IsvsMcp
             else c.Job = take(c.Job);
             c.Images = take(c.Images);
             bool projectChanged = (args.Has("project_folder") || args.Has("account_folder")) && !string.Equals(c.Project, Cfg.DefaultProject, StringComparison.OrdinalIgnoreCase);
+            if (projectChanged) Cfg.JobFolder = null;
             if (c.Project != null && Directory.Exists(c.Project))
             {
                 c.Scan = Setup.ScanProject(c.Project);
                 // the job / images remembered for this project, unless the project just changed
                 if (c.Job == null && !c.NewJob && !projectChanged && Cfg.DefaultJob == NewJobChoice && !args.Has("job_file")) c.NewJob = c.NewJobChosen = true;
-                if (c.Job == null && !c.NewJob && !projectChanged && Setup.IsInside(Cfg.DefaultJob, c.Project) && File.Exists(Cfg.DefaultJob)) c.Job = Cfg.DefaultJob;
+                if (c.Job == null && !c.NewJob && !projectChanged && Setup.IsInside(Cfg.DefaultJob, c.Project) && File.Exists(Cfg.DefaultJob) &&
+                    Cfg.DefaultJob.IndexOf("\\Claude-Runs\\", StringComparison.OrdinalIgnoreCase) < 0 && Cfg.DefaultJob.IndexOf("\\Claude-Backups\\", StringComparison.OrdinalIgnoreCase) < 0) c.Job = Cfg.DefaultJob;
                 if (c.Images == null && !projectChanged && Setup.IsInside(Cfg.DefaultImages, c.Project) && Directory.Exists(Cfg.DefaultImages)) c.Images = Cfg.DefaultImages;
-                if (c.Job == null && !c.NewJob) c.Job = c.Scan.Jobs.FirstOrDefault();
+                if (c.Job == null && !c.NewJob) c.Job = c.Scan.Jobs.FirstOrDefault(j => !JobFolders.IsJobFolder(Path.GetDirectoryName(j)) || Setup.IsInside(j, Cfg.JobFolder ?? "?"));
                 if (c.Job == null) c.NewJob = true;   // no job in the folder yet: Claude builds one from scratch
                 if (c.Images == null && c.Scan.ImageFolders.Count > 0) c.Images = c.Scan.ImageFolders[0].Key;
             }
@@ -170,30 +206,60 @@ namespace IsvsMcp
                 if (c.Job == null) c.NewJob = true;
                 if (c.Images == null && Cfg.DefaultImages != null && Directory.Exists(Cfg.DefaultImages)) c.Images = Cfg.DefaultImages;
             }
+            if (Cfg.JobFolder != null && c.Project != null && Setup.IsInside(Cfg.JobFolder, c.Project)) c.Sets = JobFolders.Load(Cfg.JobFolder);
             bool remember = !args.Has("remember") || args.Bool("remember");
             if (remember)
             {
                 bool dirty = changed;
                 if (args.Has("emulator_model") && c.Model != Cfg.DefaultModel) { Cfg.DefaultModel = c.Model; dirty = true; }
+                if (args.Has("emulator_model")) { Config.PushRecent(Cfg.RecentModels, c.Model, 6); dirty = true; }
                 if (c.Project != Cfg.DefaultProject) { Cfg.DefaultProject = c.Project; dirty = true; }
+                if (Session.ProjectConfirmed && c.Project != null && (args.Has("project_folder") || args.Has("account_folder"))) { Config.PushRecent(Cfg.RecentProjects, c.Project, 6); dirty = true; }
                 var jobChoice = c.NewJobChosen ? NewJobChoice : c.Job;
                 if (jobChoice != Cfg.DefaultJob) { Cfg.DefaultJob = jobChoice; dirty = true; }
                 if (c.Images != Cfg.DefaultImages) { Cfg.DefaultImages = c.Images; dirty = true; }
                 if (dirty) { try { Cfg.Save(); } catch (Exception ex) { notes.Add("Could not save the choices: " + ex.Message); } }
             }
+            if (projectChanged || args.Has("emulator_model") || args.Has("job_file") || args.Has("image_folder")) Session.Touch();
             return c;
         }
 
-        private ToolResult QuickStart(JsonObject args)
+        // ================================================================= quick start panel, workspace setup
+
+        private ToolResult QuickStartPanel(JsonObject args)
         {
-            var action = args.Str("action") ?? "check";
+            var notes = new List<string>();
+            // a fresh start: last time's project and camera are only suggestions until the user picks them
+            if (!args.Has("project_folder") && !args.Has("account_folder")) Session.ProjectConfirmed = false;
+            if (!args.Has("emulator_model")) Session.ModelConfirmed = false;
+            Session.Started = false;
+            var ch = CurrentChoices(args, notes);
+            var r = CheckResult(ch, notes, null, true);
+            r.Structured["panelId"] = Session.NewPanel();
+            Session.Note("panel", "Quick Start opened");
+            return r;
+        }
+
+        private ToolResult WorkspaceSetup(JsonObject args)
+        {
+            var action = args.Str("action") ?? "status";
             var notes = new List<string>();
             var ch = CurrentChoices(args, notes);
             switch (action)
             {
+                case "status":
                 case "check":
+                    return CheckResult(ch, notes, null, false);
+                case "choose":
                 case "remember":
-                    return CheckResult(ch, notes, action == "remember" ? "Saved your choices." : null);
+                    return CheckResult(ch, notes, "Saved the choices.", false);
+                case "start":
+                    {
+                        Session.Started = true;
+                        Session.ProjectConfirmed = Session.ProjectConfirmed || ch.Project != null;
+                        Session.Note("start", "Setup finished: " + ch.Model + (ch.Project != null ? ", " + Cfg.Display(ch.Project) : ""));
+                        return CheckResult(ch, notes, "Quick Start finished.", false);
+                    }
                 case "stop_leftover_emulators":
                     {
                         int n = 0;
@@ -201,20 +267,38 @@ namespace IsvsMcp
                         {
                             try { Process.GetProcessById(e.Pid).Kill(); n++; } catch (Exception) { }
                         }
-                        return CheckResult(ch, notes, "Stopped " + n + " leftover emulator process(es) started by an older version of this connector.");
+                        return CheckResult(ch, notes, "Stopped " + n + " leftover emulator process(es) started by an older version of this connector.", false);
                     }
             }
-            return Tasks.Run("quick_start " + action, say =>
+            bool switchEmu = action == "switch_emulator" || args.Bool("switch_emulator");
+            return Tasks.Run("workspace_setup " + action, say =>
             {
                 var log = new List<string>();
                 Action<string> step = s => { log.Add(s); say(s); };
-                try { RunSetupAction(action, ch, step); }
-                catch (ToolException ex) { log.Add("STOPPED: " + ex.Message); var r = CheckResult(ch, notes, string.Join("\n", log.ToArray())); r.IsError = true; return r; }
-                return CheckResult(ch, notes, string.Join("\n", log.ToArray()));
+                try { RunSetupAction(action, ch, step, switchEmu); }
+                catch (ToolException ex) { log.Add("STOPPED: " + ex.Message); var r = CheckResult(ch, notes, string.Join("\n", log.ToArray()), false); r.IsError = true; return r; }
+                var done = CheckResult(ch, notes, string.Join("\n", log.ToArray()), false);
+                if (action == "ready" && done.Structured.Bool("ready")) Session.Note("ready", "Workspace ready: " + ch.Model + " emulator (In-Sight " + ch.Version + ")");
+                return done;
             });
         }
 
-        private void RunSetupAction(string action, Choices ch, Action<string> step)
+        /// <summary>Saves the job open in Vision Suite to &lt;project&gt;\Claude-Backups before anything replaces it.</summary>
+        private void BackupOpenJob(Choices ch, Action<string> step)
+        {
+            var main = Setup.MainWindowOrNull();
+            if (main == null) return;
+            var title = VisionSuiteImport.CurrentJobTitle(main) ?? "";
+            if (title.Length == 0) return;
+            var status = VisionSuiteUi.Status();
+            if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Vision Suite is Online; put it Offline first.");
+            var home = Cfg.JobFolder != null && Directory.Exists(Cfg.JobFolder) ? Cfg.JobFolder
+                     : ch.Project != null && Directory.Exists(ch.Project) ? ch.Project : Cfg.Roots.Select(r => r.Path).FirstOrDefault();
+            if (home == null) throw new ToolException("No folder to save the backup of the open job in: choose the project folder first.");
+            VisionSuiteImport.BackupIfChanged(main, Path.Combine(home, "Claude-Backups"), FindJobFile, step);
+        }
+
+        private void RunSetupAction(string action, Choices ch, Action<string> step, bool switchEmulator)
         {
             bool all = action == "ready";
             if (all)
@@ -222,15 +306,25 @@ namespace IsvsMcp
                 if (Install.VisionSuiteExe == null) throw new ToolException("In-Sight Vision Suite is not installed.");
                 if (!Install.Editors.Any(e => Setup.VersionMatches(e.Version, ch.Version))) throw new ToolException("The In-Sight " + ch.Version + " spreadsheet editor is not installed.");
             }
-            if (all || action == "start_vision_suite" || action == "start_emulator" || action == "connect")
+            if (all || action == "start_vision_suite" || action == "start_emulator" || action == "switch_emulator" || action == "connect")
                 step(Setup.StartVisionSuite(Install, step));
-            if (all || action == "start_emulator")
+            if (all || action == "start_emulator" || action == "switch_emulator")
             {
                 var running = Setup.RunningEmulators().Where(e => e.FromVisionSuite).ToList();
-                if (!(all && running.Count > 0)) step(Setup.StartEmulator(Install, ch.Version, ch.Model, step));
-                else step("An emulator is already running: " + running[0].Describe() + ".");
+                var other = running.FirstOrDefault(e => Setup.ModelKey(e.Model) != Setup.ModelKey(ch.Model) || !Setup.VersionMatches(e.Version, ch.Version));
+                if (other != null)
+                {
+                    if (!switchEmulator)
+                        throw new ToolException("An " + other.Describe() + " emulator is running, but the camera chosen is " + ch.Model + " (In-Sight " + ch.Version + "). " +
+                                                "Switch it (the open job is backed up first): workspace_setup action='switch_emulator' - or choose " + other.Model + " as the camera.");
+                    BackupOpenJob(ch, step);
+                    step(Setup.StopEmulator(step));
+                }
+                running = Setup.RunningEmulators().Where(e => e.FromVisionSuite).ToList();
+                if (running.Count == 0) step(Setup.StartEmulator(Install, ch.Version, ch.Model, step));
+                else step("The emulator is running: " + running[0].Describe() + ".");
             }
-            if (all || action == "connect")
+            if (all || action == "connect" || action == "switch_emulator")
             {
                 string fw;
                 step(Setup.ConnectSpreadsheet(step, out fw));
@@ -245,17 +339,7 @@ namespace IsvsMcp
                 if (title.StartsWith(Path.GetFileNameWithoutExtension(job) + "@", StringComparison.OrdinalIgnoreCase)) step("The job is already open: " + title);
                 else
                 {
-                    var status = VisionSuiteUi.Status();
-                    if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Vision Suite is Online; put it Offline before opening a job.");
-                    if (title.Length > 0)
-                    {
-                        var name = title.Split('@')[0].Trim('[', ']', ' ');
-                        foreach (var bad in Path.GetInvalidFileNameChars()) name = name.Replace(bad, '_');
-                        var backup = Path.Combine(Path.GetDirectoryName(job), "Claude-Backups", (name.Length == 0 ? "job" : name) + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
-                        Directory.CreateDirectory(Path.GetDirectoryName(backup));
-                        VisionSuiteImport.SaveJobAs(main, backup, false, step);
-                        step("Backed up the job that was open (" + title + ") to " + Cfg.Display(backup));
-                    }
+                    BackupOpenJob(ch, step);
                     VisionSuiteImport.OpenJob(main, job, true, step);
                     step("Opened " + Cfg.Display(job));
                 }
@@ -263,11 +347,18 @@ namespace IsvsMcp
             if ((all && !string.IsNullOrEmpty(ch.Images)) || action == "load_image")
             {
                 if (string.IsNullOrEmpty(ch.Images)) throw new ToolException("Choose the test images first (image_folder).");
-                var set = Setup.Images(Cfg.Resolve(ch.Images));
-                if (set.Files.Count == 0) throw new ToolException("No images in " + ch.Images + ".");
-                step(VisionSuiteImport.OpenImage(VisionSuiteUi.MainWindow(), set.Files[0]));
+                var first = ch.Sets != null && ch.Sets.Train.Count > 0 ? ch.Sets.Train[0] : null;
+                if (first == null)
+                {
+                    var set = Setup.Images(Cfg.Resolve(ch.Images));
+                    if (set.Files.Count == 0) throw new ToolException("No images in " + ch.Images + ".");
+                    first = set.Files[0];
+                }
+                step(VisionSuiteImport.OpenImage(VisionSuiteUi.MainWindow(), first));
             }
         }
+
+        // ================================================================= the check
 
         private sealed class Check
         {
@@ -275,8 +366,9 @@ namespace IsvsMcp
             public object ToJson() { return Json.Obj("id", Id, "label", Label, "state", State, "detail", Detail, "fix", Fix, "action", Action); }
         }
 
-        /// <summary>Looks at everything without changing anything (fast: process list, a few UI reads, file headers).</summary>
-        private ToolResult CheckResult(Choices ch, List<string> notes, string message)
+        /// <summary>Looks at everything without changing anything (fast: process list, a few UI reads, file headers).
+        /// <paramref name="panel"/>: the result opens the Quick Start panel, so the text tells Claude to let the user work there.</summary>
+        private ToolResult CheckResult(Choices ch, List<string> notes, string message, bool panel)
         {
             var checks = new List<Check>();
             Action<string, string, string, string, string, string> add = (id, label, state, detail, fix, act) =>
@@ -294,49 +386,53 @@ namespace IsvsMcp
             add("emulator_installed", "In-Sight " + mm + " emulator installed", emuInstalled != null ? "ok" : "fail",
                 emuInstalled != null ? emuInstalled.Version : "installed: " + (Install.Emulators.Count == 0 ? "none" : string.Join(", ", Install.Emulators.Select(e => e.Version).ToArray())),
                 "Install the In-Sight " + mm + " emulator for Vision Suite.", null);
+            var newest = Install.Editors.Select(e => e.Version).OrderByDescending(v => v, new VersionOrder()).FirstOrDefault();
 
             var main = Setup.MainWindowOrNull();
+            bool vsStarting = main == null && Setup.VisionSuiteProcessRunning();
             add("vision_suite_running", "Vision Suite running", main != null ? "ok" : "todo",
-                main != null ? "" : (Setup.VisionSuiteProcessRunning() ? "starting up" : "not running"), "Start it (button), or open In-Sight Vision Suite yourself.", main != null ? null : "start_vision_suite");
+                main != null ? "" : (vsStarting ? "starting up" : "not running"), "Start it (button), or open In-Sight Vision Suite yourself.", main != null ? null : "start_vision_suite");
 
             var emus = Setup.RunningEmulators();
             var vsEmus = emus.Where(e => e.FromVisionSuite).ToList();
             var mine = vsEmus.FirstOrDefault();
+            bool modelOk = false, versionOk = false;
             if (mine == null)
                 add("emulator", "Emulator running (" + ch.Model + ", " + mm + ")", "todo", "no emulator is running", "Start it (button) or in Vision Suite: Home > gear > Emulator > Start.", "start_emulator");
             else
             {
-                bool versionOk = Setup.VersionMatches(mine.Version, ch.Version);
-                bool modelOk = Setup.ModelKey(mine.Model) == Setup.ModelKey(ch.Model);
+                versionOk = Setup.VersionMatches(mine.Version, ch.Version);
+                modelOk = Setup.ModelKey(mine.Model) == Setup.ModelKey(ch.Model);
                 add("emulator", "Emulator running (" + ch.Model + ", " + mm + ")", versionOk && modelOk ? "ok" : "warn", mine.Describe(),
-                    versionOk ? (modelOk ? null : "It emulates " + mine.Model + ", not " + ch.Model + ". To switch: save your job, then Vision Suite Home > gear > Emulator > Stop, then Start emulator here.")
-                              : "It runs In-Sight " + mine.Version + ". Jobs here are built for " + mm + ": stop it (Home > gear > Emulator > Stop) and start the " + mm + " emulator.", null);
+                    versionOk ? (modelOk ? null : "It emulates " + mine.Model + ", not " + ch.Model + ". Switch emulator (the open job is backed up first).")
+                              : "It runs In-Sight " + mine.Version + ". Jobs here are built for " + mm + ": switch to the " + mm + " emulator.",
+                    versionOk && modelOk ? null : "switch_emulator");
             }
             var strays = emus.Where(e => !e.FromVisionSuite && e.Root != null && e.Root.IndexOf("ISVS-MCP", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             if (strays.Count > 0)
                 add("leftovers", "No leftover emulator processes", "warn", strays.Count + " left by an older version of this connector", "Stop them (button).", "stop_leftover_emulators");
 
-            string job = null, runMode = null;
-            JsonObject status = null;
+            string job = null, runMode = null, inUse = null;
+            bool editorOpen = false;
+            var dialogs = new List<string>();
             if (main != null)
             {
-                status = VisionSuiteUi.Status();
+                var status = VisionSuiteUi.Status();
                 job = Setup.ConnectedJob(main);
-                bool open = status.Str("spreadsheetEditor") == "open" && job != null;
-                add("spreadsheet", "Spreadsheet editor connected", open ? "ok" : "todo", open ? job : "not connected",
-                    "Connect (button) or in Vision Suite: Home > select the emulator > Spreadsheet Connect.", open ? null : (vsEmus.Count > 0 ? "connect" : null));
-                if (open)
+                editorOpen = status.Str("spreadsheetEditor") == "open" && job != null;
+                add("spreadsheet", "Spreadsheet editor connected", editorOpen ? "ok" : "todo", editorOpen ? job : "not connected",
+                    "Connect (button) or in Vision Suite: Home > select the emulator > Spreadsheet Connect.", editorOpen ? null : (vsEmus.Count > 0 ? "connect" : null));
+                if (editorOpen)
                 {
                     string how;
                     var dir = VisionSuiteBridge.ResolveEditorDir(Install, out how);
-                    var inUse = dir == null ? "?" : Path.GetFileName(dir).Replace("In-Sight ", "");
+                    inUse = dir == null ? "?" : Path.GetFileName(dir).Replace("In-Sight ", "");
                     add("editor_in_use", "Editor in use is " + mm, Setup.VersionMatches(inUse, ch.Version) ? "ok" : "warn", "In-Sight " + inUse,
                         "Connect to a device or emulator running In-Sight " + mm + ".", null);
                     runMode = status.Str("runMode");
                     add("offline", "Offline (editing allowed)", string.Equals(runMode, "Offline", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn", runMode ?? "?",
                         "Put the sensor Offline in Vision Suite before building or changing a job.", null);
                 }
-                var dialogs = new List<string>();
                 foreach (var d in VisionSuiteUi.Dialogs()) { try { dialogs.Add(d.Current.Name); } catch (Exception) { } }
                 dialogs = dialogs.Where(n => n != "Emulator Configuration").ToList();
                 add("dialogs", "No Vision Suite message waiting", dialogs.Count == 0 ? "ok" : "warn", dialogs.Count == 0 ? "" : string.Join(", ", dialogs.ToArray()),
@@ -346,9 +442,11 @@ namespace IsvsMcp
             if (Cfg.Roots.Count == 0)
                 add("workspace", "Workspace folders", "fail", "none", "Choose your project folder - the connector only reads and writes inside the folders you choose.", "choose_project");
 
+            bool projectChosen = Session.ProjectConfirmed && !string.IsNullOrEmpty(ch.Project);
             string jobFull = null;
-            if (string.IsNullOrEmpty(ch.Project))
-                add("project", "Project folder", "todo", "not chosen", "Choose the folder that holds this customer's job and test images.", "choose_project");
+            if (!projectChosen)
+                add("project", "Project folder", "todo", "not chosen yet" + (string.IsNullOrEmpty(ch.Project) ? "" : " (last time: " + Cfg.Display(ch.Project) + ")"),
+                    "Choose the folder that holds this customer's job and test images.", "choose_project");
             else if (!Directory.Exists(ch.Project))
                 add("project", "Project folder", "fail", ch.Project + " not found", "Choose the project folder again.", "choose_project");
             else
@@ -358,8 +456,10 @@ namespace IsvsMcp
                     sc.ImageFolders.Count + " folder(s)", null, null);
             }
             if (!string.IsNullOrEmpty(ch.Job)) { try { jobFull = Cfg.Resolve(ch.Job); } catch (ToolException) { } }
-            if (ch.NewJob || string.IsNullOrEmpty(ch.Job))
-                add("job", "Job", "ok", "New job - Claude builds it from scratch (a blank job: only A0 = AcquireImage) and saves it in the project folder", null, null);
+            if (!projectChosen) { }
+            else if (ch.NewJob || string.IsNullOrEmpty(ch.Job))
+                add("job", "Job", "ok", "New job - Claude builds it from scratch (a blank job: only A0 = AcquireImage) in its own new folder " +
+                    Path.GetFileName(ch.Project) + "\\<Name>" + JobFolders.Marker + "<MMdd-HHmm>", null, null);
             else if (jobFull == null)
                 add("job", "Job", "fail", ch.Job + " not found", "Choose the job again.", "choose_job");
             else
@@ -370,7 +470,9 @@ namespace IsvsMcp
             }
 
             Setup.ImageSet set = null;
-            if (string.IsNullOrEmpty(ch.Images))
+            List<string> matching = new List<string>();
+            if (!projectChosen) { }
+            else if (string.IsNullOrEmpty(ch.Images))
                 add("images", "Test images", "todo", "no images in the project folder yet", "Put the customer's images in the project folder (any sub-folder).", null);
             else
             {
@@ -379,45 +481,172 @@ namespace IsvsMcp
                 else
                 {
                     var size = set.Width > 0 ? set.Width + "x" + set.Height : "?";
-                    var sensor = mine != null ? mine.Sensor : null;
-                    bool match = sensor == null || sensor == size;
+                    var info = Reference.Camera(ch.Model);
+                    var sensor = mine != null && modelOk ? mine.Sensor : info != null && info.Width > 0 ? info.Width + "x" + info.Height : null;
+                    bool match = sensor == null || set.Width == 0 || sensor == size;
+                    if (set.Width > 0) matching = Setup.EmulatorModels(Install, ch.Version).Where(m => { var i = Reference.Camera(m); return i != null && i.Width == set.Width && i.Height == set.Height; }).ToList();
                     add("images", "Test images", match ? "ok" : "warn", Cfg.Display(set.Folder) + ": " + set.Files.Count + " image(s), " + size +
-                        (sensor == null ? "" : match ? " (matches the " + mine.Model + " sensor)" : " - the emulator sensor is " + sensor),
-                        match ? null : "Pick the camera model whose sensor matches the images (" + size + ").", null);
+                        (sensor == null ? "" : match ? " (matches the " + ch.Model + " sensor)" : " - the " + ch.Model + " sensor is " + sensor),
+                        match ? null : "Pick the camera model whose sensor matches the images (" + size + ")" + (matching.Count > 0 ? ": " + string.Join(", ", matching.Take(6).ToArray()) : "") + ".", null);
                 }
             }
+            var key = Setup.EdgeAiKey();
 
-            bool ready = checks.Where(c => c.Id != "job" && c.Id != "images").All(c => c.State == "ok" || (c.State == "warn" && c.Id == "leftovers"));
+            bool ready = checks.Where(c => c.Id != "job" && c.Id != "images" && c.Id != "project").All(c => c.State == "ok" || (c.State == "warn" && c.Id == "leftovers")) &&
+                         (!projectChosen || checks.Where(c => c.Id == "project").All(c => c.State == "ok"));
+            bool installed = checks.Where(c => c.Id == "vision_suite" || c.Id == "editor" || c.Id == "emulator_installed").All(c => c.State == "ok");
+
+            // ---------------- text for Claude
             var sb = new StringBuilder();
-            sb.AppendLine("QUICK START - In-Sight Vision Suite connector " + ServerVersion);
-            if (!string.IsNullOrEmpty(message)) sb.AppendLine(message).AppendLine();
-            foreach (var n in notes) sb.AppendLine(n);
-            foreach (var c in checks)
-                sb.AppendLine((c.State == "ok" ? "[OK]   " : c.State == "warn" ? "[WARN] " : c.State == "fail" ? "[FAIL] " : "[TODO] ") + c.Label +
-                              (string.IsNullOrEmpty(c.Detail) ? "" : ": " + c.Detail) + (c.State != "ok" && !string.IsNullOrEmpty(c.Fix) ? "  -> " + c.Fix : ""));
-            sb.AppendLine();
-            sb.AppendLine(ready ? "READY: Vision Suite, the " + mm + " emulator and the spreadsheet editor are set up." :
-                                  "NOT READY YET. quick_start action='ready' does every missing step automatically (tell the user not to touch Vision Suite meanwhile).");
-            sb.AppendLine("Choices (remembered): camera model " + ch.Model + ", In-Sight " + ch.Version + ", project folder " + (ch.Project ?? "-") +
-                          ", job " + (ch.NewJob ? "NEW (build from scratch, start_from='blank', save it in the project folder)" : ch.Job ?? "-") + ", images " + (ch.Images ?? "-") + ".");
+            if (panel && McpServer.ClientShowsApps)
+            {
+                sb.AppendLine("QUICK START panel is open in the chat (In-Sight Vision Suite connector " + ServerVersion + ").");
+                sb.AppendLine("The user now checks the PC, picks the camera model, project folder, job and test images in the panel and presses Prepare; the panel then sends you a message with the choices.");
+                sb.AppendLine("Do NOT ask for any of these in the chat, do not open choose_path, do not call workspace_setup or quick_start yourself, and do not upload or copy the project images anywhere.");
+                sb.AppendLine("Reply with one short sentence pointing to the panel (e.g. \"Pick your camera and project folder in the panel above - I'll take it from there.\") and end your turn.");
+                sb.AppendLine();
+                sb.AppendLine("This PC: " + (installed ? "Vision Suite " + Install.VisionSuiteVersion + " with In-Sight " + mm + " editor and emulator installed" : "something is missing (the panel shows what)") +
+                              (newest != null ? "; newest In-Sight installed: " + newest : "") + ".");
+                sb.AppendLine("Running: Vision Suite " + (main != null ? "yes" : "no") + ", emulator " + (mine != null ? mine.Describe() : "none") + (editorOpen ? ", spreadsheet editor connected to " + job : "") + ".");
+                if (!Session.ProjectConfirmed && !string.IsNullOrEmpty(Cfg.DefaultProject))
+                    sb.AppendLine("Last used (only a suggestion, NOT chosen): project " + Cfg.Display(Cfg.DefaultProject) + ", camera " + (Cfg.DefaultModel ?? "-") + ".");
+                if (key == null) sb.AppendLine("Edge AI licence key (USB): not found - Edge AI tools would show errors in the emulator.");
+            }
+            else
+            {
+                sb.AppendLine("QUICK START - In-Sight Vision Suite connector " + ServerVersion);
+                if (!string.IsNullOrEmpty(message)) sb.AppendLine(message).AppendLine();
+                foreach (var n in notes) sb.AppendLine(n);
+                foreach (var c in checks)
+                    sb.AppendLine((c.State == "ok" ? "[OK]   " : c.State == "warn" ? "[WARN] " : c.State == "fail" ? "[FAIL] " : "[TODO] ") + c.Label +
+                                  (string.IsNullOrEmpty(c.Detail) ? "" : ": " + c.Detail) + (c.State != "ok" && !string.IsNullOrEmpty(c.Fix) ? "  -> " + c.Fix : ""));
+                sb.AppendLine("[INFO] Edge AI licence key (USB): " + (key ?? "not found - EdgeAI* tools show errors in the emulator without it"));
+                sb.AppendLine();
+                sb.AppendLine(ready ? "READY: Vision Suite, the " + mm + " emulator and the spreadsheet editor are set up." :
+                                      "NOT READY YET. workspace_setup action='ready' does every missing step (tell the user not to touch Vision Suite meanwhile).");
+                sb.AppendLine("Choices: camera model " + ch.Model + (Session.ModelConfirmed ? "" : " (remembered, not confirmed)") + ", In-Sight " + ch.Version +
+                              ", project folder " + (projectChosen ? ch.Project : "NOT CHOSEN (ask the user, then workspace_setup action='choose' project_folder=...)") +
+                              ", job " + (ch.NewJob ? "NEW (build from scratch, start_from='blank'; it gets its own folder in the project)" : ch.Job ?? "-") + ", images " + (ch.Images ?? "-") + ".");
+                if (ch.Sets != null) sb.AppendLine("Image sets (" + Cfg.Display(JobFolders.ManifestPath(ch.Sets.Folder)) + "): " + ch.Sets.Train.Count + " training, " + ch.Sets.Test.Count + " test.");
+                if (matching.Count > 0 && set != null && !matching.Contains(ch.Model)) sb.AppendLine("Camera models whose sensor matches the images: " + string.Join(", ", matching.ToArray()) + ".");
+            }
 
+            // ---------------- structure for the panel
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
             var o = new JsonObject();
             o["ready"] = ready;
+            o["installed"] = installed;
             o["message"] = message;
             o["checks"] = checks.Select(c => c.ToJson()).ToList();
-            o["choices"] = Json.Obj("emulatorModel", ch.Model, "emulatorVersion", ch.Version, "projectFolder", ch.Project, "jobFile", ch.NewJob ? null : (jobFull ?? ch.Job),
-                                    "newJob", ch.NewJob, "imageFolder", set != null ? set.Folder : ch.Images);
-            if (ch.Scan != null)
+            o["install"] = Json.Obj(
+                "visionSuite", Json.Obj("ok", Install.VisionSuiteExe != null, "version", Install.VisionSuiteVersion),
+                "editor", Json.Obj("ok", editor != null, "version", editor != null ? editor.Version : null, "installed", Install.Editors.Select(e => (object)e.Version).ToList()),
+                "emulator", Json.Obj("ok", emuInstalled != null, "version", emuInstalled != null ? emuInstalled.Version : null),
+                "newest", newest, "wanted", ch.Version);
+            o["running"] = Json.Obj(
+                "visionSuite", main != null ? "running" : vsStarting ? "starting" : "stopped",
+                "emulator", mine == null ? null : Json.Obj("model", mine.Model, "version", mine.Version, "sensor", mine.Sensor, "matches", modelOk && versionOk),
+                "spreadsheet", Json.Obj("connected", editorOpen, "job", job, "runMode", runMode, "editorVersion", inUse),
+                "dialogs", dialogs.Cast<object>().ToList());
+            o["edgeAiKey"] = Json.Obj("present", key != null, "detail", key);
+            o["choices"] = Json.Obj("emulatorModel", Session.ModelConfirmed ? ch.Model : null, "emulatorVersion", ch.Version,
+                                    "projectFolder", projectChosen ? ch.Project : null, "projectLabel", projectChosen ? Cfg.Display(ch.Project) : null,
+                                    "jobFile", ch.NewJob || !projectChosen ? null : (jobFull ?? ch.Job), "newJob", ch.NewJob, "jobFolder", projectChosen ? Cfg.JobFolder : null,
+                                    "imageFolder", projectChosen ? (set != null ? set.Folder : ch.Images) : null);
+            // last time's project and camera are offered first, as one-click suggestions
+            var recentProjects = new List<string>();
+            if (!string.IsNullOrEmpty(Cfg.DefaultProject)) recentProjects.Add(Cfg.DefaultProject);
+            recentProjects.AddRange(Cfg.RecentProjects);
+            var recentModels = new List<string>();
+            if (!string.IsNullOrEmpty(Cfg.DefaultModel)) recentModels.Add(Cfg.DefaultModel);
+            recentModels.AddRange(Cfg.RecentModels);
+            o["suggested"] = Json.Obj("emulatorModel", ch.Model, "projectFolder", Cfg.DefaultProject,
+                                      "recentProjects", recentProjects.Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).Take(5)
+                                                                      .Select(p => (object)Json.Obj("path", p, "label", Path.GetFileName(p), "display", Cfg.Display(p))).ToList(),
+                                      "recentModels", recentModels.Distinct(StringComparer.OrdinalIgnoreCase).Take(5).Cast<object>().ToList(),
+                                      "matchingModels", matching.Cast<object>().ToList());
+            if (projectChosen && ch.Scan != null)
             {
                 o["jobs"] = ch.Scan.Jobs.Select(j => (object)Json.Obj("path", j, "label", RelativeTo(j, ch.Project))).ToList();
                 o["imageFolders"] = ch.Scan.ImageFolders.Select(kv => (object)Json.Obj("path", kv.Key, "label", RelativeTo(kv.Key, ch.Project), "count", kv.Value)).ToList();
+                o["images"] = set == null ? null : Json.Obj("count", set.Files.Count, "width", set.Width, "height", set.Height, "folder", set.Folder);
             }
-            o["models"] = Setup.EmulatorModels(Install, ch.Version).Cast<object>().ToList();
+            if (ch.Sets != null) o["imageSets"] = Json.Obj("train", ch.Sets.Train.Count, "test", ch.Sets.Test.Count, "manifest", JobFolders.ManifestPath(ch.Sets.Folder));
+            var models = Setup.EmulatorModels(Install, ch.Version);
+            o["models"] = models.Cast<object>().ToList();
+            var infos = new JsonObject();
+            foreach (var m in models)
+            {
+                var i = Reference.Camera(m);
+                if (i != null) infos[m] = Json.Obj("width", i.Width, "height", i.Height, "mp", i.Megapixels, "family", i.Family, "color", i.Color);
+            }
+            o["modelInfo"] = infos;
             o["connectedJob"] = job;
+            o["session"] = SessionJson(false);
             o["server"] = Json.Obj("version", ServerVersion, "client", McpServer.ClientName);
+            Session.LastCheck = Json.Obj("ready", ready, "installed", installed, "running", o["running"], "at", DateTime.Now.ToString("s"));
             result.Structured = o;
             return result;
+        }
+
+        /// <summary>Orders "26.2.0" > "25.3.1" > "6.4.0".</summary>
+        private sealed class VersionOrder : IComparer<string>
+        {
+            public int Compare(string a, string b)
+            {
+                var x = (a ?? "").Split('.'); var y = (b ?? "").Split('.');
+                for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
+                {
+                    int p = 0, q = 0;
+                    if (i < x.Length) int.TryParse(x[i], out p);
+                    if (i < y.Length) int.TryParse(y[i], out q);
+                    if (p != q) return p.CompareTo(q);
+                }
+                return 0;
+            }
+        }
+
+        // ================================================================= session (panel polling)
+
+        private JsonObject SessionJson(bool full)
+        {
+            var o = new JsonObject();
+            o["rev"] = Session.Rev;
+            o["latestPanel"] = Session.LatestPanel;
+            o["started"] = Session.Started;
+            o["activity"] = Session.Activity();
+            o["events"] = Session.Recent(full ? 10 : 6);
+            o["lastRun"] = Session.LastRun;
+            if (full)
+            {
+                o["projectConfirmed"] = Session.ProjectConfirmed;
+                o["modelConfirmed"] = Session.ModelConfirmed;
+                o["choices"] = Json.Obj("emulatorModel", Cfg.DefaultModel, "emulatorVersion", Cfg.PreferredVersion,
+                                        "projectFolder", Session.ProjectConfirmed ? Cfg.DefaultProject : null,
+                                        "projectLabel", Session.ProjectConfirmed && Cfg.DefaultProject != null ? Cfg.Display(Cfg.DefaultProject) : null,
+                                        "job", Cfg.DefaultJob, "jobFolder", Cfg.JobFolder, "imageFolder", Cfg.DefaultImages);
+                var sets = JobFolders.Load(Cfg.JobFolder);
+                if (sets != null) o["imageSets"] = Json.Obj("train", sets.Train.Count, "test", sets.Test.Count);
+                o["lastCheck"] = Session.LastCheck;
+                o["visionSuiteRunning"] = Setup.VisionSuiteProcessRunning();
+            }
+            return o;
+        }
+
+        private ToolResult SessionStatus(JsonObject args)
+        {
+            int since = Json.AsInt(args["since"] ?? -1, -1);
+            var r = new ToolResult();
+            if (since == Session.Rev && Session.Activity() == null)
+            {
+                r.Text("No change.");
+                r.Structured = Json.Obj("rev", Session.Rev, "unchanged", true, "latestPanel", Session.LatestPanel);
+                return r;
+            }
+            var o = SessionJson(true);
+            r.Text("Session revision " + o["rev"] + (o["activity"] != null ? ", working: " + ((JsonObject)o["activity"]).Str("label") : ", idle") + ".");
+            r.Structured = o;
+            return r;
         }
 
         private static string RelativeTo(string path, string folder)
@@ -437,7 +666,7 @@ namespace IsvsMcp
             var purpose = args.Str("purpose");
             var start = args.Str("start_in");
             if (string.IsNullOrEmpty(start))
-                start = purpose == "images" ? (Cfg.DefaultImages ?? Cfg.DefaultProject) : purpose == "job" ? (Cfg.DefaultJob != null ? Path.GetDirectoryName(Cfg.DefaultJob) : Cfg.DefaultProject)
+                start = purpose == "images" ? (Cfg.DefaultImages ?? Cfg.DefaultProject) : purpose == "job" ? (Cfg.DefaultJob != null && Cfg.DefaultJob != NewJobChoice ? Path.GetDirectoryName(Cfg.DefaultJob) : Cfg.DefaultProject)
                       : Cfg.DefaultProject != null ? Path.GetDirectoryName(Cfg.DefaultProject) : null;
             if (string.IsNullOrEmpty(start) && Cfg.Roots.Count > 0) start = Cfg.Roots[0].Path;
             if (!string.IsNullOrEmpty(start) && !Path.IsPathRooted(start)) { try { start = Cfg.Resolve(start); } catch (ToolException) { start = null; } }
@@ -476,8 +705,8 @@ namespace IsvsMcp
                     if (!string.IsNullOrEmpty(p) && Directory.Exists(p) && !places.Any(x => string.Equals(x.Value.TrimEnd('\\'), p.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
                         places.Add(new KeyValuePair<string, string>(label, p));
                 };
-                if (!string.IsNullOrEmpty(Cfg.DefaultProject)) place("Current project", Cfg.DefaultProject);
                 foreach (var r in Cfg.Roots) place(r.Name, r.Path);
+                foreach (var p in Cfg.RecentProjects.Take(4)) place("Recent: " + Path.GetFileName(p), p);
                 var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 try { foreach (var d in Directory.GetDirectories(profile, "OneDrive*")) place(Path.GetFileName(d) + " / Documents", Path.Combine(d, "Documents")); } catch (Exception) { }
                 place("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
@@ -487,6 +716,7 @@ namespace IsvsMcp
                 foreach (var pl in places) list.Add(Json.Obj("name", pl.Key, "path", pl.Value));
                 o["path"] = null;
                 o["folders"] = list;
+                o["home"] = Cfg.Roots.Select(r => r.Path).FirstOrDefault();
                 sb.AppendLine("Starting places:");
                 foreach (var pl in places) sb.AppendLine("  " + pl.Key + ": " + pl.Value);
             }
@@ -506,6 +736,8 @@ namespace IsvsMcp
                         if ((attr & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                     }
                     catch (Exception) { continue; }
+                    var nm = Path.GetFileName(d);
+                    if (nm.StartsWith("Claude-", StringComparison.OrdinalIgnoreCase) || nm.StartsWith(".")) continue;
                     int jobs = 0, images = 0;
                     try
                     {
@@ -516,11 +748,12 @@ namespace IsvsMcp
                         }
                     }
                     catch (Exception) { }
-                    list.Add(Json.Obj("name", Path.GetFileName(d), "path", d, "jobs", jobs, "images", images));
+                    list.Add(Json.Obj("name", nm, "path", d, "jobs", jobs, "images", images, "claude", JobFolders.IsJobFolder(d)));
                 }
                 var here = Setup.ScanProject(path);
                 var parent = Directory.GetParent(path);
                 o["path"] = path;
+                o["display"] = Cfg.IsInsideRoots(path) ? Cfg.Display(path) : path;
                 o["parent"] = parent == null ? null : parent.FullName;
                 o["folders"] = list;
                 o["here"] = Json.Obj("jobs", here.Jobs.Count, "images", here.ImageFolders.Sum(kv => kv.Value), "imageFolders", here.ImageFolders.Count);
@@ -553,7 +786,7 @@ namespace IsvsMcp
             }
             if (!OpenableExtensions.Contains(Path.GetExtension(path)))
                 throw new ToolException("Only documents, images, .json, .zip and folders are opened this way (not " + Path.GetExtension(path) +
-                                        "). For a .jobx use quick_start action='open_job'; or use reveal=true to show it in File Explorer.");
+                                        "). For a .jobx use workspace_setup action='open_job'; or use reveal=true to show it in File Explorer.");
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             return new ToolResult().Text("Opened " + Cfg.Display(path) + " with its default app on the user's PC.").FileLink(path, null);
         }

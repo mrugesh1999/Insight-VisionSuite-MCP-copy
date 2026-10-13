@@ -1,0 +1,1889 @@
+{
+  "id": "is3900",
+  "family": "In-Sight 3900",
+  "sources": [
+    {
+      "file": "IS3900/Datasheet_IS3900_EN.pdf",
+      "title": "In-Sight 3900 datasheet (Lit. No. DSIS3900-EN-05-2026)",
+      "date": "2026-05"
+    },
+    {
+      "file": "IS3900/167857b97ec54baba5cc327d946085a1.pdf",
+      "title": "In-Sight 3900 Series Reference Manual",
+      "date": "2026-04-23"
+    },
+    {
+      "file": "https://docs.cognex.com/isvs_2620/web/EN/is3900-manual/",
+      "title": "In-Sight 3900 Reference Manual (online, In-Sight 26.2)",
+      "date": "2026-08-17"
+    },
+    {
+      "file": "https://www.cognex.com/en/products/2d-machine-vision-systems/in-sight-3900",
+      "title": "In-Sight 3900 product page",
+      "date": "viewed 2026-10-13"
+    },
+    {
+      "file": "In-Sight Emulator 26.2.0/Cognex.InSight.Liger.Emulator.dll",
+      "title": "Emulator model table (model codes and image sizes)",
+      "date": "26.2.0"
+    }
+  ],
+  "models": [
+    {
+      "model": "IS3901M",
+      "name": "In-Sight 3901M",
+      "family": "In-Sight 3900",
+      "color": false,
+      "resolution": [
+        1440,
+        1080
+      ],
+      "megapixels": 1.6,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        4.97,
+        3.73
+      ],
+      "optical_format": "1/2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 125,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL autofocus",
+        "Cognex manual focus"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          720,
+          540
+        ]
+      ],
+      "emulator_resolution": [
+        1440,
+        1080
+      ],
+      "notes": "Max 125 fps full resolution, 250 fps binned 720x540 (0.4 MP mode). Exposure 19.5-200,000 us. 6.3 mm sensor diagonal. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3901C",
+      "name": "In-Sight 3901C",
+      "family": "In-Sight 3900",
+      "color": true,
+      "resolution": [
+        1440,
+        1080
+      ],
+      "megapixels": 1.6,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        4.97,
+        3.73
+      ],
+      "optical_format": "1/2.3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 125,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL autofocus",
+        "Cognex manual focus"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [],
+      "emulator_resolution": [
+        1440,
+        1080
+      ],
+      "notes": "Max 125 fps. Exposure 19.5-200,000 us. Colour images need extra job processing. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3905M",
+      "name": "In-Sight 3905M",
+      "family": "In-Sight 3900",
+      "color": false,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        8.45,
+        7.07
+      ],
+      "optical_format": "2/3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 32,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL autofocus",
+        "Cognex manual focus"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          2048,
+          1536
+        ],
+        [
+          1440,
+          1080
+        ]
+      ],
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "5 MP mode; also 3 MP (2048x1536) and 1.6 MP (1440x1080) modes. Exposure 19.1-200,000 us. 11.1 mm sensor diagonal. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3905C",
+      "name": "In-Sight 3905C",
+      "family": "In-Sight 3900",
+      "color": true,
+      "resolution": [
+        2448,
+        2048
+      ],
+      "megapixels": 5.0,
+      "pixel_um": 3.45,
+      "sensor_mm": [
+        8.45,
+        7.07
+      ],
+      "optical_format": "2/3\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 32,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL autofocus",
+        "Cognex manual focus"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          2048,
+          1536
+        ],
+        [
+          1440,
+          1080
+        ]
+      ],
+      "emulator_resolution": [
+        2448,
+        2048
+      ],
+      "notes": "Same modes as IS3905M. Colour images need extra job processing. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3916M",
+      "name": "In-Sight 3916M",
+      "family": "In-Sight 3900",
+      "color": false,
+      "resolution": [
+        5320,
+        3032
+      ],
+      "megapixels": 16.1,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.58,
+        8.31
+      ],
+      "optical_format": "1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 28,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (8 MP and 12 MP modes only)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          4096,
+          3000
+        ],
+        [
+          2840,
+          2840
+        ]
+      ],
+      "emulator_resolution": [
+        5320,
+        3032
+      ],
+      "notes": "16 MP mode; also 12 MP (4096x3000) and 8 MP (2840x2840) modes. HSLL-HR lenses only in 8/12 MP modes; full 16 MP uses Moritex SR/ZR C-mount lenses. Torch-HR light. Exposure 29.1-200,000 us. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3916C",
+      "name": "In-Sight 3916C",
+      "family": "In-Sight 3900",
+      "color": true,
+      "resolution": [
+        5320,
+        3032
+      ],
+      "megapixels": 16.1,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.58,
+        8.31
+      ],
+      "optical_format": "1.1\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 28,
+      "lens_mount": [
+        "C-mount",
+        "Cognex HSLL-HR autofocus (8 MP and 12 MP modes only)"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          4096,
+          3000
+        ],
+        [
+          2840,
+          2840
+        ]
+      ],
+      "emulator_resolution": [
+        5320,
+        3032
+      ],
+      "notes": "Same modes as IS3916M. Colour images need extra job processing. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3925M",
+      "name": "In-Sight 3925M",
+      "family": "In-Sight 3900",
+      "color": false,
+      "resolution": [
+        5320,
+        4600
+      ],
+      "megapixels": 24.5,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.58,
+        12.6
+      ],
+      "optical_format": "1.2\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 21,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          5320,
+          3032
+        ],
+        [
+          4096,
+          3000
+        ],
+        [
+          2840,
+          2840
+        ]
+      ],
+      "emulator_resolution": [
+        5320,
+        4600
+      ],
+      "notes": "Sold as 25 MP. Also 16, 12 and 8 MP modes. Lenses listed: Moritex ZR series only; no HSLL listed. Torch-HR light. Exposure 29.1-200,000 us. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    },
+    {
+      "model": "IS3925C",
+      "name": "In-Sight 3925C",
+      "family": "In-Sight 3900",
+      "color": true,
+      "resolution": [
+        5320,
+        4600
+      ],
+      "megapixels": 24.5,
+      "pixel_um": 2.74,
+      "sensor_mm": [
+        14.58,
+        12.6
+      ],
+      "optical_format": "1.2\"",
+      "sensor": null,
+      "shutter": "global",
+      "max_fps": 21,
+      "lens_mount": [
+        "C-mount"
+      ],
+      "spreadsheet": true,
+      "edge_ai": "yes",
+      "additional_resolutions": [
+        [
+          5320,
+          3032
+        ],
+        [
+          4096,
+          3000
+        ],
+        [
+          2840,
+          2840
+        ]
+      ],
+      "emulator_resolution": [
+        5320,
+        4600
+      ],
+      "notes": "Same modes as IS3925M. Colour images need extra job processing. sensor_mm computed from resolution x pixel size. Edge AI in both toolsets (-SA, -1V); Advanced AI (OneVision) only on -1V part numbers. 8 GB job memory, 128 GB flash."
+    }
+  ],
+  "lenses": [
+    {
+      "part": "CLN-C08F8FS-HSLL",
+      "focal_mm": 8,
+      "mount": "Cognex HSLL",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 100,
+      "max_wd_mm": 1000,
+      "fits": [
+        "IS3901",
+        "IS3905 (3 MP mode)"
+      ],
+      "notes": "With Multi Torch: IS3901 only. 15/45 mm lens covers."
+    },
+    {
+      "part": "CLN-C10F5FS-HSLL",
+      "focal_mm": 10,
+      "mount": "Cognex HSLL",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 200,
+      "max_wd_mm": 1000,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "With Multi Torch: IS3901 only; IS3905 with C-mount cover. 15/45 mm lens covers."
+    },
+    {
+      "part": "CLN-C16F8FS-HSLL",
+      "focal_mm": 16,
+      "mount": "Cognex HSLL",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 250,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45 mm lens cover."
+    },
+    {
+      "part": "CLN-C24F6FS-HSLL",
+      "focal_mm": 24,
+      "mount": "Cognex HSLL",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 250,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45 mm lens cover."
+    },
+    {
+      "part": "CLN-C35F8FS-HSLL",
+      "focal_mm": 35,
+      "mount": "Cognex HSLL",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 500,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45 mm lens cover."
+    },
+    {
+      "part": "CLN-C16F8FS",
+      "focal_mm": 16,
+      "mount": "Cognex manual focus",
+      "type": "manual focus",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "For Multi Torch (380-TORCH-MULTI-MF). 45 mm lens cover.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "CLN-C24F6FS",
+      "focal_mm": 24,
+      "mount": "Cognex manual focus",
+      "type": "manual focus",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "For Multi Torch (380-TORCH-MULTI-MF). 45 mm lens cover.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "CLN-C16F65-HSLL-HR",
+      "focal_mm": 16,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 150,
+      "max_wd_mm": 1000,
+      "fits": [
+        "IS3916 (8 MP mode)",
+        "IS3916 (12 MP mode)"
+      ],
+      "notes": "High resolution HSLL. 60/75 mm lens covers."
+    },
+    {
+      "part": "CLN-C25F65-HSLL-HR",
+      "focal_mm": 25,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 300,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS3916 (8 MP mode)",
+        "IS3916 (12 MP mode)"
+      ],
+      "notes": "High resolution HSLL. 60/75 mm lens covers."
+    },
+    {
+      "part": "CLN-C35F06-HSLL-HR",
+      "focal_mm": 35,
+      "mount": "Cognex HSLL-HR",
+      "type": "liquid lens autofocus",
+      "min_wd_mm": 500,
+      "max_wd_mm": 4000,
+      "fits": [
+        "IS3916 (8 MP mode)",
+        "IS3916 (12 MP mode)"
+      ],
+      "notes": "High resolution HSLL. 60/75 mm lens covers."
+    },
+    {
+      "part": "ML-M0818HR",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "45 mm cover.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M1218HR",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M1618HR",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M2518HR",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M3520HR",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M5025HR",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex HR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901"
+      ],
+      "notes": "60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M0420UR",
+      "focal_mm": 4,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "No cover; use 380-CON-PLUGS.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M0625UR",
+      "focal_mm": 6,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "No cover; use 380-CON-PLUGS.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M0822UR",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45 mm cover.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M1218UR",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M1616UR",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M2516UR",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M3520UR",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "45/60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M5025UR",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "60/75 mm covers.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-M7528UR",
+      "focal_mm": 75,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "75 mm cover.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U10028UR-18C",
+      "focal_mm": 100,
+      "mount": "C-mount",
+      "type": "fixed (Moritex UR series, 2.5 um pixels)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916"
+      ],
+      "notes": "75 mm cover. Datasheet footnotes list IS3901/IS3905; manual also lists IS3916 (all modes).",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U0618SR-18C",
+      "focal_mm": 6,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "No cover; use 380-CON-PLUGS. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U0817SR-18C",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "No cover; use 380-CON-PLUGS. In manual, not in datasheet. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U1217SR-18C",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "75 mm cover. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U1615SR-18C",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "75 mm cover. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U2515SR-18C",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "75 mm cover. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U3518SR-18C",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "60/75 mm covers. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U5022SR-18C",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex SR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916"
+      ],
+      "notes": "60/75 mm covers. All IS3916 modes.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U0828ZR-19C",
+      "focal_mm": 8,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "No cover; use 380-CON-PLUGS. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U1228ZR-19C",
+      "focal_mm": 12,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "75 mm cover. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U1628ZR-19C",
+      "focal_mm": 16,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "75 mm cover. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U2528ZR-19C",
+      "focal_mm": 25,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "75 mm cover. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U3528ZR-19C",
+      "focal_mm": 35,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "75 mm cover. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    },
+    {
+      "part": "ML-U5028ZR-19C",
+      "focal_mm": 50,
+      "mount": "C-mount",
+      "type": "fixed (Moritex ZR series)",
+      "min_wd_mm": null,
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "75 mm cover. Manual lists IS3916 (all modes) and IS3925; datasheet footnote lists IS3925 only.",
+      "max_wd_mm": null
+    }
+  ],
+  "lights": [
+    {
+      "part": "380-TORCH-MULTI-AF",
+      "type": "integrated Multi Torch RGBW-IR (for HSLL lenses)",
+      "colors": [
+        "blue 453 nm",
+        "green 525 nm",
+        "red 625 nm",
+        "white 6740 K",
+        "IR 850 nm"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "Kit: illumination module, mount (HSLL only), diffused cover, illumination PCB, 2 mm hex tool. Time-of-flight sensor (Class 1) and laser aimer (Class 2). Max exposure 8 ms, max duty cycle 4%. Colour cameras: use white."
+    },
+    {
+      "part": "380-TORCH-MULTI-MF",
+      "type": "integrated Multi Torch RGBW-IR (for manual focus lenses)",
+      "colors": [
+        "blue 453 nm",
+        "green 525 nm",
+        "red 625 nm",
+        "white 6740 K",
+        "IR 850 nm"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905"
+      ],
+      "notes": "For CLN-C16F8FS / CLN-C24F6FS. Max exposure 8 ms, max duty cycle 4%."
+    },
+    {
+      "part": "380-TORCH-RED-HR",
+      "type": "integrated Torch-HR",
+      "colors": [
+        "red 617 nm"
+      ],
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Internal power: 1.22 A, max exposure 10 ms, duty 2%. External power: 2.25 A, 10 ms, 6%. Datasheet ordering code suffix -22021 (mono models)."
+    },
+    {
+      "part": "380-TORCH-WHITE-HR",
+      "type": "integrated Torch-HR",
+      "colors": [
+        "white (CIE 1931 Cx 0.321, Cy 0.327)"
+      ],
+      "fits": [
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Internal power: 1.15 A, max exposure 4 ms, duty 1%. External power: 2.3 A, 4 ms, 3%. Datasheet ordering code suffix -21021 (colour models)."
+    },
+    {
+      "part": "CEL-BA",
+      "type": "bar (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available lengths 41-242 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-BL",
+      "type": "backlight (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available lengths 27-224 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-CX",
+      "type": "coaxial (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available lengths 20-50 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-DM3",
+      "type": "dome (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available diameters 80-285 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-DQH",
+      "type": "diffuse square (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available lengths 48-120 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-DRW",
+      "type": "diffuse ring (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available diameter 150 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-RH",
+      "type": "ring (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available diameters 42-210 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    },
+    {
+      "part": "CEL-RL",
+      "type": "low-angle ring (Cognex smart light, external)",
+      "colors": [
+        "red",
+        "blue",
+        "white"
+      ],
+      "fits": [
+        "IS3901",
+        "IS3905",
+        "IS3916",
+        "IS3925"
+      ],
+      "notes": "Available lengths 75-120 mm. Wavelengths not stated. Connect to the M12 LIGHT port; set Light Port Configuration (smart light 24 V digital vs analog 0-10 V)."
+    }
+  ],
+  "fov_tables": [
+    {
+      "model": "IS3901",
+      "resolution": [
+        1440,
+        1080
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            47,
+            35
+          ]
+        },
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            63,
+            47
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            158,
+            118
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            315,
+            236
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            630,
+            473
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3901",
+      "resolution": [
+        1440,
+        1080
+      ],
+      "focal_mm": 24,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            42,
+            32
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            105,
+            79
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            210,
+            158
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            420,
+            315
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            840,
+            630
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3905",
+      "resolution": [
+        2048,
+        1536
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            67,
+            50
+          ]
+        },
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            89,
+            67
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            223,
+            167
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            445,
+            333
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            890,
+            666
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3905",
+      "resolution": [
+        2048,
+        1536
+      ],
+      "focal_mm": 24,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            59,
+            44
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            148,
+            111
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            297,
+            222
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            593,
+            444
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1187,
+            888
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3905",
+      "resolution": [
+        2448,
+        2048
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            79,
+            66
+          ]
+        },
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            106,
+            88
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            264,
+            221
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            528,
+            442
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            1056,
+            883
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3905",
+      "resolution": [
+        2448,
+        2048
+      ],
+      "focal_mm": 24,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 200,
+          "fov_mm": [
+            70,
+            59
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            176,
+            147
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            352,
+            294
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            704,
+            589
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1408,
+            1178
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        2840,
+        2840
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            73,
+            73
+          ]
+        },
+        {
+          "wd_mm": 250,
+          "fov_mm": [
+            122,
+            122
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            243,
+            243
+          ]
+        },
+        {
+          "wd_mm": 750,
+          "fov_mm": [
+            365,
+            365
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            486,
+            486
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        2840,
+        2840
+      ],
+      "focal_mm": 25,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            93,
+            93
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            155,
+            155
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            311,
+            311
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            620,
+            620
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1240,
+            1240
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        2840,
+        2840
+      ],
+      "focal_mm": 35,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            66.7,
+            66.7
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            111,
+            111
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            222,
+            222
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            445,
+            445
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            889,
+            889
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            105,
+            77
+          ]
+        },
+        {
+          "wd_mm": 250,
+          "fov_mm": [
+            175,
+            128
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            351,
+            257
+          ]
+        },
+        {
+          "wd_mm": 750,
+          "fov_mm": [
+            526,
+            386
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            701,
+            514
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 25,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            135,
+            99
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            225,
+            165
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            449,
+            329
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            898,
+            658
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1796,
+            1315
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        4096,
+        3000
+      ],
+      "focal_mm": 35,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            96,
+            71
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            160,
+            118
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            321,
+            235
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            642,
+            470
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1283,
+            939
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        5320,
+        3032
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            137,
+            78
+          ]
+        },
+        {
+          "wd_mm": 250,
+          "fov_mm": [
+            228,
+            130
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            456,
+            260
+          ]
+        },
+        {
+          "wd_mm": 750,
+          "fov_mm": [
+            684,
+            390
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            911,
+            519
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        5320,
+        3032
+      ],
+      "focal_mm": 25,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            175,
+            100
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            292,
+            167
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            583,
+            332
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            1166,
+            664
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            2332,
+            1329
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3916",
+      "resolution": [
+        5320,
+        3032
+      ],
+      "focal_mm": 35,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            125,
+            71
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            208,
+            118
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            417,
+            237
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            834,
+            474
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1667,
+            950
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits."
+    },
+    {
+      "model": "IS3925",
+      "resolution": [
+        5320,
+        4600
+      ],
+      "focal_mm": 16,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 150,
+          "fov_mm": [
+            122,
+            106
+          ]
+        },
+        {
+          "wd_mm": 250,
+          "fov_mm": [
+            213,
+            184
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            441,
+            381
+          ]
+        },
+        {
+          "wd_mm": 750,
+          "fov_mm": [
+            669,
+            578
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            896,
+            775
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits. Values follow width x (WD - f) / f."
+    },
+    {
+      "model": "IS3925",
+      "resolution": [
+        5320,
+        4600
+      ],
+      "focal_mm": 25,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            160,
+            139
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            277,
+            239
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            569,
+            492
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            1152,
+            996
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            2318,
+            2004
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits. Values follow width x (WD - f) / f."
+    },
+    {
+      "model": "IS3925",
+      "resolution": [
+        5320,
+        4600
+      ],
+      "focal_mm": 35,
+      "wd_reference": "C-mount flange",
+      "rows": [
+        {
+          "wd_mm": 300,
+          "fov_mm": [
+            110,
+            95
+          ]
+        },
+        {
+          "wd_mm": 500,
+          "fov_mm": [
+            194,
+            167
+          ]
+        },
+        {
+          "wd_mm": 1000,
+          "fov_mm": [
+            402,
+            348
+          ]
+        },
+        {
+          "wd_mm": 2000,
+          "fov_mm": [
+            818,
+            708
+          ]
+        },
+        {
+          "wd_mm": 4000,
+          "fov_mm": [
+            1651,
+            1428
+          ]
+        }
+      ],
+      "notes": "Reference manual table; illustrative for a typical lens of this focal length, not HSLL focus limits. Values follow width x (WD - f) / f."
+    }
+  ]
+}

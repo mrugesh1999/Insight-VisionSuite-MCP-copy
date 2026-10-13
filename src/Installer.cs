@@ -41,11 +41,22 @@ namespace IsvsMcp
             var self = Assembly.GetExecutingAssembly().Location;
             Console.WriteLine("In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion + " - installing for " + Environment.UserName + " (no administrator rights needed)");
             Directory.CreateDirectory(TargetDir);
+            // copies left by earlier updates (see below) can go once nothing runs them
+            foreach (var old in Directory.GetFiles(TargetDir, "isvs-mcp.exe.old-*")) { try { File.Delete(old); } catch (Exception) { } }
+            bool restartNeeded = false;
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(TargetExe), StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
-                    File.Copy(self, TargetExe, true);
+                    try { File.Copy(self, TargetExe, true); }
+                    catch (IOException)
+                    {
+                        // Claude has the connector open: a running program can be renamed, not overwritten. The running copy
+                        // keeps serving the open chats; Claude uses the new one after a restart.
+                        File.Move(TargetExe, TargetExe + ".old-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                        File.Copy(self, TargetExe, true);
+                        restartNeeded = true;
+                    }
                     if (File.Exists(self + ".config")) File.Copy(self + ".config", TargetExe + ".config", true);
                 }
                 catch (IOException)
@@ -63,7 +74,7 @@ namespace IsvsMcp
             }
             Unblock(TargetExe);
             Unblock(TargetExe + ".config");
-            Console.WriteLine("Installed: " + TargetExe);
+            Console.WriteLine("Installed: " + TargetExe + (restartNeeded ? "  (Claude had the old version open: it keeps running until Claude Desktop restarts)" : ""));
 
             if (register)
             {

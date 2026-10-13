@@ -43,11 +43,14 @@ Install In-Sight Vision Suite 3.1 or later and the In-Sight 26.2 package for Vis
 emulator) from cognex.com, then run the check again.
 
 **"... cannot run spreadsheet jobs".**
-The In-Sight 2800 series and Advantage cameras are EasyBuilder-only. Choose a 3800, 3900, 6900 Controller, 8900 or L38
-model; it should match the customer's camera.
+Of the 2800 series only the IS2802 runs spreadsheet jobs; the other 2800 models and Advantage cameras are
+EasyBuilder-only. Choose an IS2802, 3800, 3900, 6900 Controller, 8900 or L38 model; it should match the customer's
+camera (the Quick Start panel suggests models whose sensor matches the image size).
 
-**"Vision Suite is already running an emulator ..." (another model or version).**
-Save your job. In Vision Suite open *Home*, click the gear (Settings), choose *Emulator*, press *Stop*, then run quick
+**"An ... emulator is running, but the camera chosen is ..."**
+Press **Switch to ... and prepare** in the Quick Start panel (or ask Claude to switch the emulator). It keeps a backup
+of the open job if it has unsaved changes, stops the running emulator and starts the chosen model. To do it by hand:
+save your job, then in Vision Suite open *Home*, click the gear (Settings), choose *Emulator*, press *Stop*, then run quick
 start again.
 
 **The emulator started but the spreadsheet doesn't connect.**

@@ -26,7 +26,17 @@ namespace IsvsMcp
 
         private string ResolveImage(string arg)
         {
-            var p = Cfg.Resolve(arg);
+            // a number or name from the current image sets ("12", "Image_0045_...")
+            var sets = CurrentSets();
+            if (sets != null && !string.IsNullOrEmpty(arg) && !arg.Contains("\\") && !arg.Contains("/"))
+            {
+                var all = sets.All.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                int n;
+                if (int.TryParse(arg, out n) && n >= 1 && n <= all.Count) return all[n - 1];
+                var hit = all.FirstOrDefault(f => string.Equals(Path.GetFileName(f), arg, StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileNameWithoutExtension(f), arg, StringComparison.OrdinalIgnoreCase));
+                if (hit != null) return hit;
+            }
+            var p = ResolveInProject(arg);
             if (!ImageTools.IsImage(p)) throw new ToolException("Not a supported image (" + string.Join(", ", ImageTools.Extensions) + "): " + Cfg.Display(p));
             return p;
         }
@@ -46,13 +56,18 @@ namespace IsvsMcp
                 "label", S.Str("Optional text label."),
                 "color", S.Str("Colour name or hex, e.g. 'lime', 'red', '#FFFF00'.")), "type");
 
+            RegisterImageSetTools(server);
             server.Tools.Add(new ToolDef
             {
                 Name = "view_image",
                 Title = "View image",
-                Description = "Shows an inspection image (bmp/jpg/png/tif) to you, downscaled to fit, optionally cropped/zoomed, contrast-stretched, and with overlay shapes (circles, annuli, rectangles, lines, points) drawn in image-pixel coordinates — use overlays to check where regions/ROIs would land before writing them into a job.",
+                Meta = UiMeta(WalkthroughUi),
+                Description = "Shows an inspection image (bmp/jpg/png/tif) to you, downscaled to fit, optionally cropped/zoomed, contrast-stretched, and with overlay shapes (circles, annuli, rectangles, lines, points) drawn in image-pixel coordinates — use overlays to check where regions/ROIs would land before writing them into a job. " +
+                              "Runs locally on the PC (never upload the customer's images anywhere). In Claude Desktop the image shows large in the chat with your 'note': say what you are checking and what you see, so the user can follow your reasoning image by image.",
                 InputSchema = S.Object(S.Props(
-                    "path", S.Str("Image path."),
+                    "path", S.Str("Image path (or a 1-based number / name from the current image sets)."),
+                    "title", S.Str("Short title shown above the image in the chat, e.g. 'Image 12 - hinge side, grey cap'."),
+                    "note", S.Str("What you are checking and what you notice - shown with the image in the chat."),
                     "crop", S.Object(S.Props("x", S.Int("Left"), "y", S.Int("Top"), "w", S.Int("Width"), "h", S.Int("Height")), "x", "y", "w", "h"),
                     "max_size", S.Int("Longest side of the returned image in pixels (default 1400).", 64, 4096),
                     "max_zoom", S.Num("Maximum up-scaling for small crops (default 6)."),
@@ -138,11 +153,16 @@ namespace IsvsMcp
                 args.Bool("stretch"), overlays, args.Str("format") ?? "jpeg", out mime, out w, out h, out scale, out src);
             var fi = new FileInfo(p);
             var r = crop.HasValue ? Rectangle.Intersect(crop.Value, new Rectangle(0, 0, src.Width, src.Height)) : new Rectangle(0, 0, src.Width, src.Height);
+            var sets = CurrentSets();
+            var set = sets == null ? null : sets.SetOf(p);
             var text = string.Format(CultureInfo.InvariantCulture,
                 "{0}: {1}x{2} px, {3:0.0} MB, modified {4:yyyy-MM-dd HH:mm}. Showing region x={5} y={6} w={7} h={8} at scale {9:0.###} ({10}x{11}). " +
                 "Image pixel = region origin + displayed pixel / {9:0.###}.",
-                Cfg.Display(p), src.Width, src.Height, fi.Length / 1048576.0, fi.LastWriteTime, r.X, r.Y, r.Width, r.Height, scale, w, h);
-            return new ToolResult().Image(bytes, mime).Text(text);
+                Cfg.Display(p), src.Width, src.Height, fi.Length / 1048576.0, fi.LastWriteTime, r.X, r.Y, r.Width, r.Height, scale, w, h) + (set != null ? " Image set: " + set + "." : "");
+            var res = new ToolResult().Image(bytes, mime).Text(text);
+            res.Structured = Json.Obj("kind", "image", "title", args.Str("title"), "note", args.Str("note"), "name", Path.GetFileName(p), "path", p,
+                                      "width", src.Width, "height", src.Height, "set", set, "crop", crop.HasValue ? Json.Arr(r.X, r.Y, r.Width, r.Height) : null);
+            return res;
         }
 
         private ToolResult AnalyzeImage(JsonObject args)

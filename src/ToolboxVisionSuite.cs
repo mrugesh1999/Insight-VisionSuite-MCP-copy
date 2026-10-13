@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace IsvsMcp
@@ -49,6 +50,7 @@ namespace IsvsMcp
                     "about", S.Str("Plain-English summary of what the job does and how (goes into the job report)."),
                     "maintenance", S.Str("What to look after / how to adjust it (job report). Lines starting with '- ' become bullets."),
                     "legend", S.Str("What the colours on the image mean (job report), e.g. 'Green = PASS, red = FAIL'."),
+                    "application", S.FreeObject(ApplicationSchemaHelp),
                     "base_job", S.Str("Existing signed .jobx to start from instead of a blank job (keeps its cells outside 'range')."),
                     "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true."),
                     "image", S.Str("Image file to load (Vision Suite Open Image) before pasting - the image a pattern is trained on. Preferred over 'frame'."),
@@ -94,16 +96,19 @@ namespace IsvsMcp
                 Title = "Run job on test images",
                 ReadOnly = false,
                 Meta = UiMeta(JobReportUi),
-                Description = "Runs the job that is open in Vision Suite on each test image and reports, per image, every named result cell " +
-                              "(Claude-built jobs name them Result_* and Speed_*; Speed_TotalMs is the total inspection time in ms), the #ERR count and a screenshot. " +
-                              "Each image's numbers come from a copy Vision Suite saves into <job folder>/Claude-Runs; the job file itself is re-opened at the end, and the " +
-                              "job package (report with a results table, screenshots, .zip) is refreshed. Always report the inspection time per image to the user. " +
-                              "Takes about 5-25 s per image; a long run returns a task id (call wait_for_task).",
+                Description = "Runs the job that is open in Vision Suite on test images and reports, per image, every named result cell " +
+                              "(Claude-built jobs name them Result_* and Speed_*; Speed_TotalMs is the total inspection time in ms), the #ERR count and screenshots. " +
+                              "images='train' while developing (fast), images='test' once at the end to measure the job on images it was never tuned on " +
+                              "(the image sets come from image_sets). playback=true loads the images into Vision Suite's Record/Playback filmstrip (its open-folder " +
+                              "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
+                              "The job file is re-opened at the end and the job package (report with results per set, screenshots, PDF, .zip) is refreshed. Always " +
+                              "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
                 InputSchema = S.Object(S.Props(
-                    "images", S.StrArray("Image files or a folder to run on, loaded with Vision Suite's Open Image (recommended)."),
+                    "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
+                    "playback", S.Bool("Load the images into the Record/Playback filmstrip and play them from there (default false: File > Open Image per image)."),
                     "frames", S.StrArray("Filmstrip frame labels to run instead, e.g. ['0012','0013']. Default: every frame in the filmstrip."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
-                    "screenshots", S.Bool("Return an image-pane screenshot per frame (default true)."),
+                    "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
                     "max_size", S.Int("Longest side of each screenshot (default 1200).", 200, 4096))),
                 Handler = VisionSuiteRunImages
             });
@@ -111,10 +116,13 @@ namespace IsvsMcp
             {
                 Name = "vision_suite_snapshot",
                 Title = "Run on image & capture",
+                Meta = UiMeta(WalkthroughUi),
                 Description = "Shows what Vision Suite shows, big, in the chat: optionally loads an image file (or a filmstrip frame) so the job runs on it, " +
-                              "then returns a screenshot of the In-Sight image with its graphics (or the sheet / whole display).",
+                              "then returns a screenshot of the In-Sight image with its graphics (or the sheet / whole display). Add a 'note' saying what to look at.",
                 InputSchema = S.Object(S.Props(
                     "image", S.Str("Image file to load first (Open Image), e.g. 'images/part_07.bmp' in the project folder."),
+                    "title", S.Str("Short title shown above the screenshot in the chat."),
+                    "note", S.Str("What the user should look at - shown with the screenshot in the chat."),
                     "frame", S.Str("Filmstrip frame label, e.g. '0013'. Omit both to capture the current image."),
                     "part", S.Enum("What to capture (default image).", "image", "sheet", "display", "window"),
                     "max_size", S.Int("Longest side in pixels (default 1600).", 200, 4096)))
@@ -127,17 +135,20 @@ namespace IsvsMcp
                 Title = "Job report & package",
                 ReadOnly = false,
                 Meta = UiMeta(JobReportUi),
-                Description = "Writes (or refreshes) the job package next to a job: a well-formatted report (.html: overview, results and speed per test image, " +
-                              "step-by-step walkthrough, settings, Cognex functions used, screenshots, maintenance), a picture of the sheet, the design file and a " +
-                              ".zip of everything including the signed .jobx. import_to_vision_suite and vision_suite_run_images do this automatically; call it to " +
-                              "change the wording (title, about, maintenance, legend) or after editing a job by hand. open=true opens the report on the user's PC.",
+                Description = "Writes (or refreshes) the job package next to a job: the job and application report in the Cognex feasibility-deck style as " +
+                              "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
+                              "resolution from the reference data, results per training and test set with inspection times, OK/NG evidence images, how the job " +
+                              "works, settings and functions, maintenance and next steps), a picture of the sheet, the design file and a .zip of everything incl. " +
+                              "the signed .jobx. import_to_vision_suite and vision_suite_run_images refresh it automatically; call it to add or change the " +
+                              "application content (application: customer requirements, findings, proposed system, assessment) or the wording. open=true opens the PDF.",
                 InputSchema = S.Object(S.Props(
                     "job", S.Str("The .jobx (absolute or workspace-relative)."),
                     "title", S.Str("Report title (default: the layout title or job name)."),
                     "about", S.Str("Overview in plain English (default: the design's 'about')."),
                     "maintenance", S.Str("How to look after the job; '- ' lines become bullets (default: the design's 'maintenance')."),
                     "legend", S.Str("What the colours on the image mean."),
-                    "open", S.Bool("Open the report in the browser on the user's PC (default false).")), "job"),
+                    "application", S.FreeObject(ApplicationSchemaHelp),
+                    "open", S.Bool("Open the report (PDF if it was made) on the user's PC (default false).")), "job"),
                 Handler = DocumentJob
             });
             server.Tools.Add(new ToolDef
@@ -151,6 +162,16 @@ namespace IsvsMcp
                 Handler = JobReportView
             });
         }
+
+        /// <summary>What the report's application pages read (the design's "application" block).</summary>
+        public const string ApplicationSchemaHelp =
+            "The application this job solves, for the feasibility / demo report (all optional): {title: 'Cap orientation', subtitle: 'Capping line', " +
+            "prepared_for: 'customer and contact', prepared_by: 'name, role', goal: 'what to automate and why', summary: 'assessment paragraph', " +
+            "assessment: 'feasible' | 'feasible_with_conditions' | 'not_feasible' | 'in_progress', findings: [{title, text}] (3 is ideal), " +
+            "requirements: {'Product and part': [['Part', 'PP caps, clear and grey'], ...], 'Operation and integration': [['Line speed', '600 ppm'], ['Processing budget', '50 ms'], ['Trigger', 'PLC, 24 V PNP'], ...]}, " +
+            "proposed_system: {camera: 'IS3905M', lens: '25 mm C-mount', light: 'red bar light, low angle', filter: '635 nm bandpass', working_distance_mm: 250, " +
+            "fov_mm: [72, 60], mounting, io, communication, summary}, lighting_notes, mounting_notes, limits, next_steps: ['...']}. " +
+            "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
 
         private ToolResult JobReportView(JsonObject args)
         {
@@ -170,18 +191,25 @@ namespace IsvsMcp
         {
             var job = Cfg.Resolve(args.Str("job"));
             if (!job.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) throw new ToolException("job must be a .jobx file.");
-            if (args.Has("about") || args.Has("maintenance") || args.Has("legend") || args.Has("title"))
+            if (args.Has("about") || args.Has("maintenance") || args.Has("legend") || args.Has("title") || args.Has("application"))
             {
-                // keep the wording with the design so later refreshes reuse it
+                // keep the wording with the design so later refreshes reuse it; application fields merge into what is there
                 var dp = JobPackage.DesignPath(job);
                 var design = File.Exists(dp) ? Json.Parse(File.ReadAllText(dp, Encoding.UTF8)) as JsonObject ?? new JsonObject() : new JsonObject();
                 foreach (var k in new[] { "title", "about", "maintenance", "legend" }) if (args.Has(k)) design[k] = args[k];
+                var app = args.Obj("application");
+                if (app != null)
+                {
+                    var merged = design.Obj("application") ?? new JsonObject();
+                    foreach (var kv in app) merged[kv.Key] = kv.Value;
+                    design["application"] = merged;
+                }
                 JobPackage.SaveDesign(job, design);
             }
             var pkg = JobPackage.Build(this, job, null, null, null);
             var r = new ToolResult().Text("Job package for " + Cfg.Display(job) + " is ready.");
             JobPackage.Describe(this, pkg, r, true);
-            if (args.Bool("open")) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Json.AsString(pkg["report"])) { UseShellExecute = true }); r.Text("Opened the report on the user's PC."); }
+            if (args.Bool("open")) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Json.AsString(pkg["pdf"] ?? pkg["report"])) { UseShellExecute = true }); r.Text("Opened the report on the user's PC."); }
             return r;
         }
 
@@ -294,37 +322,61 @@ namespace IsvsMcp
             var jobName = title.Split('@')[0];
             string jobFile = args.Has("job_file") ? ResolveInProject(args.Str("job_file")) : FindJobFile(jobName);
             if (jobFile == null) throw new ToolException("Could not find '" + jobName + ".jobx' in the workspace folders; pass job_file (the file that is open in Vision Suite).");
-            // Images by file (Vision Suite's Open Image) are reliable; filmstrip frames are the fallback.
+            // Images by file (Vision Suite's Open Image, or the filmstrip loaded from a folder) are reliable; frames already
+            // in the filmstrip are the fallback. 'train' / 'test' / 'all' name the job folder's image sets (images.json).
             var images = new List<string>();
+            var sets = JobFolders.Load(Cfg.JobFolder != null && Setup.IsInside(jobFile, Cfg.JobFolder) ? Cfg.JobFolder : Path.GetDirectoryName(jobFile));
+            string setName = null;
             foreach (var x in args.Arr("images") ?? new List<object>())
             {
-                var pth = ResolveInProject(Json.AsString(x));
+                var s = Json.AsString(x);
+                var named = sets == null ? null : sets.Get(s);
+                if (named != null) { images.AddRange(named); setName = setName == null ? s.ToLowerInvariant() : "mixed"; continue; }
+                if (sets == null && (s == "train" || s == "test" || s == "all")) throw new ToolException("There are no image sets for this job yet: create them with image_sets (training set + held-back test set).");
+                var pth = ResolveInProject(s);
                 if (Directory.Exists(pth)) images.AddRange(Directory.GetFiles(pth).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
                 else images.Add(pth);
             }
+            images = images.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            bool playback = args.Bool("playback") && images.Count > 0;
             var frames = images.Count > 0 ? images : args.Arr("frames") != null ? args.Arr("frames").Select(Json.AsString).ToList() : VisionSuiteImport.FrameNames(main);
-            if (frames.Count == 0) throw new ToolException("No images: pass 'images' (files or a folder) or load the test images into the Record/Playback filmstrip.");
+            if (frames.Count == 0) throw new ToolException("No images: pass images ('train', 'test', a folder or files) or load images into the Record/Playback filmstrip.");
             var runDir = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Runs");
             Directory.CreateDirectory(runDir);
-            bool shots = !args.Has("screenshots") || args.Bool("screenshots");
+            string shotMode = args["screenshots"] is bool ? ((bool)args["screenshots"] ? "all" : "none") : (args.Str("screenshots") ?? (frames.Count <= 8 ? "all" : "fails"));
             int maxSize = Json.AsInt(args["max_size"] ?? 1200, 1200);
-            return Tasks.Run("vision_suite_run_images", say => RunImages(main, jobFile, frames, images.Count > 0, runDir, shots, maxSize, say));
+            return Tasks.Run("vision_suite_run_images", say =>
+            {
+                var list = frames;
+                bool byFile = images.Count > 0;
+                if (playback)
+                {
+                    var folder = JobFolders.PlaybackFolder(Path.GetFileNameWithoutExtension(jobFile) + "-" + (setName ?? "images"), images);
+                    var labels = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
+                    if (labels.Count == images.Count) { list = labels; byFile = false; }
+                    else say("The filmstrip shows " + labels.Count + " frame(s) for " + images.Count + " image(s); opening the images one by one instead");
+                }
+                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, playback && !byFile ? images : null);
+            });
         }
 
-        private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, bool shots, int maxSize, Action<string> say)
+        private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, string shotMode, int maxSize,
+                                     Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
         {
             var sb = new StringBuilder();
             var result = new ToolResult();
-            sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s). Each image's results come from a copy Vision Suite saved after running on it (" + Cfg.Display(runDir) + ").");
+            sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
+                          (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards).");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
-            int idx = 0;
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0;
             var times = new List<double>();
             foreach (var f in frames)
             {
-                var label = byFile ? Path.GetFileNameWithoutExtension(f) : f;
+                var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
+                var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.RunFrame(main, f);
-                var copy = Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__" + label + ".jobx");
+                var copy = Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx");
                 VisionSuiteImport.SaveJobAs(main, copy, true, s2 => { });
                 var a = JobArchive.Load(copy);
                 Sheet sh;
@@ -333,28 +385,40 @@ namespace IsvsMcp
                 sb.AppendLine();
                 var a0 = sh.Get("A0");
                 var shown = a0 != null && a0.Result is JsonObject ? Path.GetFileName(((JsonObject)a0.Result).Str("name") ?? "") : "?";
+                if (!byFile && shown != "?" && shown.Length > 0) label = Path.GetFileNameWithoutExtension(shown);
                 var named = NamedResultValues(sh);
-                string total;
+                string total, passVal;
                 if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
-                sb.AppendLine(label + ": " + (named.ContainsKey("Result_Pass") ? (named["Result_Pass"] == "1" ? "PASS" : "FAIL") + ", " : "") +
+                bool? pass = named.TryGetValue("Result_Pass", out passVal) ? passVal == "1" : (bool?)null;
+                if (pass == true) passes++; else if (pass == false) fails++;
+                var set = sets == null || file == null ? null : sets.SetOf(file);
+                sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
                               (total != null ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
                               note + "  [Vision Suite ran on: " + shown + "]");
-                sb.AppendLine("  " + NamedResults(sh));
-                sb.AppendLine("  #ERR cells: " + errs + "   saved copy: " + Cfg.Display(copy));
+                sb.AppendLine("  " + NamedResults(sh) + (errs > 0 ? "   #ERR cells: " + errs : ""));
                 byte[] png = null;
                 using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
-                if (shots) result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png");
-                try { JobPackage.RecordRun(jobFile, label, named, png); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
+                if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
+                try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
             }
-            // Leave Vision Suite on the user's own job file, not on the last result copy.
+            try { File.Delete(Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx")); } catch (Exception) { }
+            // Leave Vision Suite on the user's own job file, not on the result copy.
             say("Re-opening " + Path.GetFileName(jobFile));
             VisionSuiteImport.OpenJob(main, jobFile, true, s2 => { });
             sb.AppendLine();
             times = times.Where(t => !double.IsNaN(t)).ToList();
+            if (passes + fails > 0) sb.AppendLine("Results: " + passes + " PASS, " + fails + " FAIL of " + frames.Count + (setName != null ? " " + setName : "") + " image(s).");
             if (times.Count > 0)
                 sb.AppendLine("Total inspection time: slowest " + times.Max().ToString("0") + " ms, average " + times.Average().ToString("0") + " ms over " + times.Count + " image(s).");
+            if (shotMode == "fails" && frames.Count > 1) sb.AppendLine("Screenshots: the first image and every FAIL/#ERR image (all of them are in the job report).");
             sb.AppendLine("Re-opened " + Cfg.Display(jobFile) + " in Vision Suite. Tool time: " + (swAll.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s.");
             result.Content.Insert(0, Json.Obj("type", "text", "text", sb.ToString().TrimEnd()));
+            Session.LastRun = Json.Obj("job", Path.GetFileName(jobFile), "set", setName, "images", frames.Count, "pass", passes, "fail", fails,
+                                       "avgMs", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null, "maxMs", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null,
+                                       "at", DateTime.Now.ToString("HH:mm"));
+            Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
+                         (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
             try { say("Writing the job report"); JobPackage.Describe(this, JobPackage.Build(this, jobFile, null, null, null), result, false); }
             catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
             return result;
@@ -369,8 +433,13 @@ namespace IsvsMcp
         private string FindJobFile(string jobName)
         {
             if (string.IsNullOrEmpty(jobName)) return null;
+            // the job Claude is working on first (cheap), then the whole workspace
+            foreach (var guess in new[] { Cfg.DefaultJob, Cfg.JobFolder != null ? Path.Combine(Cfg.JobFolder, jobName + ".jobx") : null })
+                if (guess != null && guess != NewJobChoice && string.Equals(Path.GetFileNameWithoutExtension(guess), jobName, StringComparison.OrdinalIgnoreCase) && File.Exists(guess)) return guess;
+            // the connector's own copies ("Job__check", "Job__image") live in Claude-Runs
+            bool runCopy = jobName.Contains("__");
             return Cfg.Roots.SelectMany(r => JobLibrary.SafeEnumerate(r.Path))
-                .Where(p => string.Equals(Path.GetFileName(p), jobName + ".jobx", StringComparison.OrdinalIgnoreCase) && p.IndexOf("Claude-Runs", StringComparison.OrdinalIgnoreCase) < 0)
+                .Where(p => string.Equals(Path.GetFileName(p), jobName + ".jobx", StringComparison.OrdinalIgnoreCase) && (runCopy || p.IndexOf("Claude-Runs", StringComparison.OrdinalIgnoreCase) < 0))
                 .OrderByDescending(p => File.GetLastWriteTimeUtc(p)).FirstOrDefault();
         }
 
@@ -400,6 +469,7 @@ namespace IsvsMcp
             var part = args.Str("part") ?? "image";
             var r = new ToolResult().Text(sb.ToString().TrimEnd());
             using (var bmp = VisionSuiteUi.Capture(part)) r.Image(VisionSuiteUi.ToPng(bmp, Json.AsInt(args["max_size"] ?? 1600, 1600)), "image/png");
+            r.Structured = Json.Obj("kind", "snapshot", "title", args.Str("title"), "note", args.Str("note"), "name", args.Has("image") ? Path.GetFileName(args.Str("image")) : frame, "part", part);
             return r;
         }
 
@@ -431,10 +501,19 @@ namespace IsvsMcp
             var outArg = args.Str("save_as") ?? "";
             if (!outArg.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) outArg += ".jobx";
             bool bare = outArg.IndexOfAny(new[] { '\\', '/' }) < 0 && !Path.IsPathRooted(outArg);
-            // a new job from scratch with a bare name goes into the project folder chosen in quick_start
-            if (bare && blank && string.IsNullOrEmpty(Cfg.DefaultProject))
-                throw new ToolException("With a blank start, save_as needs a folder (or choose the project folder in quick_start), e.g. 'Accounts/Acme/Cap-Check/" + outArg + "'.");
-            var output = Path.GetFullPath(bare ? Path.Combine(blank ? Cfg.DefaultProject : Path.GetDirectoryName(baseJob), outArg) : Cfg.Resolve(outArg, false));
+            // a new job from scratch with a bare name goes into its own folder in the project chosen in Quick Start:
+            // <project>\<Name>-Claude-<MMdd-HHmm>, created on the first real build and reused while Claude improves it
+            string newJobFolder = null, jobDir = null;
+            if (bare && blank)
+            {
+                if (string.IsNullOrEmpty(Cfg.DefaultProject) || !Session.ProjectConfirmed)
+                    throw new ToolException("The project folder is not chosen yet: the user picks it in the Quick Start panel (or call workspace_setup action='choose' " +
+                                            "project_folder=<the folder the user named>). Or give save_as a full path, e.g. 'Accounts/Acme/Cap-Check/" + outArg + "'.");
+                jobDir = Cfg.JobFolder;
+                if (jobDir == null || !Directory.Exists(jobDir) || !Setup.IsInside(jobDir, Cfg.DefaultProject))
+                    jobDir = newJobFolder = Path.Combine(Cfg.DefaultProject, JobFolders.Slug(Path.GetFileNameWithoutExtension(outArg)) + JobFolders.Marker + DateTime.Now.ToString("MMdd-HHmm"));
+            }
+            var output = Path.GetFullPath(bare ? Path.Combine(blank ? jobDir : Path.GetDirectoryName(baseJob), outArg) : Cfg.Resolve(outArg, false));
             if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
             if (baseJob != null && !patchOpen && string.Equals(output, baseJob, StringComparison.OrdinalIgnoreCase)) throw new ToolException("save_as must differ from base_job.");
             bool overwrite = args.Bool("overwrite");
@@ -480,8 +559,15 @@ namespace IsvsMcp
                 var baseArchive = JobArchive.Load(baseJob);
                 sheetName = args.Str("sheet") ?? (baseArchive.Sheets.ContainsKey("Inspection") ? "Inspection" : baseArchive.Sheets.Keys.First());
                 baseSheet = baseArchive.Sheets[sheetName];
-                var lost = baseSheet.Cells.Where(c => (CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address)) && IsFileRef(c.State)).Select(c => c.Address).ToList();
-                if (lost.Count > 0) throw new ToolException("range " + range + " would clear cell(s) holding trained model data: " + string.Join(", ", lost.ToArray()) + ". Move the block so these stay outside it.");
+                // A trained model (PatMax pattern, Edge AI tool, latched image) lives in its cell's state. Replacing that
+                // cell is only allowed when the design puts a training function back there, i.e. it will retrain.
+                var retrained = new HashSet<string>(cells.OfType<JsonObject>()
+                    .Where(c => Regex.IsMatch(c.Str("formula") ?? "", @"^\s*(Train\w*|EdgeAI\w*|ViDiEL\w*|LatchImage)\s*\(", RegexOptions.IgnoreCase))
+                    .Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
+                var lost = baseSheet.Cells.Where(c => (CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address)) && IsFileRef(c.State) && !retrained.Contains(c.Address)).Select(c => c.Address).ToList();
+                if (lost.Count > 0) throw new ToolException("range " + range + " would clear cell(s) holding trained model data: " + string.Join(", ", lost.ToArray()) +
+                                                            ". Keep them outside the block, or put the training function back in that cell (it then retrains with its Train button or build trigger).");
+                foreach (var a in baseSheet.Cells.Where(c => IsFileRef(c.State) && retrained.Contains(c.Address))) layoutNotes.Add("Cell " + a.Address + " is retrained: its old model is replaced.");
                 spec["sheet"] = sheetName;
                 spec["delete"] = range;
                 var allCells = new List<object>(cells);
@@ -510,12 +596,19 @@ namespace IsvsMcp
                           (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
             sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytes / 1000) + " KB each (" +
                           (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total).");
-            sb.AppendLine("Save as: " + Cfg.Display(output));
+            sb.AppendLine("Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation: " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
             if (errors.Count > 0 && !args.Bool("allow_errors"))
                 return ToolResult.Error(sb.AppendLine("Not imported because of validation errors (fix them or pass allow_errors=true).").ToString().TrimEnd());
             if (args.Bool("dry_run")) return new ToolResult().Text(sb.AppendLine("DRY RUN — Vision Suite was not touched.").ToString().TrimEnd());
+            if (newJobFolder != null)
+            {
+                Directory.CreateDirectory(newJobFolder);
+                Cfg.JobFolder = newJobFolder;
+                try { Cfg.Save(); } catch (Exception) { }
+                Session.Note("folder", "New job folder " + Cfg.Display(newJobFolder));
+            }
 
             // Live import
             string how;
@@ -545,6 +638,7 @@ namespace IsvsMcp
             var verify = args.Obj("verify");
             if (verify != null) plan.Verify = say => VerifyJob(main, output, sheetName, plan.ImagePath, verify, say);
             plan.DiscardCurrent = args.Has("backup_current") && !args.Bool("backup_current");
+            plan.FindJobFile = FindJobFile;
             if (!plan.DiscardCurrent)
             {
                 var title = VisionSuiteImport.CurrentJobTitle(main) ?? "VisionSuite";
@@ -552,15 +646,18 @@ namespace IsvsMcp
                 foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
                 plan.BackupPath = Path.Combine(Path.GetDirectoryName(output), "Claude-Backups", (name.Length == 0 ? "job" : name) + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             }
+            // keep the full design even if the build stops half way (a later small patch then merges into it)
+            if (!patchOpen && !output.Contains("\\Claude-Runs\\")) { try { JobPackage.SaveDesign(output, designArgs); } catch (Exception ex) { Log.Write("Could not save the design: " + ex.Message); } }
+            var baseForDesign = baseJob;
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 plan.OnStep = say;
-                return RunImport(plan, sb, output, sheetName, sheet, range, extraAddrs, thenSteps, patchOpen, designArgs);
+                return RunImport(plan, sb, output, sheetName, sheet, range, extraAddrs, thenSteps, patchOpen, designArgs, baseForDesign);
             });
         }
 
         private ToolResult RunImport(VisionSuiteImport.Plan plan, StringBuilder sb, string output, string sheetName, Sheet sheet, string range,
-            List<string> extraAddrs, List<JsonObject> thenSteps, bool patchOpen, JsonObject designArgs)
+            List<string> extraAddrs, List<JsonObject> thenSteps, bool patchOpen, JsonObject designArgs, string baseJob)
         {
             var log = new StringBuilder();
             try { VisionSuiteImport.Run(plan, log); }
@@ -608,13 +705,19 @@ namespace IsvsMcp
             if (problems.Count > 0) result.IsError = true;
             // the design and the job package travel with the job; quick start now points at it
             try { if (!problems.Any()) { Cfg.DefaultJob = output; Cfg.Save(); } } catch (Exception) { }
+            Session.Note(problems.Any() ? "error" : "built", (problems.Any() ? "Built with problems: " : "Built ") + Path.GetFileName(output) + " (" + ok + " cells" +
+                         (cachedErrors.Count > 0 ? ", " + cachedErrors.Count + " #ERR" : "") + ")");
+            // the verification copy has done its job
+            try { var chk = Path.Combine(Path.GetDirectoryName(output), "Claude-Runs", Path.GetFileNameWithoutExtension(output) + "__check.jobx"); if (!problems.Any() && File.Exists(chk)) File.Delete(chk); } catch (Exception) { }
+            // scratch and diagnostic copies in Claude-Runs get no design or package of their own
+            if (output.IndexOf("\\Claude-Runs\\", StringComparison.OrdinalIgnoreCase) >= 0) return result;
             try
             {
-                if (patchOpen) JobPackage.MergePatch(output, designArgs);
+                if (patchOpen) JobPackage.MergePatch(output, designArgs, baseJob);
                 else JobPackage.SaveDesign(output, designArgs);
                 JobPackage.ClearRuns(output);
                 JobPackage.Describe(this, JobPackage.Build(this, output, null, null, null), result, false);
-                result.Text("Next: run the job on every test image (vision_suite_run_images) - that adds results, speed and screenshots per image to the report.");
+                result.Text("Next: run the job on the training images while improving it (vision_suite_run_images images='train'), then once on the held-back test images (images='test') to measure it - each run adds results, speed and screenshots to the report.");
             }
             catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
             return result;

@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace IsvsMcp
 {
@@ -49,9 +50,21 @@ namespace IsvsMcp
 
         /// <summary>A small edit of an existing job (start_from='open'): its cells replace the same addresses in the
         /// saved design's hand-placed cells, so the design keeps rebuilding the job as it is now.</summary>
-        public static string MergePatch(string jobPath, JsonObject patch)
+        public static string MergePatch(string jobPath, JsonObject patch, string baseJob = null)
         {
             var path = DesignPath(jobPath);
+            if (!File.Exists(path) && baseJob != null)
+            {
+                // the edit was made on another file (e.g. a Claude-Runs copy "Job__check"): start from that job's design
+                var from = DesignPath(baseJob);
+                if (!File.Exists(from))
+                {
+                    var dir = Path.GetDirectoryName(baseJob);
+                    if (string.Equals(Path.GetFileName(dir), "Claude-Runs", StringComparison.OrdinalIgnoreCase)) dir = Path.GetDirectoryName(dir);
+                    from = Path.Combine(dir, "Claude-Designs", VisionSuiteImport.BaseJobName(Path.GetFileNameWithoutExtension(baseJob)) + ".design.json");
+                }
+                if (File.Exists(from)) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.Copy(from, path, true); }
+            }
             if (!File.Exists(path)) return SaveDesign(jobPath, patch);
             var design = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject ?? new JsonObject();
             var add = (patch.Arr("cells") ?? new List<object>()).OfType<JsonObject>().ToList();
@@ -80,7 +93,7 @@ namespace IsvsMcp
         }
 
         /// <summary>Stores one test image's named results and screenshot.</summary>
-        public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng)
+        public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng, string set = null)
         {
             var dir = Folder(jobPath);
             Directory.CreateDirectory(Path.Combine(dir, "screenshots"));
@@ -88,14 +101,18 @@ namespace IsvsMcp
             string shot = null;
             if (screenshotPng != null && screenshotPng.Length > 1000)
             {
-                shot = Path.Combine(dir, "screenshots", safe + ".png");
-                File.WriteAllBytes(shot, screenshotPng);
+                // JPEG at report size: a tenth of the PNG, so a 50-image report and its PDF stay small
+                shot = Path.Combine(dir, "screenshots", safe + ".jpg");
+                try { File.WriteAllBytes(shot, ToJpeg(screenshotPng, 1400, 84)); }
+                catch (Exception) { shot = Path.ChangeExtension(shot, ".png"); File.WriteAllBytes(shot, screenshotPng); }
+                var other = Path.ChangeExtension(shot, shot.EndsWith(".jpg") ? ".png" : ".jpg");
+                if (File.Exists(other)) File.Delete(other);
             }
             var runsPath = Path.Combine(dir, "runs.json");
             var all = File.Exists(runsPath) ? Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject() : new JsonObject();
             var entry = new JsonObject();
             foreach (var kv in results) entry[kv.Key] = kv.Value;
-            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + safe + ".png");
+            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + Path.GetFileName(shot), "set", set);
             File.WriteAllText(runsPath, Json.Write(all, true), new UTF8Encoding(false));
         }
 
@@ -111,7 +128,7 @@ namespace IsvsMcp
             {
                 var o = kv.Value as JsonObject;
                 if (o == null) continue;
-                var run = new JobDocument.ImageRun { Name = kv.Key };
+                var run = new JobDocument.ImageRun { Name = kv.Key, Set = o.Str("set") };
                 var res = o.Obj("results");
                 if (res != null) foreach (var r in res) run.Results[r.Key] = Json.AsString(r.Value);
                 var shot = o.Str("screenshot");
@@ -160,10 +177,23 @@ namespace IsvsMcp
             if (File.Exists(designPath)) File.Copy(designPath, Path.Combine(dir, name + ".design.json"), true);
             var runs = LoadRuns(jobPath);
             var html = Path.Combine(dir, name + ".html");
+            var app = design == null ? null : design.Obj("application");
+            // the camera: as the application names it, else the camera chosen in Quick Start
+            var proposed = app == null ? null : app.Obj("proposed_system");
+            var info = Reference.Camera(proposed != null && proposed.Str("camera") != null ? Regex.Match(proposed.Str("camera"), @"IS\s?[\w-]+|ISL38-\d+", RegexOptions.IgnoreCase).Value.Replace(" ", "") : null)
+                       ?? Reference.Camera(tb.Cfg.DefaultModel);
+            JobDocument.ReportCamera cam = info == null ? null : new JobDocument.ReportCamera
+            {
+                Model = info.Model, Family = info.Family, Width = info.Width, Height = info.Height, PixelUm = info.PixelUm,
+                SensorW = info.SensorWidthMm, SensorH = info.SensorHeightMm, Color = info.Color
+            };
             JobDocument.Write(jobPath, tb.Cfg.Display(jobPath), html, title, summary, maintenance, runs, f =>
             {
                 try { return tb.Help.SummaryOf(f); } catch (Exception) { return ""; }
-            }, File.Exists(designPath) ? tb.Cfg.Display(designPath) : null, sheetPng, legend);
+            }, File.Exists(designPath) ? tb.Cfg.Display(designPath) : null, sheetPng, legend, app, cam);
+            var pdf = Path.Combine(dir, name + ".pdf");
+            string pdfNote;
+            if (!PrintToPdf(html, pdf, out pdfNote)) { pdf = null; Log.Write("No PDF: " + pdfNote); }
 
             // one file to download: the folder plus the signed job
             var zip = Path.Combine(dir, name + "-package.zip");
@@ -180,7 +210,88 @@ namespace IsvsMcp
             if (File.Exists(zip)) File.Delete(zip);
             File.Move(tmp, zip);
 
-            return Json.Obj("folder", dir, "report", html, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
+            return Json.Obj("folder", dir, "report", html, "pdf", pdf, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
+        }
+
+        private static byte[] ToJpeg(byte[] png, int maxSide, long quality)
+        {
+            using (var ms = new MemoryStream(png))
+            using (var src = new System.Drawing.Bitmap(ms))
+            {
+                double s = Math.Min(1.0, (double)maxSide / Math.Max(src.Width, src.Height));
+                int w = Math.Max(1, (int)(src.Width * s)), h = Math.Max(1, (int)(src.Height * s));
+                using (var dst = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = System.Drawing.Graphics.FromImage(dst))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(src, 0, 0, w, h);
+                    }
+                    var enc = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                    var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                    ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                    using (var outMs = new MemoryStream()) { dst.Save(outMs, enc, ep); return outMs.ToArray(); }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Prints the report to PDF with Microsoft Edge (part of Windows 10/11; Chrome as a fallback) in headless mode
+        /// with its own temporary profile, so it never touches the user's browser. The report's CSS sets 16:9 pages.
+        /// </summary>
+        public static bool PrintToPdf(string html, string pdf, out string note)
+        {
+            note = null;
+            var browser = FindBrowser();
+            if (browser == null) { note = "Microsoft Edge / Chrome not found"; return false; }
+            var profile = Path.Combine(Path.GetTempPath(), "isvs-mcp-pdf-profile");
+            var tmp = pdf + ".tmp";
+            try
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+                var args = "--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --no-pdf-header-footer " +
+                           "--run-all-compositor-stages-before-draw --virtual-time-budget=8000 --user-data-dir=\"" + profile + "\" " +
+                           "--print-to-pdf=\"" + tmp + "\" \"" + new Uri(html).AbsoluteUri + "\"";
+                var psi = new System.Diagnostics.ProcessStartInfo(browser, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(90000)) { try { p.Kill(); } catch (Exception) { } note = "the browser did not finish in 90 s"; return false; }
+                    if (!File.Exists(tmp) || new FileInfo(tmp).Length < 1000) { note = "no PDF written (" + (errTask.Result ?? "").Trim().Split('\n').LastOrDefault() + ")"; return false; }
+                }
+                if (File.Exists(pdf)) File.Delete(pdf);
+                File.Move(tmp, pdf);
+                return true;
+            }
+            catch (Exception ex) { note = ex.Message; return false; }
+        }
+
+        private static string FindBrowser()
+        {
+            foreach (var exe in new[] { "msedge.exe", "chrome.exe" })
+            {
+                foreach (var hive in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+                {
+                    try
+                    {
+                        using (var k = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exe))
+                        {
+                            var v = k == null ? null : k.GetValue("") as string;
+                            if (!string.IsNullOrEmpty(v) && File.Exists(v.Trim('"'))) return v.Trim('"');
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            }
+            foreach (var p in new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) + @"\Microsoft\Edge\Application\msedge.exe",
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\Microsoft\Edge\Application\msedge.exe",
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\Google\Chrome\Application\chrome.exe"
+            })
+                if (File.Exists(p)) return p;
+            return null;
         }
 
         /// <summary>Where a job's package files are (for the in-chat job report panel).</summary>
@@ -188,7 +299,9 @@ namespace IsvsMcp
         {
             var dir = Folder(jobPath);
             var name = Path.GetFileNameWithoutExtension(jobPath);
-            return Json.Obj("job", jobPath, "folder", dir, "report", Path.Combine(dir, name + ".html"), "zip", Path.Combine(dir, name + "-package.zip"),
+            var pdf = Path.Combine(dir, name + ".pdf");
+            return Json.Obj("job", jobPath, "folder", dir, "report", File.Exists(pdf) ? pdf : Path.Combine(dir, name + ".html"), "html", Path.Combine(dir, name + ".html"),
+                            "pdf", File.Exists(pdf) ? pdf : null, "zip", Path.Combine(dir, name + "-package.zip"),
                             "design", File.Exists(DesignPath(jobPath)) ? DesignPath(jobPath) : null);
         }
 
@@ -197,6 +310,7 @@ namespace IsvsMcp
         {
             var sb = new StringBuilder();
             sb.AppendLine("Job package (open it, or download the .zip):");
+            if (pkg["pdf"] != null) sb.AppendLine("  Report PDF (job and application overview, Cognex style):  " + Json.AsString(pkg["pdf"]));
             sb.AppendLine("  Report:  " + Json.AsString(pkg["report"]));
             if (pkg["sheet"] != null) sb.AppendLine("  Sheet picture:  " + Json.AsString(pkg["sheet"]));
             if (pkg["design"] != null) sb.AppendLine("  Design (layout template, reusable):  " + Json.AsString(pkg["design"]));
@@ -208,6 +322,7 @@ namespace IsvsMcp
             var st = r.Structured ?? new JsonObject();
             foreach (var kv in Paths(job)) st[kv.Key] = kv.Value;
             r.Structured = st;
+            if (pkg["pdf"] != null) r.FileLink(Json.AsString(pkg["pdf"]), "Job and application report (PDF)");
             r.FileLink(Json.AsString(pkg["report"]), "Job report (HTML, opens in any browser)");
             r.FileLink(Json.AsString(pkg["zip"]), "Job package: report, design, screenshots and the signed .jobx");
             if (withPicture && pkg["sheet"] != null && File.Exists(Json.AsString(pkg["sheet"])))

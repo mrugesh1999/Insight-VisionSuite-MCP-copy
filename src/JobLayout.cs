@@ -183,12 +183,21 @@ namespace IsvsMcp
             Band(cells, top, C, J, SectionStyle);
             int row = top + 1;
             var thenCells = new List<object>();
+            var plots = new List<string[]>();   // { formula, label } drawn in the "show on the image" step
+            var pendingRegions = new List<JsonObject>();
             foreach (var s in settings)
             {
                 var name = CheckName(s.Str("name"), "A setting");
+                var type = (s.Str("type") ?? (s.Bool("float") ? "float" : "number")).ToLowerInvariant();
+                if (type != "number" && type != "int" && type != "float")
+                {
+                    row = PlaceControl(res, cells, thenCells, plots, pendingRegions, s, name, type, row);
+                    continue;
+                }
                 double lo = s.Num("min", 0), hi = s.Num("max", 100), val = s.Num("value", lo);
                 int dec = Decimals(s, val);
-                bool isFloat = dec > 0 || s.Bool("float");
+                bool isFloat = dec > 0 || s.Bool("float") || type == "float";
+                if (isFloat && dec == 0 && type == "float") dec = 1;
                 cells.Add(Text(Rel(B, row), s.Str("label") ?? name, LabelStyle));
                 Band(cells, row, C, H, LabelStyle);
                 Func<double, JsonNumber> num = x => isFloat ? JsonNumber.From(x) : JsonNumber.From((long)Math.Round(x));
@@ -286,6 +295,17 @@ namespace IsvsMcp
                 {
                     cells.Add(Text(Rel(B, row), rw.Str("label") ?? rw.Str("name") ?? "", ToolStyle));
                     Band(cells, row, C, C, ToolStyle);
+                    var reg = rw.Obj("region");
+                    if (reg != null)
+                    {
+                        // a region that follows a locator: placed right after it, so the fixture is known when it runs
+                        var rn = CheckName(rw.Str("name"), "A region row");
+                        PlaceRegion(res, cells, plots, pendingRegions, reg, rn, rw.Str("label") ?? rn, D, row);
+                        if (!string.IsNullOrEmpty(rw.Str("note"))) cells.Add(Text(Rel(D + 2, row), rw.Str("note"), NoteStyle));
+                        stepCells.Add(Rel(D, row));
+                        row++;
+                        continue;
+                    }
                     var formulas = rw.Arr("formulas") != null ? rw.Arr("formulas").Select(Json.AsString).ToList() : new List<string> { rw.Str("formula") };
                     int col = D;
                     for (int k = 0; k < formulas.Count; k++, col++)
@@ -308,8 +328,8 @@ namespace IsvsMcp
                 stepNo++;
             }
 
-            // ---- result text on the image (inside it, top-left of the screen)
-            if (statusCell != null || (banner != null && banner.Has("details")))
+            // ---- result text on the image (inside it, top-left of the screen), and the regions with their Show boxes
+            if (statusCell != null || (banner != null && banner.Has("details")) || plots.Count > 0)
             {
                 int headRow = row;
                 cells.Add(Text(Rel(B, row), "STEP " + stepNo + "  -  SHOW THE RESULT ON THE IMAGE", SectionStyle));
@@ -333,8 +353,18 @@ namespace IsvsMcp
                 }
                 if (statusCell != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + statusCell + "," + xy(40, 40) + "," + color + ",24,0,1)", MachineStyle)); col++; }
                 if (details != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + Rel(D, row) + "," + xy(40, statusCell != null ? 270 : 40) + "," + color + "," + (statusCell != null ? 12 : 16) + ",0,1)", MachineStyle)); col++; }
-                cells.Add(Text(Rel(col, row), "PASS/FAIL (24 pt) and the details line (12 pt) are drawn inside the image, top-left of the screen" + (rot != null ? " (setting " + rot.Replace("$", "") + ")." : "."), NoteStyle));
-                stepMap.Add("STEP " + stepNo + " (result text) rows " + headRow + "-" + row);
+                if (statusCell != null || details != null)
+                    cells.Add(Text(Rel(col, row), "PASS/FAIL (24 pt) and the details line (12 pt) are drawn inside the image, top-left of the screen" + (rot != null ? " (setting " + rot.Replace("$", "") + ")." : "."), NoteStyle));
+                // one row per four regions: each plot shows while its Show box is ticked
+                for (int k = 0; k < plots.Count; k += 4)
+                {
+                    row++;
+                    cells.Add(Text(Rel(B, row), k == 0 ? "Regions on the image" : "", ToolStyle));
+                    Band(cells, row, C, C, ToolStyle);
+                    for (int j = 0; j < 4 && k + j < plots.Count; j++) cells.Add(Formula(Rel(D + j, row), plots[k + j][0], MachineStyle));
+                    if (k == 0) cells.Add(Text(Rel(D + Math.Min(4, plots.Count), row), "Tick a Show box in STEP 1 (or next to the region) to draw it; double-click a region cell to drag it on the image.", NoteStyle));
+                }
+                stepMap.Add("STEP " + stepNo + " (result text" + (plots.Count > 0 ? ", regions" : "") + ") rows " + headRow + "-" + row);
                 stepNo++;
                 row++;
             }
@@ -465,8 +495,140 @@ namespace IsvsMcp
                 var en = p.Key["enable"] as string;
                 if (en != null) p.Key["enable"] = Resolve(en, res.Names, tables, p.Value);
             }
+            foreach (var rc in pendingRegions) rc["formula"] = Resolve(rc.Str("formula"), res.Names, tables, "region " + rc.Str("name"));
             if (thenCells.Count > 0) res.Then.Add(Json.Obj("note", "set trigger settings back after the first run (e.g. stop training)", "cells", thenCells));
             return res;
+        }
+
+        // ------------------------------------------------------------------ interactive controls
+
+        static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "'") + "\""; }
+        static readonly string ControlStyle = Css(EditBg, Charcoal, bold: true, align: "center");
+        static readonly string HelperStyle = Css(null, Grey, size: 8, align: "center");
+
+        /// <summary>
+        /// A STEP 1 setting that is not a number: checkbox (on/off, e.g. show a region), button (one-shot action such as
+        /// training a pattern; build_trigger adds a hidden switch the build sets once), list (named options), text, or an
+        /// interactive region (region / composite_region) the engineer drags on the image, with its own Show checkbox.
+        /// </summary>
+        static int PlaceControl(Result res, List<object> cells, List<object> thenCells, List<string[]> plots, List<JsonObject> pendingRegions, JsonObject s, string name, string type, int row)
+        {
+            const int B = 1, C = 2, H = 7, I = 8, J = 9, K = 10;
+            var label = s.Str("label") ?? name;
+            cells.Add(Text(Rel(B, row), label, LabelStyle));
+            Band(cells, row, C, H, LabelStyle);
+            string addr = Abs(I, row);
+            switch (type)
+            {
+                case "checkbox":
+                case "check":
+                    {
+                        var cap = s.Str("caption") ?? "";
+                        bool on = s.Bool("checked") || s.Num("value", 0) != 0;
+                        var ctl = Formula(Rel(I, row), "CheckBox(" + Q(cap) + ")", ControlStyle, "Setting_" + name);
+                        ctl["state"] = ControlStates.Bytes(ControlStates.CheckBox(cap, on));
+                        cells.Add(ctl);
+                        break;
+                    }
+                case "button":
+                    {
+                        var cap = s.Str("caption") ?? "Train";
+                        var ctl = Formula(Rel(I, row), "Button(" + Q(cap) + ")", ControlStyle, "Setting_" + name);
+                        ctl["state"] = ControlStates.Bytes(ControlStates.Button(cap));
+                        cells.Add(ctl);
+                        if (s.Bool("build_trigger") || s.Has("after_build"))
+                        {
+                            // the build presses it once: a small switch next to the button, set to 1 while pasting and back to 0 after
+                            var helper = Formula(Rel(K, row), "EditInt(0,1)", HelperStyle, "Setting_" + name + "OnBuild");
+                            helper["state"] = Json.Obj("max", JsonNumber.From(1L), "min", JsonNumber.From(0L), "value", JsonNumber.From(1L));
+                            cells.Add(helper);
+                            var reset = Formula(Rel(K, row), "EditInt(0,1)", HelperStyle, "Setting_" + name + "OnBuild");
+                            reset["state"] = Json.Obj("max", JsonNumber.From(1L), "min", JsonNumber.From(0L), "value", JsonNumber.From(0L));
+                            thenCells.Add(reset);
+                            addr = "(" + Abs(I, row) + "||" + Abs(K, row) + ")";
+                        }
+                        break;
+                    }
+                case "list":
+                    {
+                        var items = (s.Arr("options") ?? new List<object>()).Select(Json.AsString).Where(x => !string.IsNullOrEmpty(x)).ToList();
+                        if (items.Count < 2) throw new ToolException("List setting '" + name + "' needs options: at least two names.");
+                        int sel = Math.Max(0, Math.Min(items.Count - 1, (int)s.Num("value", 0)));
+                        var ctl = Formula(Rel(I, row), "ListBox(" + string.Join(",", items.Select(Q).ToArray()) + ")", ControlStyle, "Setting_" + name);
+                        ctl["state"] = ControlStates.Bytes(ControlStates.ListBox(items, sel));
+                        cells.Add(ctl);
+                        break;
+                    }
+                case "text":
+                    {
+                        int max = (int)s.Num("max_length", 64);
+                        var ctl = Formula(Rel(I, row), "EditString(" + max + ")", ControlStyle, "Setting_" + name);
+                        ctl["state"] = Json.Obj("maxLength", JsonNumber.From((long)max), "value", s.Str("value") ?? "");
+                        cells.Add(ctl);
+                        break;
+                    }
+                case "region":
+                case "composite_region":
+                    PlaceRegion(res, cells, plots, pendingRegions, s, name, label, I, row);
+                    return row + 1;
+                default:
+                    throw new ToolException("Setting '" + name + "': unknown type '" + type + "'. Use number (default), float, checkbox, button, list, text, region or composite_region.");
+            }
+            if (!string.IsNullOrEmpty(s.Str("unit"))) cells.Add(Text(Rel(J, row), s.Str("unit"), UnitStyle));
+            res.Names[name] = addr;
+            res.Names["Setting_" + name] = addr;
+            return row + 1;
+        }
+
+        /// <summary>
+        /// An EditRegion (one rectangle) or EditCompositeRegion (rectangles, circles, annuli; add and subtract) at
+        /// (col,row), its starting shape stored in the cell so it appears where the part is, plus a Show checkbox one
+        /// column to the right and a plot of it in the "show on the image" step. Shapes are in image pixels of the
+        /// training image; a region that follows a locator gives fixture: [x, y, angle] formulas and fixture_at: the
+        /// locator's [x, y, angle] on that training image.
+        /// </summary>
+        static void PlaceRegion(Result res, List<object> cells, List<string[]> plots, List<JsonObject> pendingRegions, JsonObject s, string name, string label, int col, int row)
+        {
+            var shapes = (s.Arr("shapes") ?? new List<object>()).OfType<JsonObject>().Select(ControlStates.Shape.From).ToList();
+            if (shapes.Count == 0) shapes.Add(ControlStates.Shape.From(s));
+            bool composite = (s.Str("type") ?? "") == "composite_region" || shapes.Count > 1 || shapes[0].Kind != "rect" || s.Bool("composite");
+            var fx = s.Arr("fixture");
+            string fixture = "0,0,0";
+            var rel = shapes;
+            if (fx != null)
+            {
+                if (fx.Count != 3) throw new ToolException("Region '" + name + "': fixture needs three formulas [x, y, angle], e.g. [\"GetX({FindCap},0)\", \"GetY({FindCap},0)\", \"GetAngle({FindCap},0)\"].");
+                var at = s.Arr("fixture_at");
+                if (at == null || at.Count < 2) throw new ToolException("Region '" + name + "': with a fixture, give fixture_at = the locator's [x, y, angle] on the training image, so the region starts where the part is.");
+                double ax = Json.AsDouble(at[0]), ay = Json.AsDouble(at[1]), aa = at.Count > 2 ? Json.AsDouble(at[2]) : 0;
+                rel = shapes.Select(sh => sh.RelativeTo(ax, ay, aa)).ToList();
+                fixture = string.Join(",", fx.Select(Json.AsString).ToArray());
+            }
+            var cap = s.Str("caption") ?? (label.Length > 40 ? label.Substring(0, 40) : label);
+            var formula = composite
+                ? "EditCompositeRegion($A$0," + fixture + ",1,1,1,1,1," + Q(cap) + ",0)"
+                : "EditRegion($A$0," + fixture + ",1,1,1," + (s.Bool("bend") ? "1" : "0") + "," + Q(cap) + ",0)";
+            var cell = Formula(Rel(col, row), formula, ControlStyle, "Region_" + name);
+            cell["state"] = ControlStates.Bytes(composite ? ControlStates.EditCompositeRegion(shapes, rel, cap) : ControlStates.EditRegion(shapes[0], rel[0], cap));
+            cells.Add(cell);
+            if (fixture.IndexOf('{') >= 0) pendingRegions.Add(cell);
+            var at2 = Abs(col, row);
+            res.Names[name] = at2;
+            res.Names["Region_" + name] = at2;
+            // Show checkbox next to it
+            var showName = "Show" + name;
+            var show = Formula(Rel(col + 1, row), "CheckBox(\"Show\")", ControlStyle, "Setting_" + showName);
+            show["state"] = ControlStates.Bytes(ControlStates.CheckBox("Show", !s.Has("show") || s.Bool("show")));
+            cells.Add(show);
+            res.Names[showName] = Abs(col + 1, row);
+            var color = s.Str("color") ?? "0x00AEEF";
+            var r = at2;
+            plots.Add(new[]
+            {
+                composite ? "PlotCompositeRegion($A$0," + r + "," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")"
+                          : "PlotRegion($A$0,GetX(" + r + "),GetY(" + r + "),GetWidth(" + r + "),GetHeight(" + r + "),GetAngle(" + r + "),GetCurve(" + r + ")," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")",
+                label
+            });
         }
 
         static string Num(double v, bool isFloat)

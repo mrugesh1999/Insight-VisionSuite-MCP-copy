@@ -4,8 +4,10 @@
   "display_name": "In-Sight Vision Suite",
   "version": "0.0.0",
   "description": "Build, test and document Cognex In-Sight spreadsheet jobs with Claude, in In-Sight Vision Suite on this PC.",
-  "long_description": "Claude studies your images, designs the inspection with standard Cognex In-Sight functions, builds the job inside In-Sight Vision Suite (which signs it), runs it on your test images and writes a job report. Starts Vision Suite and the In-Sight 26.2 emulator for you. Windows only; needs In-Sight Vision Suite with the In-Sight 26.2 editor and emulator. Everything runs locally.",
-  "author": { "name": "Franco Presta" },
+  "long_description": "Claude studies your images locally, designs the inspection with standard Cognex In-Sight functions (interactive regions, train buttons, Edge AI where it fits), builds the job inside In-Sight Vision Suite (which signs it), runs it on training and held-back test images and writes a Cognex-style job and application report (PDF). The Quick Start panel checks the PC, picks the camera and project and starts Vision Suite and the In-Sight 26.2 emulator. A reference library of Cognex cameras, lenses, lights, wiring and protocols (plus your own manuals) backs every design. Windows only; needs In-Sight Vision Suite with the In-Sight 26.2 editor and emulator. Everything runs locally.",
+  "author": {
+    "name": "Franco Presta"
+  },
   "icon": "icon.png",
   "server": {
     "type": "binary",
@@ -17,17 +19,55 @@
     }
   },
   "tools": [
-    { "name": "quick_start", "description": "Check this PC and get Vision Suite, the 26.2 emulator and the project folder ready (in-chat panel)." },
-    { "name": "import_to_vision_suite", "description": "Build a Claude-designed job in Vision Suite, check it on the image and save it signed." },
-    { "name": "vision_suite_run_images", "description": "Run the job on every test image: PASS/FAIL, results and total inspection time." },
-    { "name": "document_job", "description": "Job report and package: overview, results, speed, screenshots, design file, .zip." },
-    { "name": "preview_sheet", "description": "Picture of a designed spreadsheet before it is built." },
-    { "name": "analyze_image", "description": "Measure parts in the customer's images to choose regions and thresholds." }
+    {
+      "name": "quick_start",
+      "description": "Quick Start panel in the chat: check the PC, choose camera and project, prepare Vision Suite, follow Claude's work."
+    },
+    {
+      "name": "import_to_vision_suite",
+      "description": "Build a Claude-designed job in Vision Suite, check it on the image and save it signed, in its own job folder."
+    },
+    {
+      "name": "vision_suite_run_images",
+      "description": "Run the job on the training or held-back test images: PASS/FAIL and total inspection time."
+    },
+    {
+      "name": "document_job",
+      "description": "Job and application report (PDF and HTML, Cognex style), design file and package .zip."
+    },
+    {
+      "name": "image_sets",
+      "description": "Training set and held-back test set from the customer's images, without copying them."
+    },
+    {
+      "name": "contact_sheet",
+      "description": "Many images at once as numbered thumbnails, shown large in the chat."
+    },
+    {
+      "name": "camera_reference",
+      "description": "Cognex camera, lens, lighting, wiring, protocol and spreadsheet reference cards."
+    },
+    {
+      "name": "optics_calculator",
+      "description": "Lens, working distance, field of view and resolution for a camera."
+    },
+    {
+      "name": "analyze_image",
+      "description": "Measure parts in the customer's images to choose regions and thresholds."
+    }
   ],
   "tools_generated": true,
   "prompts_generated": true,
-  "keywords": ["cognex", "in-sight", "machine vision", "vision suite", "spreadsheet"],
+  "keywords": [
+    "cognex",
+    "in-sight",
+    "machine vision",
+    "vision suite",
+    "spreadsheet"
+  ],
   "compatibility": {
-    "platforms": ["win32"]
+    "platforms": [
+      "win32"
+    ]
   }
 }

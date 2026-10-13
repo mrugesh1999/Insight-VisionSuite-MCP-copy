@@ -34,3 +34,6 @@ obj/
 artifacts/
 node_modules/
 
+
+# local preview server config for the in-app browser
+.claude/

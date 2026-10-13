@@ -67,9 +67,10 @@ namespace IsvsMcp
                 if (exclusive) _running = t;
                 foreach (var old in All.Values.Where(x => x.Finished && (DateTime.Now - x.Started).TotalHours > 6).Select(x => x.Id).ToList()) All.Remove(old);
             }
+            Session.TaskStarted(tool);
             var th = new Thread(() =>
             {
-                try { t.Result = work(s => { if (!string.IsNullOrEmpty(s)) t.Step = s; }); }
+                try { t.Result = work(s => { if (!string.IsNullOrEmpty(s)) { t.Step = s; Session.Touch(); } }); }
                 catch (ToolException ex) { t.Result = ToolResult.Error(ex.Message); }
                 catch (Exception ex)
                 {
@@ -80,6 +81,7 @@ namespace IsvsMcp
                 {
                     if (t.Result == null) t.Result = ToolResult.Error(tool + " ended without a result.");
                     t.Done.Set();
+                    Session.TaskFinished(tool, t.Result, t.Seconds);
                 }
             });
             th.IsBackground = true;

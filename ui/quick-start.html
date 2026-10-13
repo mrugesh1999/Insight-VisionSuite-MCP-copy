@@ -289,6 +289,9 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   .appbar .product { display: none; }
 }
 
+/* the chat runs an older copy of the connector than the one installed: say so above everything */
+.restart { display: flex; gap: var(--s2); align-items: baseline; padding: 8px var(--s4); background: var(--yellow); color: var(--black); font-size: 12px; font-weight: 700; }
+
 /* superseded panel: one quiet line */
 .compact { display: flex; align-items: center; gap: var(--s3); padding: 10px var(--s4); background: var(--black); color: #bfbfbf; font-size: 12px; }
 .demo-note { font-size: 11px; color: var(--muted); padding: 6px var(--s4) 0; }
@@ -307,6 +310,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     <button id="expand" class="btn on-dark" type="button" hidden>Expand</button>
   </header>
 
+  <div id="restart" class="restart" role="alert" hidden></div>
   <div id="compact" class="compact" hidden>This setup continued in a newer Quick Start panel further down the chat.</div>
 
   <div id="main">
@@ -845,6 +849,9 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   }
   function render() {
     if (S.superseded) return;
+    var sv = (S.data && S.data.server) || {};
+    $("restart").hidden = !sv.restartNeeded;
+    if (sv.restartNeeded) $("restart").textContent = sv.restartMessage || "A different connector version is installed: quit the Claude desktop app from the tray and open it again.";
     renderSteps();
     if (S.page === "check") renderCheck();
     else if (S.page === "choose") renderChoose();

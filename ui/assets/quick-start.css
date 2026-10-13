@@ -194,6 +194,9 @@
   .appbar .product { display: none; }
 }
 
+/* the chat runs an older copy of the connector than the one installed: say so above everything */
+.restart { display: flex; gap: var(--s2); align-items: baseline; padding: 8px var(--s4); background: var(--yellow); color: var(--black); font-size: 12px; font-weight: 700; }
+
 /* superseded panel: one quiet line */
 .compact { display: flex; align-items: center; gap: var(--s3); padding: 10px var(--s4); background: var(--black); color: #bfbfbf; font-size: 12px; }
 .demo-note { font-size: 11px; color: var(--muted); padding: 6px var(--s4) 0; }

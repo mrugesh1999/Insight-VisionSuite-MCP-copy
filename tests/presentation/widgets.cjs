@@ -109,6 +109,11 @@ const server = http.createServer((req, res) => {
     await f.locator('#setupBtn').click(); await f.locator('#p-choose:visible').waitFor();
     await page.evaluate(() => { failNext = true }); await f.locator('#model').selectOption('IS3812M');
     await f.locator('#status.error').filter({ hasText: 'Test error' }).waitFor();
+    // the chat runs an older connector than the installed one: a banner says to restart the app
+    assert.equal(await f.locator('#restart').isVisible(), false);
+    await page.evaluate(() => { state.server = { restartNeeded: true, restartMessage: 'Restart test' } });
+    await f.locator('#model').selectOption('IS3905M');
+    await f.locator('#restart').filter({ hasText: 'Restart test' }).waitFor();
     // a newer Quick Start panel shrinks this one to one line
     await page.evaluate(() => { latestPanel = 2 });
     await f.locator('#compact:visible').waitFor({ timeout: 20000 });

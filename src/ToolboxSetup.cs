@@ -37,7 +37,7 @@ namespace IsvsMcp
                     "already named them. When setup is done the panel turns into a live dashboard of your work. Changes within the same project go through " +
                     "workspace_setup, never a new quick_start; when the user starts a NEW project, recommend Quick Start (or a fresh session) and call it when " +
                     "they agree. Hosts without panels get the checks as text: then use workspace_setup. The check also shows the Edge AI USB licence key " +
-                    "(the PC emulator needs it for EdgeAI* tools) and says when a newer connector is installed than the one running: then tell the user to " +
+                    "(the PC emulator needs it for EdgeAI* tools) and says when a different connector version is installed than the one running: then tell the user to " +
                     "restart the Claude desktop app. Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Once set up, work in the order of read_guide " +
                     "'workflow' (study, solve locally, design, dry run, import, train and test runs, report).",
                 InputSchema = S.Object(S.Props(

@@ -724,8 +724,10 @@ namespace IsvsMcp
             var meta = a.Manifest == null ? null : a.Manifest.Obj("Metadata");
             var model = meta == null ? null : meta.Str("CameraType");
             var js = a.Manifest == null ? null : a.Manifest.Obj("JobSettings");
-            var rq = js == null ? null : js.Obj("sysResultQueueSettings");
-            var main = a.Sheets.Count == 0 ? null : PickSheet(a, null);
+            // a disabled result queue watches nothing, so its stale watch cell is not worth a warning
+            var rq = js == null || !js.Bool("sysResultQueueEnabled", true) ? null : js.Obj("sysResultQueueSettings");
+            if (a.Sheets.Count == 0) return new ToolResult().Text("This file has no spreadsheet (EasyBuilder-only jobs store their tools differently): nothing to validate.");
+            var main = PickSheet(a, null);
             if (Formula.CameraFamily(model) != null) sb.AppendLine("Camera " + model + ": discrete I/O lines are checked against the In-Sight " + Formula.CameraFamily(model) + " help.");
             foreach (var kv in a.Sheets)
             {

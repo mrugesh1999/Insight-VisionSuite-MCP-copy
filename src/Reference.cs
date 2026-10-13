@@ -450,7 +450,10 @@ namespace IsvsMcp
                 catch (Exception) { fp.Append(pf.File).Append("|?\n"); }
             }
             var fingerprint = Hash(fp.ToString());
-            if (!initial && fingerprint == _fingerprint) { _lastCheck = DateTime.UtcNow; return; }
+            lock (Gate)
+            {
+                if (!initial && fingerprint == _fingerprint) { _lastCheck = DateTime.UtcNow; return; }
+            }
             if (!initial) _status = "re-indexing: documents changed";
             Directory.CreateDirectory(CacheDir);
             var docs = new List<RefDoc>();

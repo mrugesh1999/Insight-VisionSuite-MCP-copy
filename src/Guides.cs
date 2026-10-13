@@ -47,7 +47,7 @@ The full working method. The server instructions carry only the short version, b
 - When the user moves on to a new project (another customer or project folder), recommend Quick Start: say in one sentence that a fresh session (or the Quick Start panel, if they prefer to stay) checks the PC and sets up the new project cleanly, and call quick_start when they agree. Guide the user this way when they seem unsure how to begin or switch.
 - Without a panel, or when the user asks in the chat, use workspace_setup.
 - Spreadsheet cameras: IS2802, 3800, 3900, 6900 controller, 8900 and L38. Advantage cameras are EasyBuilder-only.
-- quick_start also shows whether the Edge AI USB licence key is plugged in, and warns when a newer connector is installed than the one running: then the user quits the Claude desktop app from the tray and opens it again.
+- quick_start also shows whether the Edge AI USB licence key is plugged in, and warns when a different connector version is installed than the one running: then the user quits the Claude desktop app from the tray and opens it again.
 
 ## Images
 

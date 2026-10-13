@@ -19,6 +19,8 @@ namespace IsvsMcp
     ///                                                                                  | SPEED panel (per step, Speed_*)
     ///   STEP 2..      the tools, one labelled row each (formula in column D, note to its right)
     ///   last step     PASS/FAIL text drawn inside the image, top-left of the screen
+    ///   outputs       SEND THE RESULT (optional "outputs" block): discrete lines, PLC packet, images, CSV log, all
+    ///                 named Output_* in columns B..R, so the Cognex snippet framework columns S..Z stay free
     ///   tables        one row per found part (zebra rows, column headers)
     ///
     /// Formulas refer to other items by name in braces: {SliceTopPct} becomes $I$4, {FindCans} becomes $D$23.
@@ -179,6 +181,11 @@ namespace IsvsMcp
             if (rotSetting)
                 settings.Add(Json.Obj("name", "DisplayRotated", "label", "Image shown rotated 180 deg in Vision Suite?  (1 = yes)", "min", 0, "max", 1,
                                       "value", banner.Bool("rotated_default") ? 1 : 0, "unit", ""));
+            // the outputs' switches and file server boxes are settings too (the outputs step comes after the result on the image)
+            var outputs = layout.Obj("outputs");
+            if (layout.Has("outputs") && outputs == null) throw new ToolException("'outputs' must be an object: {\"discrete\": [...], \"plc\": {...}, \"images\": {...}, \"data\": {...}}.");
+            if (outputs != null) AddOutputSettings(outputs, settings);
+            var decimalsOf = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // for PLC types and log formats
             cells.Add(Text(Rel(B, top), "STEP 1  -  SETTINGS  (safe to change)", SectionStyle));
             Band(cells, top, C, J, SectionStyle);
             int row = top + 1;
@@ -207,6 +214,7 @@ namespace IsvsMcp
                 cells.Add(Text(Rel(J, row), s.Str("unit") ?? "", UnitStyle));
                 res.Names[name] = Abs(I, row);
                 res.Names["Setting_" + name] = Abs(I, row);
+                decimalsOf[name] = decimalsOf["Setting_" + name] = isFloat ? Math.Max(dec, 1) : 0;
                 if (s.Has("after_build"))
                 {
                     var after = Formula(Rel(I, row), ctl.Str("formula"), ctl.Str("style"), "Setting_" + name);
@@ -225,8 +233,9 @@ namespace IsvsMcp
             cells.Add(Text(Rel(L, top), "RESULT FOR THIS IMAGE", SectionStyle));
             Band(cells, top, M, X, SectionStyle);
             row = top + 1;
-            string statusCell = null, totalCell = null;
+            string statusCell = null, totalCell = null, passName = null, statusAbs = null;
             var resultCells = new List<string>();
+            var resultNames = new List<string>();
             var pending = new List<KeyValuePair<JsonObject, string>>();    // formulas resolved after every name is known
             foreach (var r in results)
             {
@@ -239,11 +248,15 @@ namespace IsvsMcp
                 cells.Add(cell);
                 res.Names[name] = Abs(T, row);
                 res.Names["Result_" + name] = Abs(T, row);
+                decimalsOf[name] = decimalsOf["Result_" + name] = dec;
                 resultCells.Add(Rel(T, row));
+                resultNames.Add("Result_" + name);
                 if (r == pass)
                 {
                     cells.Add(Formula(Rel(U, row), "If(" + Rel(T, row) + ",\"PASS\",\"FAIL\")", BigStyle));
                     statusCell = Rel(U, row);
+                    statusAbs = Abs(U, row);
+                    passName = "Result_" + name;
                     row++;
                     if (speedOn)
                     {
@@ -361,12 +374,25 @@ namespace IsvsMcp
                     row++;
                     cells.Add(Text(Rel(B, row), k == 0 ? "Regions on the image" : "", ToolStyle));
                     Band(cells, row, C, C, ToolStyle);
-                    for (int j = 0; j < 4 && k + j < plots.Count; j++) cells.Add(Formula(Rel(D + j, row), plots[k + j][0], MachineStyle));
+                    for (int j = 0; j < 4 && k + j < plots.Count; j++)
+                    {
+                        // resolved later: a region's image and color may name other cells, e.g. If({Result_Pass},0x32CD32,0xFF0000)
+                        var plot = Formula(Rel(D + j, row), plots[k + j][0], MachineStyle);
+                        pending.Add(new KeyValuePair<JsonObject, string>(plot, "region " + plots[k + j][1]));
+                        cells.Add(plot);
+                    }
                     if (k == 0) cells.Add(Text(Rel(D + Math.Min(4, plots.Count), row), "Tick a Show box in STEP 1 (or next to the region) to draw it; double-click a region cell to drag it on the image.", NoteStyle));
                 }
                 stepMap.Add("STEP " + stepNo + " (result text" + (plots.Count > 0 ? ", regions" : "") + ") rows " + headRow + "-" + row);
                 stepNo++;
                 row++;
+            }
+
+            // ---- send the result: discrete lines, PLC packet, images, CSV log (columns B..R)
+            if (outputs != null)
+            {
+                row = PlaceOutputs(res, cells, pending, stepMap, outputs, passName, statusAbs, decimalsOf, resultNames, stepNo, row);
+                stepNo++;
             }
 
             // ---- tables
@@ -585,7 +611,9 @@ namespace IsvsMcp
         /// (col,row), its starting shape stored in the cell so it appears where the part is, plus a Show checkbox one
         /// column to the right and a plot of it in the "show on the image" step. Shapes are in image pixels of the
         /// training image; a region that follows a locator gives fixture: [x, y, angle] formulas and fixture_at: the
-        /// locator's [x, y, angle] on that training image.
+        /// locator's [x, y, angle] on that training image. "image" names the image the control and its plot are drawn on
+        /// (default $A$0), "color" may be a formula, "curve" bends a rectangle (+/-360 closes it into a ring) and "bend"
+        /// lets the engineer change the curvature.
         /// </summary>
         static void PlaceRegion(Result res, List<object> cells, List<string[]> plots, List<JsonObject> pendingRegions, JsonObject s, string name, string label, int col, int row)
         {
@@ -605,13 +633,15 @@ namespace IsvsMcp
                 fixture = string.Join(",", fx.Select(Json.AsString).ToArray());
             }
             var cap = s.Str("caption") ?? (label.Length > 40 ? label.Substring(0, 40) : label);
+            // the image the control and its plot are drawn on: A0, or e.g. {Smoothed} (a Filter output on the same pixel grid)
+            var img = s.Str("image") ?? "$A$0";
             var formula = composite
-                ? "EditCompositeRegion($A$0," + fixture + ",1,1,1,1,1," + Q(cap) + ",0)"
-                : "EditRegion($A$0," + fixture + ",1,1,1," + (s.Bool("bend") ? "1" : "0") + "," + Q(cap) + ",0)";
+                ? "EditCompositeRegion(" + img + "," + fixture + ",1,1,1,1,1," + Q(cap) + ",0)"
+                : "EditRegion(" + img + "," + fixture + ",1,1,1," + (s.Bool("bend") ? "1" : "0") + "," + Q(cap) + ",0)";
             var cell = Formula(Rel(col, row), formula, ControlStyle, "Region_" + name);
             cell["state"] = ControlStates.Bytes(composite ? ControlStates.EditCompositeRegion(shapes, rel, cap) : ControlStates.EditRegion(shapes[0], rel[0], cap));
             cells.Add(cell);
-            if (fixture.IndexOf('{') >= 0) pendingRegions.Add(cell);
+            if (formula.IndexOf('{') >= 0) pendingRegions.Add(cell);
             var at2 = Abs(col, row);
             res.Names[name] = at2;
             res.Names["Region_" + name] = at2;
@@ -621,14 +651,381 @@ namespace IsvsMcp
             show["state"] = ControlStates.Bytes(ControlStates.CheckBox("Show", !s.Has("show") || s.Bool("show")));
             cells.Add(show);
             res.Names[showName] = Abs(col + 1, row);
+            // a literal (0x00AEEF) or a formula such as If({Result_Pass},0x32CD32,0xFF0000); names resolve with the plot
             var color = s.Str("color") ?? "0x00AEEF";
             var r = at2;
             plots.Add(new[]
             {
-                composite ? "PlotCompositeRegion($A$0," + r + "," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")"
-                          : "PlotRegion($A$0,GetX(" + r + "),GetY(" + r + "),GetWidth(" + r + "),GetHeight(" + r + "),GetAngle(" + r + "),GetCurve(" + r + ")," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")",
+                composite ? "PlotCompositeRegion(" + img + "," + r + "," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")"
+                          : "PlotRegion(" + img + ",GetX(" + r + "),GetY(" + r + "),GetWidth(" + r + "),GetHeight(" + r + "),GetAngle(" + r + "),GetCurve(" + r + ")," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")",
                 label
             });
+        }
+
+        // ------------------------------------------------------------------ outputs (send the result)
+
+        static readonly Regex OneName = new Regex(@"^\{[A-Za-z_][A-Za-z0-9_]*\}$");
+        static readonly Regex FileWord = new Regex(@"^[A-Za-z0-9_-]{1,60}$");
+        static readonly Regex BufferType = new Regex(@"^(?:b|i|u|il|ul|uq|d|f|~?s([0-9]{1,3}))$");
+
+        static int StorageCode(JsonObject o, string what)
+        {
+            var s = (o.Str("storage") ?? "ftp").ToLowerInvariant();
+            if (s == "local") return 0;
+            if (s == "ftp") return 1;
+            if (s == "sftp") return 2;
+            throw new ToolException("outputs." + what + ".storage '" + s + "': use local, ftp (default) or sftp.");
+        }
+
+        static string When(JsonObject o, string what, string fallback)
+        {
+            var w = (o.Str("when") ?? fallback).ToLowerInvariant();
+            if (w != "fail" && w != "all") throw new ToolException("outputs." + what + ".when '" + w + "': use fail or all.");
+            return w;
+        }
+
+        /// <summary>The setting that holds the file server password: password_setting (a text setting of the design) or
+        /// the empty box the build adds.</summary>
+        static string PasswordSetting(JsonObject img, JsonObject data)
+        {
+            var pw = (img != null ? img.Str("password_setting") : null) ?? (data != null ? data.Str("password_setting") : null) ?? "OutputPassword";
+            return pw.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase) ? pw.Substring(8) : pw;
+        }
+
+        static bool IsFloat(string name, Dictionary<string, int> decimalsOf)
+        {
+            int d;
+            if (decimalsOf.TryGetValue(name, out d)) return d > 0;
+            // times in the SPEED panel have one decimal
+            return name.StartsWith("Speed_", StringComparison.OrdinalIgnoreCase) && name.EndsWith("Ms", StringComparison.Ordinal) &&
+                   !string.Equals(name, "Speed_LimitMs", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The settings the outputs need, added to STEP 1 unless the design declares them: Send the outputs
+        /// (Setting_OutputsEnabled), Save images / Write the log, and the file server, user, password and folders as
+        /// text boxes the engineer fills in on site. A password never comes from the design.
+        /// </summary>
+        static void AddOutputSettings(JsonObject o, List<JsonObject> settings)
+        {
+            Func<string, JsonObject> find = n => settings.FirstOrDefault(s => string.Equals(s.Str("name"), n, StringComparison.OrdinalIgnoreCase));
+            Action<JsonObject> add = s => { if (find(s.Str("name")) == null) settings.Add(s); };
+            var img = o.Obj("images");
+            var data = o.Obj("data");
+            if ((o.Has("images") && img == null) || (o.Has("data") && data == null))
+                throw new ToolException("outputs.images and outputs.data are objects, e.g. \"images\": {\"storage\": \"ftp\", \"when\": \"fail\"}.");
+            foreach (var f in new[] { img, data })
+                if (f != null && f.Has("password"))
+                    throw new ToolException("Never put a password in a design (it travels with every copy of the job). Leave it out: the build adds an empty " +
+                                            "'File server password' box (Setting_OutputPassword) to fill in on site, or name your own empty text setting with password_setting.");
+            add(Json.Obj("name", "OutputsEnabled", "type", "checkbox", "label", "Send the outputs  (lines, PLC, files)", "caption", "Send", "checked", !o.Has("enabled") || o.Bool("enabled")));
+            if (img != null)
+                add(Json.Obj("name", "SaveImages", "type", "checkbox", "label", When(img, "images", "fail") == "fail" ? "Save the FAIL images" : "Save every image", "caption", "Save", "checked", true));
+            if (data != null)
+                add(Json.Obj("name", "LogData", "type", "checkbox", "label", "Log a line for every " + (When(data, "data", "all") == "fail" ? "FAIL" : "image"), "caption", "Log", "checked", true));
+            if ((img != null && StorageCode(img, "images") > 0) || (data != null && StorageCode(data, "data") > 0))
+            {
+                // one file server for images and log
+                Func<string, string> one = key =>
+                {
+                    var a = img != null ? img.Str(key) : null;
+                    var b = data != null ? data.Str(key) : null;
+                    if (a != null && b != null && a != b) throw new ToolException("outputs.images and outputs.data share one file server: give '" + key + "' once, or the same in both.");
+                    return a ?? b;
+                };
+                add(Json.Obj("name", "OutputServer", "type", "text", "label", "File server  (host name or IP, :port if not the default)", "value", one("server") ?? "", "max_length", 63));
+                add(Json.Obj("name", "OutputUser", "type", "text", "label", "File server user", "value", one("user") ?? "", "max_length", 63));
+                one("password_setting");
+                var pw = PasswordSetting(img, data);
+                if (pw == "OutputPassword")
+                    add(Json.Obj("name", "OutputPassword", "type", "text", "label", "File server password  (type it in on site)", "value", "", "max_length", 63));
+                else
+                {
+                    var ps = find(pw);
+                    if (ps == null || !string.Equals(ps.Str("type"), "text", StringComparison.OrdinalIgnoreCase))
+                        throw new ToolException("password_setting '" + pw + "' must name a text setting of this design, e.g. {\"name\": \"" + pw + "\", \"type\": \"text\", \"label\": \"FTP password\", \"value\": \"\"}.");
+                    if (!string.IsNullOrEmpty(ps.Str("value")))
+                        throw new ToolException("Setting '" + pw + "' holds the file server password: leave its value empty in the design and type the password in on site.");
+                }
+            }
+            if (img != null) add(Json.Obj("name", "ImageFolder", "type", "text", "label", "Folder for the images  (empty = default folder)", "value", img.Str("path") ?? "", "max_length", 255));
+            if (data != null) add(Json.Obj("name", "LogFolder", "type", "text", "label", "Folder for the log file  (empty = default folder)", "value", data.Str("path") ?? "", "max_length", 255));
+        }
+
+        /// <summary>
+        /// A discrete line as a 0/1 formula: "fail" (reject: 1 when the part fails, and when the pass cell is #ERR),
+        /// "pass", one {Name}, or a constant 0 or 1. Polarity "low" inverts the line.
+        /// </summary>
+        static string LineValue(JsonObject ln, int n, string pass, out string what)
+        {
+            var pol = (ln.Str("polarity") ?? "high").ToLowerInvariant();
+            if (pol != "high" && pol != "low") throw new ToolException("outputs.discrete line " + n + ": polarity '" + pol + "' - use high (1 = true, the default) or low (inverted).");
+            bool low = pol == "low";
+            var v = (ln.Str("value") ?? "fail").Trim();
+            var lower = v.ToLowerInvariant();
+            if (lower == "0" || lower == "1")
+            {
+                int c = (lower == "1") != low ? 1 : 0;
+                what = "always " + c;
+                return c.ToString(CultureInfo.InvariantCulture);
+            }
+            string src, shown;
+            bool onWhenTrue;
+            if (lower == "fail" || lower == "reject" || lower == "pass")
+            {
+                if (pass == null) throw new ToolException("outputs.discrete line " + n + ": '" + v + "' needs a result with \"pass\": true.");
+                src = "{" + pass + "}";
+                onWhenTrue = lower == "pass";
+                shown = onWhenTrue ? "PASS" : "FAIL";
+            }
+            else if (OneName.IsMatch(v))
+            {
+                src = v;
+                onWhenTrue = true;
+                shown = Regex.Replace(v.Substring(1, v.Length - 2), "^(Result|Setting)_", "");
+            }
+            else throw new ToolException("outputs.discrete line " + n + ": value '" + v + "' - use fail, pass, 0, 1 or one {Name} (make a result for anything else).");
+            if (low) onWhenTrue = !onWhenTrue;
+            if (lower == "fail" || lower == "reject" || lower == "pass")
+                what = (lower == "pass" ? "PASS" : "REJECT") + "  (" + (low ? "0" : "1") + " = " + shown + ")";
+            else
+                what = shown + "  (" + (low ? "0" : "1") + " when " + shown + " is not 0)";
+            // ErrFree turns #ERR into empty (false): an error rejects the part
+            return "If(ErrFree(" + src + ")," + (onWhenTrue ? "1,0" : "0,1") + ")";
+        }
+
+        static string ProtocolName(int p)
+        {
+            switch (p)
+            {
+                case 1: return "EtherNet/IP";
+                case 2: return "PROFINET";
+                case 3: return "SLMP";
+                case 4: return "Modbus TCP";
+                default: return "the enabled protocol";
+            }
+        }
+
+        /// <summary>
+        /// STEP n SEND THE RESULT from the "outputs" block, in columns B..R only (older jobs carry the Cognex snippet
+        /// framework in S..Z). Discrete: one 0/1 cell per line, the packed word Sum(value*2^line) and one
+        /// WriteDiscrete($A$0,0,bits,word). PLC: FormatOutputBuffer + WriteResultsBuffer($A$0,$A$0,buffer,result code,
+        /// protocol,byte order) and a byte map for the PLC programmer. Images: the 12-argument WriteImage the user's jobs
+        /// store, with a time-stamped file name, gated on FAIL. Data: a CSV line and the 10-argument WriteData. Every
+        /// write is enabled by Setting_OutputsEnabled; the cells are named Output_*.
+        /// </summary>
+        static int PlaceOutputs(Result res, List<object> cells, List<KeyValuePair<JsonObject, string>> pending, List<string> map, JsonObject o,
+                                string pass, string status, Dictionary<string, int> decimalsOf, List<string> resultNames, int stepNo, int row)
+        {
+            const int B = 1, C = 2, D = 3, E = 4, F = 5, R = 17;
+            var dv = o["discrete"];
+            var lines = dv as List<object> ?? (dv is JsonObject ? ((JsonObject)dv).Arr("lines") : null);
+            if (dv != null && lines == null) throw new ToolException("outputs.discrete is a list of lines, e.g. [{\"line\": 0, \"value\": \"fail\"}, {\"line\": 1, \"value\": \"pass\"}].");
+            var plc = o.Obj("plc");
+            if (o.Has("plc") && plc == null) throw new ToolException("outputs.plc is an object: {\"protocol\": 1, \"fields\": [{\"value\": \"{Result_Pass}\", \"type\": \"b\"}]}.");
+            var img = o.Obj("images");
+            var data = o.Obj("data");
+            if (lines == null && plc == null && img == null && data == null) throw new ToolException("outputs needs at least one of discrete, plc, images or data.");
+
+            int head = row, at = map.Count;
+            var names = new List<string>();
+            cells.Add(Text(Rel(B, row), "STEP " + stepNo + "  -  SEND THE RESULT  (lines, PLC, files)", SectionStyle));
+            Band(cells, row, C, R, SectionStyle);
+            row++;
+            Action<int, string> label = (r, text) => { cells.Add(Text(Rel(B, r), text, ToolStyle)); Band(cells, r, C, C, ToolStyle); };
+            Action<int, int, string> note = (col, r, text) => cells.Add(Text(Rel(col, r), text, NoteStyle));
+            Func<int, int, string, string, JsonObject> put = (col, r, formula, name) =>
+            {
+                var c = Formula(Rel(col, r), formula, ToolValueStyle(), name);
+                pending.Add(new KeyValuePair<JsonObject, string>(c, "outputs " + name));
+                cells.Add(c);
+                res.Names[name] = Abs(col, r);
+                names.Add(name);
+                return c;
+            };
+            const string enabled = "{Setting_OutputsEnabled}";
+
+            // ---- discrete lines: one value per line, one packed word, one write per image
+            if (lines != null)
+            {
+                var specs = lines.OfType<JsonObject>().ToList();
+                if (specs.Count == 0) throw new ToolException("outputs.discrete needs at least one line, e.g. [{\"line\": 0, \"value\": \"fail\"}].");
+                var byLine = new SortedDictionary<int, JsonObject>();
+                for (int k = 0; k < specs.Count; k++)
+                {
+                    int n = specs[k].Has("line") ? Json.AsInt(specs[k]["line"], -1) : k;
+                    if (n < 0 || n > 15) throw new ToolException("outputs.discrete: line " + n + " is out of range (0-15; the camera allows 7 lines on the 2800, 6 on the 3800/3900, 4 on the 8900/L38, 16 on the 6900).");
+                    if (byLine.ContainsKey(n)) throw new ToolException("outputs.discrete: line " + n + " is listed twice.");
+                    byLine[n] = specs[k];
+                }
+                int first = row;
+                var desc = new List<string>();
+                foreach (var kv in byLine)
+                {
+                    string what;
+                    var f = LineValue(kv.Value, kv.Key, pass, out what);
+                    int weight = 1 << kv.Key;
+                    label(row, kv.Value.Str("label") ?? ("OUT" + kv.Key + "  " + what));
+                    put(D, row, f, "Output_Line" + kv.Key);
+                    cells.Add(Formula(Rel(E, row), Rel(D, row) + "*" + weight.ToString(CultureInfo.InvariantCulture), MachineStyle));
+                    note(F, row, "Line " + kv.Key + ": " + what + (what.StartsWith("REJECT", StringComparison.Ordinal) ? ", also when the result is #ERR" : "") + ".  Weight " + weight + " in the output word.");
+                    desc.Add("OUT" + kv.Key + " " + what);
+                    row++;
+                }
+                int bits = byLine.Keys.Max() + 1;
+                label(row, "Discrete output word");
+                put(D, row, "Sum(" + Rel(E, first) + ":" + Rel(E, row - 1) + ")", "Output_DiscreteWord");
+                put(E, row, "WriteDiscrete($A$0,0," + bits + "," + Rel(D, row) + ")", "Output_WriteDiscrete")["enable"] = enabled;
+                note(F, row, "One write per image, lines 0-" + (bits - 1) + (bits > byLine.Count ? " (lines not listed are written 0)" : "") +
+                             ". On the camera set Signal Type = Programmed for each line. Online only: #ERR in the emulator is expected.");
+                map.Add("outputs: discrete " + string.Join(", ", desc.ToArray()) + " -> WriteDiscrete($A$0,0," + bits + ",word) (at most 7 lines on the 2800, 6 on 3800/3900, 4 on 8900/L38, 16 on 6900)");
+                row++;
+            }
+
+            // ---- PLC result packet and its byte map
+            if (plc != null)
+            {
+                int protocol = Json.AsInt(plc["protocol"] ?? 1, 1), order = Json.AsInt(plc["byte_order"] ?? 100, 100);
+                if (new[] { 1, 2, 3, 4, 100 }.All(x => x != protocol))
+                    throw new ToolException("outputs.plc.protocol " + protocol + ": use 1 EtherNet/IP (default), 2 PROFINET, 3 SLMP, 4 Modbus TCP or 100 the enabled protocol.");
+                if (new[] { 0, 1, 2, 3, 100 }.All(x => x != order))
+                    throw new ToolException("outputs.plc.byte_order " + order + ": use 0 big endian, 1 little endian, 2 or 3 with 16-bit word swapping, or 100 the protocol default (default).");
+                var fields = (plc.Arr("fields") ?? new List<object>()).OfType<JsonObject>().ToList();
+                if (fields.Count == 0) throw new ToolException("outputs.plc needs fields, e.g. [{\"value\": \"{Result_Pass}\", \"type\": \"b\"}, {\"value\": \"{Result_WidthMm}\", \"type\": \"f\"}].");
+                var types = new List<string>();
+                var values = new List<string>();
+                var byteMap = new List<string[]>();   // offset, field, type, bytes, source
+                var warn = new List<string>();
+                int offset = 0;
+                bool misaligned = false;
+                for (int k = 0; k < fields.Count; k++)
+                {
+                    var fd = fields[k];
+                    var v = (fd.Str("value") ?? "").Trim();
+                    if (v.Length == 0) throw new ToolException("outputs.plc field " + (k + 1) + " needs a value, e.g. \"{Result_Pass}\".");
+                    var nm = OneName.IsMatch(v) ? v.Substring(1, v.Length - 2) : null;
+                    bool isPass = nm != null && pass != null && (string.Equals(nm, pass, StringComparison.OrdinalIgnoreCase) || string.Equals("Result_" + nm, pass, StringComparison.OrdinalIgnoreCase));
+                    var fname = fd.Str("name") ?? (nm != null ? Regex.Replace(nm, "^(Result|Setting|Speed)_", "") : "Field" + (k + 1));
+                    // no type: the pass bit as b, everything else as a float, so no fraction is lost
+                    var t = (fd.Str("type") ?? (isPass ? "b" : "f")).Trim();
+                    var m = BufferType.Match(t);
+                    if (!m.Success) throw new ToolException("outputs.plc field " + fname + ": type '" + t + "' - use b (bit, 1 byte), i or u (8-bit), il or ul (16-bit), d (32-bit integer), f (32-bit float), uq (64-bit) or sN (text of N bytes).");
+                    int size = m.Groups[1].Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : t == "il" || t == "ul" ? 2 : t == "d" || t == "f" ? 4 : t == "uq" ? 8 : 1;
+                    if (size == 0) throw new ToolException("outputs.plc field " + fname + ": a text field needs its size in bytes, e.g. s16.");
+                    if (t == "d" && nm != null && IsFloat(nm, decimalsOf))
+                        warn.Add("PLC field " + fname + " has decimals but is packed as 'd' (32-bit integer), so the fraction is lost: use 'f', or send Round({" + nm + "}*1000,0) as 'd'");
+                    if (!m.Groups[1].Success && size >= 2 && offset % Math.Min(size, 4) != 0) misaligned = true;
+                    byteMap.Add(new[] { offset.ToString(CultureInfo.InvariantCulture), fname, t, size.ToString(CultureInfo.InvariantCulture), nm ?? v });
+                    types.Add(t);
+                    values.Add(v);
+                    offset += size;
+                }
+                var format = string.Join(":", types.ToArray());
+                if (format.Length > 256) throw new ToolException("outputs.plc: the format \"" + format + "\" is " + format.Length + " characters; FormatOutputBuffer takes at most 256. Send fewer fields.");
+                if (offset > 484) warn.Add("the PLC packet is " + offset + " bytes, more than the 484 bytes of EtherNet/IP Inspection Results: send fewer fields");
+                if (misaligned) warn.Add("some 16- or 32-bit PLC fields do not start on a multiple of their size: put the 4-byte fields (d, f) first if the PLC reads them as aligned tags");
+                var code = plc.Str("result_code") ?? (pass != null ? "{" + pass + "}" : "0");
+                label(row, "PLC packet  (" + (protocol == 100 ? "default" : ProtocolName(protocol)) + ")");
+                put(D, row, "FormatOutputBuffer(0,\"" + format + "\"," + string.Join(",", values.ToArray()) + ")", "Output_PlcBuffer");
+                put(E, row, "WriteResultsBuffer($A$0,$A$0," + Rel(D, row) + "," + code + "," + protocol + "," + order + ")", "Output_PlcWrite")["enable"] = enabled;
+                note(F, row, offset + " bytes of Inspection Results, result code " + code.Replace("{", "").Replace("}", "") + ". Without a PLC connection (the emulator) #ERR is expected.");
+                row++;
+                foreach (var bm in byteMap)
+                {
+                    cells.Add(Text(Rel(B, row), "   byte " + bm[0], LabelStyle));
+                    Band(cells, row, C, C, LabelStyle);
+                    cells.Add(Text(Rel(D, row), bm[1], Css(null, Charcoal, bold: true, align: "center")));
+                    cells.Add(Text(Rel(E, row), bm[2], MachineStyle));
+                    note(F, row, bm[3] + (bm[3] == "1" ? " byte" : " bytes") + "  from " + bm[4]);
+                    row++;
+                }
+                map.Add("PLC byte map (" + ProtocolName(protocol) + " Inspection Results, packed in this order, byte order " + order + "): " +
+                        string.Join(", ", byteMap.Select(b => "byte " + b[0] + " " + b[1] + " " + b[2]).ToArray()) + "; " + offset + " bytes in all");
+                foreach (var w in warn) map.Add("WARNING: " + w);
+            }
+
+            // ---- images and log: one time stamp for file names and log lines
+            if (img != null || data != null)
+            {
+                label(row, "Time stamp");
+                put(D, row, "GetClock(Now($A$0),\"%Y%m%d_%H%M%S_%3N\",0)", "Output_Time");
+                note(F, row, "Local time: year month day _ hour minute second _ milliseconds (no / or : in file names).");
+                row++;
+            }
+            var server = "{Setting_OutputServer},{Setting_OutputUser},{Setting_" + PasswordSetting(img, data) + "}";
+            if (img != null)
+            {
+                int storage = StorageCode(img, "images");
+                var when = When(img, "images", "fail");
+                if (when == "fail" && pass == null) throw new ToolException("outputs.images with when 'fail' needs a result with \"pass\": true.");
+                var fmt = (img.Str("format") ?? "png").ToLowerInvariant();
+                int fcode = fmt == "bmp" ? 0 : fmt == "jpeg" || fmt == "jpg" ? 1 : fmt == "png" ? 2 : -1;
+                if (fcode < 0) throw new ToolException("outputs.images.format '" + fmt + "': use png (default), jpeg or bmp.");
+                int maxAppend = Json.AsInt(img["max_append"] ?? -1, -1);
+                if (maxAppend < -1 || maxAppend > 9999999) throw new ToolException("outputs.images.max_append " + maxAppend + ": -1 = no counter (default; the time stamp keeps names unique), or 0-9999999.");
+                int graphics = Json.AsInt(img["graphics"] ?? 0, 0);
+                if (graphics < 0 || graphics > 2) throw new ToolException("outputs.images.graphics " + graphics + ": 0 the image only (default), 1 also an SVG file with the graphics, 2 the graphics drawn into the image.");
+                var prefix = img.Str("name") ?? "timestamp";
+                if (prefix != "timestamp" && !FileWord.IsMatch(prefix))
+                    throw new ToolException("outputs.images.name '" + prefix + "': use timestamp (default) or a short prefix of letters, digits, - and _ (no / \\ : * ? \" < > | or spaces).");
+                var parts = new List<string>();
+                if (prefix != "timestamp") parts.Add(Q(prefix + "_"));
+                parts.Add("{Output_Time}");
+                if (status != null) { parts.Add("\"_\""); parts.Add(status); }   // the PASS/FAIL text cell next to Result_Pass
+                label(row, "Image file name");
+                put(D, row, "Concatenate(" + string.Join(",", parts.ToArray()) + ")", "Output_ImageName");
+                note(F, row, "For example " + (prefix != "timestamp" ? prefix + "_" : "") + "20260101_120000_000" + (status != null ? "_FAIL" : "") +
+                             "; WriteImage adds ." + new[] { "bmp", "jpg", "png" }[fcode] + ".");
+                row++;
+                label(row, "Save this image?");
+                var gate = enabled + "&&{Setting_SaveImages}";
+                put(D, row, when == "fail" ? "If(" + gate + ",If(ErrFree({" + pass + "}),0,1),0)" : gate, "Output_SaveImageNow");
+                put(E, row, "WriteImage($A$0,$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + ",{Setting_ImageFolder}," + Rel(D, row - 1) + "," +
+                            fcode + "," + maxAppend + ",0," + graphics + ")", "Output_WriteImage")["enable"] = Abs(D, row);
+                note(F, row, (when == "fail" ? "FAIL images only. " : "Every image. ") + (storage == 0 ? "Saved on the camera (the emulator saves on this PC)." : "Saved to the file server in STEP 1.") +
+                             " WriteImage in the 12-argument form the user's jobs store; it runs only when this cell is enabled.");
+                if (storage == 0 && when == "all") map.Add("WARNING: saving every image on the camera can fill its storage (In-Sight help): use ftp or sftp, or when 'fail'");
+                map.Add("outputs: " + (when == "fail" ? "FAIL images" : "every image") + " -> WriteImage (" + new[] { "camera", "FTP", "SFTP" }[storage] + ", " + new[] { "BMP", "JPEG", "PNG" }[fcode] + ")");
+                row++;
+            }
+
+            // ---- CSV log line
+            if (data != null)
+            {
+                int storage = StorageCode(data, "data");
+                var when = When(data, "data", "all");
+                if (when == "fail" && pass == null) throw new ToolException("outputs.data with when 'fail' needs a result with \"pass\": true.");
+                var file = data.Str("file") ?? "inspection-log";
+                if (!FileWord.IsMatch(file)) throw new ToolException("outputs.data.file '" + file + "': letters, digits, - and _ only (WriteData adds .csv).");
+                var vals = data.Arr("values") != null
+                    ? data.Arr("values").Select(Json.AsString).Where(x => !string.IsNullOrEmpty(x)).ToList()
+                    : resultNames.Concat(res.Names.ContainsKey("Speed_TotalMs") ? new[] { "Speed_TotalMs" } : new string[0]).Select(x => "{" + x + "}").ToList();
+                if (vals.Count == 0) throw new ToolException("outputs.data needs values, e.g. [\"{Result_Pass}\", \"{Result_WidthMm}\"], or results to log.");
+                var fmt = new List<string> { "%s" };
+                var cols = new List<string> { "time" };
+                foreach (var v in vals)
+                {
+                    var nm = OneName.IsMatch(v) ? v.Substring(1, v.Length - 2) : null;
+                    int dec;
+                    if (nm == null || !decimalsOf.TryGetValue(nm, out dec)) dec = nm != null && IsFloat(nm, decimalsOf) ? 1 : 3;
+                    fmt.Add("%." + dec + "f");
+                    cols.Add(nm != null ? Regex.Replace(nm, "^(Result|Setting|Speed)_", "") : v);
+                }
+                label(row, "Log line  (CSV)");
+                put(D, row, "FormatString(\"" + string.Join(",", fmt.ToArray()) + "\",{Output_Time}," + string.Join(",", vals.ToArray()) + ")", "Output_LogLine");
+                note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + ".");
+                row++;
+                label(row, "Log this image?");
+                var gate = enabled + "&&{Setting_LogData}";
+                put(D, row, when == "fail" ? "If(" + gate + ",If(ErrFree({" + pass + "}),0,1),0)" : gate, "Output_LogNow");
+                put(E, row, "WriteData(" + Rel(D, row - 1) + ",$A$0," + storage + "," + (storage == 0 ? "\"\",\"\",\"\"" : server) + ",{Setting_LogFolder}," + Q(file) + ",3,1)",
+                    "Output_WriteData")["enable"] = Abs(D, row);
+                note(F, row, (when == "fail" ? "FAIL only. " : "Every image. ") + "Appends one line to " + file + ".csv " + (storage == 0 ? "on the camera (the emulator: on this PC)" : "on the file server") + ". WriteData in the 10-argument form (CSV, append).");
+                map.Add("outputs: CSV log " + file + ".csv (" + string.Join(", ", cols.ToArray()) + ") -> WriteData (" + new[] { "camera", "FTP", "SFTP" }[storage] + ")");
+                row++;
+            }
+            map.Insert(at, "STEP " + stepNo + " (send the result) rows " + head + "-" + (row - 1) + ", columns B-R: " + string.Join(", ", names.ToArray()));
+            return row;
         }
 
         static string Num(double v, bool isFloat)

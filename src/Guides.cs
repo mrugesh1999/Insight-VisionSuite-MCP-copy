@@ -71,10 +71,11 @@ Check that the documentation is current.
 1. Study the images and the application (requirements, speed budget, camera). Explain the strategy in plain language with the Cognex functions you will use.
 2. Solve it locally first with analyze_image, so every region and threshold has a reason. The job itself may only use Cognex In-Sight functions.
 3. Design with the layout template (import_to_vision_suite 'layout'; read_guide 'design-files') using the right controls: interactive regions (type region / composite_region with add and subtract shapes; tools take the region cell) instead of X/Y numbers, a Show checkbox per region (automatic), a button to train each pattern, floats for scores, lists for named choices. Settings become Setting_*, results Result_*, timing Speed_*. Speed_TotalMs (total inspection time) is always reported: speed matters.
-4. dry_run=true, fix every error and warning; preview_sheet and show it.
-5. import_to_vision_suite start_from='blank', image=<a training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
-6. vision_suite_run_images images='train' while improving; images='test' once at the end (playback=true plays them from Vision Suite's Record/Playback filmstrip). Report PASS/FAIL per set and the inspection time.
-7. Every build and run refreshes the job package: the job and application report as PDF and HTML in the Cognex style, sheet picture, design, .zip. Fill its application pages with document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
+4. Wire the outputs (outputs block): discrete lines, PLC packet, images on fail. Ask what the line needs (reject line, PLC fields, where FAIL images go); never put a password in the design. After the build, the user selects Result_Pass as the Job Pass/Fail cell.
+5. dry_run=true, fix every error and warning; preview_sheet and show it.
+6. import_to_vision_suite start_from='blank', image=<a training image>, verify=... (nothing is saved unless the checks pass). Long builds return a task id: call wait_for_task.
+7. vision_suite_run_images images='train' while improving; images='test' once at the end (playback=true plays them from Vision Suite's Record/Playback filmstrip). Report PASS/FAIL per set and the inspection time.
+8. Every build and run refreshes the job package: the job and application report as PDF and HTML in the Cognex style, sheet picture, design, .zip. Fill its application pages with document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment). Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
 
 ## In-Sight rules
 

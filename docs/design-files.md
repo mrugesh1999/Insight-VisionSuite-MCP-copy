@@ -56,7 +56,8 @@ STEP 1       settings: label | yellow EditInt/EditFloat box (column I) | unit   
                                                                                 SPEED (ms after the image is taken)
 STEP 2 ...   the tools: one labelled row each, formula in column D, note to its right
 STEP n       SHOW THE RESULT ON THE IMAGE: PASS/FAIL and a details line inside the image, top-left
-STEP n+1 ... tables: one row per found part, column headers, zebra rows
+STEP n+1     SEND THE RESULT (optional outputs block): discrete lines, PLC packet, images, CSV log; columns B-R
+STEP n+2 ... tables: one row per found part, column headers, zebra rows
 ```
 
 ```json
@@ -110,8 +111,8 @@ control for the job a person does with it, never "type 1 for yes":
 | `button` | `Button` | `caption`, `build_trigger` | one-shot actions: train a pattern, reset counters |
 | `list` | `ListBox` | `options` (names), `value` (index) | a named choice: which side counts as forward |
 | `text` | `EditString` | `value`, `max_length` | a part name, a code to compare |
-| `region` | `EditRegion` | `x`, `y`, `w`, `h`, `angle` (image pixels), `fixture`, `fixture_at`, `show`, `color` | a search or inspection area |
-| `composite_region` | `EditCompositeRegion` | `shapes`: `{shape: rect / circle / annulus, add: false to subtract, x, y, w, h, r, inner, outer}` | areas with holes, rings, combined areas |
+| `region` | `EditRegion` | `x`, `y`, `w`, `h`, `angle` (image pixels), `curve` (degrees; +/-360 closes the rectangle into a ring, as in the user's jobs; verify in Vision Suite), `bend` (let the operator change the curvature; off by default), `image`, `fixture`, `fixture_at`, `show`, `color` | a search or inspection area |
+| `composite_region` | `EditCompositeRegion` | `shapes`: `{shape: rect / circle / annulus, add: false to subtract, x, y, w, h, angle, curve, r, inner, outer}`, and `image`, `fixture`, `fixture_at`, `show`, `color` | areas with holes, rings, combined areas |
 
 Numbers are named `Setting_<name>`; whole numbers become `EditInt`, `decimals` or a non-whole value an `EditFloat`.
 With `after_build: 0` a number is 1 while the job is built and 0 afterwards.
@@ -119,11 +120,26 @@ With `after_build: 0` a number is 1 while the job is built and 0 afterwards.
 **Regions** are the way to place every search and inspection area. The engineer double-clicks the cell and drags the
 region on the image instead of editing X and Y numbers. The starting shape is stored in the cell, so it appears where
 the part is on the training image. Each region gets a **Show** checkbox next to it and is drawn in the last step while
-the box is ticked. In formulas `{SearchRegion}` is the region cell. Tools with an external-region argument
-(`ExtractHistogram`, `DetectBlobs`, `FindPatMaxRedLine`, `TrainPatMaxRedLine`, `MatchColor`, `TrainMatchColor`,
-`ExtractColor`, `TrainExtractColor`) take it as their 11th argument after placeholder region numbers:
-`FindPatMaxRedLine($A$0,0,0,0,0,0,100,100,0,0,{SearchRegion},{Model},...)`. Other tools take the region's values:
+the box is ticked. In formulas `{SearchRegion}` is the region cell.
+
+Tools with an external-region argument take it after placeholder region numbers, as their **11th** argument:
+`ExtractHistogram`, `DetectBlobs`, `FindPatMaxRedLine`, `TrainPatMaxRedLine`, `MatchColor`, `ExtractColor`, and
+`InspectEdge` for a `region` only (not a `composite_region`). Example:
+`FindPatMaxRedLine($A$0,0,0,0,0,0,100,100,0,0,{SearchRegion},{Model},...)`. The colour **training** functions have no
+fixture or region numbers: `TrainMatchColor(Image, TrainEvent, {Region}, ColorName, Darker, Lighter)` takes the region
+as argument 3. The help puts it 2nd in `TrainExtractColor(Image, {Region}, Event, ...)`, but the one real call has more
+arguments than the help lists, so copy a working formula for that one. Other tools take the region's values:
 `GetX({R}),GetY({R}),GetWidth({R}),GetHeight({R}),GetAngle({R})` (and `GetCurve({R})`), with fixture 0,0,0.
+
+- **`color`** is a literal (`0x00AEEF`, the default) or a formula. `"color": "If({Result_Pass},0x32CD32,0xFF0000)"`
+  draws the outline green on PASS and red on FAIL, as the region plots in the user's jobs do.
+- **`image`** names the image the control and its plot are drawn on: `$A$0` (the default) or a step row such as
+  `"{Smoothed}"` (a Filter output). Filter outputs and Edge AI masks share the pixel grid of A0; images in other
+  coordinates (CalibrateImage, TransformImage, ScaleImage) do not (inferred).
+- **`curve`** bends a rectangle by that many degrees; `360` or `-360` closes it into a full ring, which 46 cells in
+  the user's jobs use instead of an annulus (PatMax models, calipers all around a part, grey level in a ring). Verify
+  the stored shape in Vision Suite. **`bend: true`** lets the operator change the curvature; keep it off when the tool
+  has no curve.
 
 A region that must follow the part goes in a **step row** right after its locator, with `fixture` and `fixture_at`:
 
@@ -141,11 +157,12 @@ image.
 function's Train argument `{TrainHinge}`. The engineer presses the button to retrain on the current image; the build
 presses it once for you (a small switch next to the button is set to 1 while pasting and back to 0 afterwards).
 
-Two settings are added for you:
+Settings added for you:
 
 - **Time limit for the vision tools** (`Setting_TimeLimitMs`, unless `"speed": false`).
 - **Image shown rotated 180 deg in Vision Suite?** (`Setting_DisplayRotated`, when `banner.rotated_setting` is true).
   It moves the result text so it stays at the top-left of the screen.
+- **Send the outputs** and the file server boxes, when the layout has an `outputs` block (see Outputs below).
 
 ### Results
 
@@ -161,6 +178,125 @@ Each step has a `title` and `rows`. Each row has `label`, `formula` (or `formula
 `name`, `note`, `enable` and `timed`. A row with **`"timed": true`** gets its own line in the SPEED panel
 (`Speed_<label>Ms`), so you can see what costs time. A row with **`region`** instead of a formula places an interactive
 region there (see Regions above), usually right after the locator it follows.
+
+**A filter step feeding later tools.** Any step row can hold an image function, and later rows take its name as their
+Image. Filter has no External Region slot (19 arguments) and no Curve, so unpack a region row into it (Bend is off by
+default) and keep the reading tool's region inside the filtered area. Example (illustrative values):
+
+```json
+{"name": "FindPart", "label": "Find the part (largest blob)",
+ "formula": "DetectBlobs($A$0,0,0,0,0,700,2448,670,0,0,0,1,50,0,1,1,0,100,100000000,0)"},
+{"name": "Band", "label": "Edge band (follows the part up and down)",
+ "region": {"x": 0, "y": 720, "w": 2448, "h": 80, "fixture": ["0", "GetY({FindPart},0)", "0"], "fixture_at": [0, 1014, 0]}},
+{"name": "Smoothed", "label": "Denoise along the edge (Local Median 15 x 1)",
+ "formula": "Filter($A$0,0,0,0,GetX({Band}),GetY({Band}),GetWidth({Band}),GetHeight({Band}),GetAngle({Band}),17,15,1,1,128,128,128,1,1,0)"},
+{"name": "Binary", "label": "Binarize at 70",
+ "formula": "Filter({Smoothed},0,0,0,GetX({Band}),GetY({Band}),GetWidth({Band}),GetHeight({Band}),GetAngle({Band}),0,3,3,0,70,128,128,1,1,0)"},
+{"name": "EdgeScan", "label": "Calipers on the filtered band", "timed": true,
+ "formula": "InspectEdge({Binary},0,0,0,GetX({Band}),GetY({Band}),GetWidth({Band}),GetHeight({Band}),GetAngle({Band}),0,0,5,5,0,50,3,0,0,20,0)"}
+```
+
+The region control is drawn on `$A$0` unless it names its `image` (see Regions above). A fixture with one formula left
+at "0" follows the part in one direction only, as the user's jobs do for bands that span the image.
+
+Simple first: a PatMax locator, edge and defect tools and a measurement make the most robust jobs. Edge AI tools
+(classify, segment, anomaly) add processing time that depends on the camera; use them in a hybrid where a pattern
+match cannot cope with the variation, for anomalies, or to segment scratches, when they make the job simpler.
+
+### Outputs (send the result)
+
+Real jobs wire the result to the line: 35 of the user's 101 jobs write discrete outputs and 4 send a PLC result
+packet. The optional `outputs` block adds the step **SEND THE RESULT** after the result on the image. Its cells are
+named `Output_*` and use columns B to R only, so a Cognex snippet framework in columns S to Z stays free.
+
+```json
+"outputs": {
+  "discrete": [
+    { "line": 0, "value": "fail" },
+    { "line": 1, "value": "pass" }
+  ],
+  "plc": { "protocol": 1, "byte_order": 100,
+    "fields": [ { "value": "{Result_Pass}", "type": "b" },
+                { "value": "{Result_PartsFound}", "type": "d" },
+                { "value": "{Result_WidthMm}", "type": "f" } ] },
+  "images": { "storage": "ftp", "when": "fail", "path": "fail-images", "name": "caps", "format": "png" },
+  "data": { "storage": "ftp", "file": "cap-log", "values": ["{Result_Pass}", "{Result_PartsFound}", "{Result_WidthMm}"] }
+}
+```
+
+[`examples/demo-ring-check/demo-ring-outputs.design.json`](../examples/demo-ring-check/demo-ring-outputs.design.json)
+is a small working example: OUT0 rejects, OUT1 passes, and FAIL images go to an FTP server.
+
+| Part | Settings added to STEP 1 | Cells in SEND THE RESULT |
+|---|---|---|
+| always | **Send the outputs** (`Setting_OutputsEnabled`, ticked; `"enabled": false` unticks it) | every write cell is enabled by it |
+| `discrete` | | `Output_Line<n>` (0 or 1) and its weight `value*2^line` per line, `Output_DiscreteWord` = their `Sum`, and one `Output_WriteDiscrete` = `WriteDiscrete($A$0,0,<lines>,word)` |
+| `plc` | | `Output_PlcBuffer` = `FormatOutputBuffer(0,"b:d:f",...)`, `Output_PlcWrite` = `WriteResultsBuffer($A$0,$A$0,buffer,result code,protocol,byte order)`, and one row per field with its byte offset |
+| `images` | **Save the FAIL images** (`Setting_SaveImages`); for FTP/SFTP the file server, user and password boxes; the image folder | `Output_Time`, `Output_ImageName`, `Output_SaveImageNow` and `Output_WriteImage` |
+| `data` | **Log a line** (`Setting_LogData`); the same file server boxes; the log folder | `Output_LogLine` (one CSV line), `Output_LogNow` and `Output_WriteData` |
+
+**Discrete lines** (`discrete`, a list):
+
+| Field | Meaning |
+|---|---|
+| `line` | 0-15 (default: the position in the list). One word is written from line 0 to the highest line; lines not listed are written 0. Cameras allow 7 lines on the 2800 (4 outputs and 3 LEDs), 6 on the 3800/3900, 4 on the 8900/L38 and 16 on the 6900. |
+| `value` | `fail` (the default: 1 when the part fails, and when the pass result is #ERR), `pass`, one `{Name}` (1 when it is not 0), or `0` / `1` |
+| `polarity` | `high` (default) or `low` (inverted) |
+| `label` | the row label; default e.g. `OUT0  REJECT  (1 = FAIL)` |
+
+A "reject output" is line 0 = `fail`, the convention in 21 of the user's jobs. Agree the polarity with the PLC
+programmer: a PASS line (1 = PASS) drops to 0 when the camera is off or changing jobs, which reads as reject. On the
+camera, set Discrete I/O Settings > Signal Type = Programmed for every line the job writes.
+
+**PLC packet** (`plc`):
+
+| Field | Meaning |
+|---|---|
+| `protocol` | 1 EtherNet/IP (default), 2 PROFINET, 3 SLMP, 4 Modbus TCP, 100 the enabled protocol |
+| `byte_order` | 100 the protocol default (default), 0 big endian, 1 little endian, 2 or 3 with 16-bit word swapping |
+| `fields` | in order: `value` (`{Name}` or a formula), `type` and an optional `name`. Types: `b` bit (1 byte), `i`/`u` 8-bit, `il`/`ul` 16-bit, `d` 32-bit integer, `f` 32-bit float, `uq` 64-bit, `sN` text of N bytes. Without a type the pass result is `b` and every other value `f`. |
+| `result_code` | the Result Code (default `{Result_Pass}`, 0 without a pass result) |
+
+The build summary gives the byte map for the PLC programmer, for example
+`byte 0 Pass b, byte 1 PartsFound d, byte 5 WidthMm f; 9 bytes in all` (fields packed in order). It warns when a value
+with decimals is packed as `d` (the fraction is lost, as in two of the user's jobs: send it as `f`, or
+`Round({Result_WidthMm}*1000,0)` as `d`), when the packet is over the 484 bytes of EtherNet/IP Inspection Results, and
+when 16- or 32-bit fields are not aligned (put the 4-byte fields first).
+
+**Images** (`images`):
+
+| Field | Meaning |
+|---|---|
+| `storage` | `ftp` (default), `sftp` or `local` (the camera; the emulator saves on this PC). Saving every image on the camera can fill its storage. |
+| `when` | `fail` (default) or `all` |
+| `server`, `user` | starting values of the STEP 1 boxes `Setting_OutputServer` (host or IP, `:port` if needed) and `Setting_OutputUser`; leave them out of shared designs |
+| `password_setting` | an empty `text` setting of the design that holds the password. Without it the build adds an empty **File server password** box. A `password` field is refused: never put a password in a design. |
+| `path` | starting value of `Setting_ImageFolder` (empty = the default folder) |
+| `name` | `timestamp` (default) or a short prefix. The file name is `<prefix>_<yyyymmdd_hhmmss_mmm>_<PASS or FAIL>`, built with `GetClock(Now($A$0),"%Y%m%d_%H%M%S_%3N",0)` and `Concatenate` |
+| `format` | `png` (default: lossless, so saved images can re-test the job), `jpeg` (smaller, as most of the user's jobs) or `bmp` |
+| `max_append` | -1 (default: no counter, the time stamp keeps names unique) or the counter's limit |
+| `graphics` | 0 (default) the image only, 1 also an SVG file with the graphics, 2 the graphics drawn into the image |
+
+`Output_WriteImage` uses the 12-argument form that all 30 WriteImage cells in the user's jobs store:
+`WriteImage(Image, Event, Storage, Server, User, Password, File Path, File Name, Format, Max Append, Reset, Overlay Graphics)`.
+The 26.2 help's syntax line lists 18 arguments in another order, so validation may warn about the count: keep the
+12-argument form and never mix the two orders. The cell runs only while `Output_SaveImageNow` is 1 (Send the outputs,
+Save the FAIL images and, for `fail`, a failed or #ERR result).
+
+**CSV log** (`data`): `storage`, `server`, `user` and `password_setting` as for images (one file server for both),
+`path` (starting value of `Setting_LogFolder`), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`,
+the default, or `fail`) and `values` (default: every result and `Speed_TotalMs`). Each line starts with the time stamp;
+numbers keep the decimals of their result. `Output_WriteData` uses the 10-argument form the user's jobs store:
+`WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, 3, 1)` (Format 3 = CSV before Append 1).
+
+- On the PC there are no output lines, PLC or file partner, so these cells can show #ERR; `verify.max_errors` does
+  not count communications cells or the cells that only depend on them. Test the outputs on the camera.
+- After the build, select `Result_Pass` as the Job Pass/Fail cell in Vision Suite (see below), so the protocol Job
+  Pass bit, the result queue and the HMI follow the result.
+- Not in the block yet, so add them as hand-placed `cells` (recipes in the `communications` card): TCP or serial
+  strings, PLC inputs (`ReadUserDataBuffer`), image sequences triggered by a discrete input with `Event` (for example
+  a different focus per image), and `ShiftRegister` to compare the previous result with the current one. The camera
+  keeps no run-time history: what must be kept goes by FTP or SFTP to the customer's own server (images, a log).
 
 ### The application (for the report)
 
@@ -193,6 +329,7 @@ Write names in braces and the connector fills in the address:
 | `{PartsFound}` or `{Result_PartsFound}` | `$T$6` | anywhere |
 | `{FindParts}` (a named step row) | `$D$21` | anywhere |
 | `{Speed_TotalMs}` | `$T$5` | anywhere |
+| `{Output_DiscreteWord}` (any `Output_*` cell) | `$D$27` | anywhere |
 | `{i}` / `{n}` / `{r}` | row index from 0 / from 1 / sheet row number | tables |
 | `{c:Head}` | this row's cell in column *Head*, e.g. `D29` | tables |
 | `{c:Other/Head}` | the same row index in another table | tables |
@@ -211,12 +348,30 @@ is used as is.
 | Check | Meaning |
 |---|---|
 | `trained_cell` | Must be 1, i.e. the pattern trained. |
-| `max_errors` | How many cells may show #ERR on the training image (usually 0). |
+| `max_errors` | How many cells may show #ERR on the training image (usually 0). Communications cells (discrete lines, PLC, FTP, TCP, serial) and the cells that only depend on them are not counted: they have no partner on the PC. |
 | `expect` | `{ "Result_PartsFound": [10, 12], "Model_Trained": 1 }`: named values (or addresses) and their allowed range. |
 | ring parts | `x_cells`, `y_cells`, `ring_radius`, `region`, `band`, `max_offset`, `min_precision`, `min_recall`: compares the found positions with rings found independently in the same image. |
 
 The check runs on a copy saved to `Claude-Runs/<Job>__check.jobx`. If it fails, Vision Suite is reset to a clean job
 and nothing is saved.
+
+### Firmware, the Job Pass/Fail cell and framework jobs
+
+- **Firmware: target 26.2 or newer.** The SPEED panel uses the job timer (`SetJobTimeOut`, `GetJobTimeOutElapsed`,
+  `GetJobTimedOut`, added in 26.1.0), and the Edge AI tools are `EdgeAIClassify`, `EdgeAISegment`,
+  `EdgeAIAnomalyDetect` and `EdgeAIRead`. Older firmware is not a target. 62 of the user's 85 jobs run 24.4-25.3, so
+  reading them you meet the pre-26.1 legacy: `ViDiELClassify` / `ViDiELSegment` / `ViDiELRead` (same arguments) and
+  timing with `GetTime(<tool cell>)` and `GetAllTime(A0)`. New designs use the 26.2 names.
+- **Job Pass/Fail cell.** The build does not set the sheet's Job Pass/Fail cell, so both connector-built jobs in the
+  user's library have it empty. After the build, select the pass result cell (`Result_Pass`) as the Job Pass/Fail
+  cell in Vision Suite, failing on #ERR, < 0 and = 0 (condition 11, as in the user's jobs). Without it, the Job Pass
+  bit, the result queue and the HMI pass/fail do not follow the result. Re-select it after inserting rows above it:
+  in 19 of the user's jobs it watches an empty cell after the pass cell moved down.
+- **Jobs with the Cognex framework in columns S..Z.** These jobs have cells named `Job.Pass` / `Inputs.Line1` and
+  `'End` markers in column Z (30 of the user's 85 jobs). The RESULT and SPEED panels use columns L..X and the title
+  bands run to X, so a layout built on such a job as `base_job` would overwrite the framework. Use
+  `"start_from": "open"` with hand-placed `cells` outside S..Z, or build from blank. The outputs step keeps to
+  columns B..R.
 
 ## Small changes to an existing job
 

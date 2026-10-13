@@ -1,0 +1,120 @@
+{
+  "start_from": "blank",
+  "image": "images/demo_01_good.png",
+  "save_as": "Demo-Ring-Outputs.jobx",
+  "title": "Demo ring outputs",
+  "about": "A small job that shows the outputs block of the layout template. Cognex PatMax RedLine counts the rings in the search region, and the tray PASSES when the expected number is found (demo_03_two_gaps.png has a ring missing, so it FAILS). STEP 4 sends the result: discrete line OUT0 rejects a failed tray (also when the result is #ERR), OUT1 signals a pass, and every FAIL image is saved to an FTP server with a time-stamped file name. The gap check itself is in demo-ring-check.design.json. Synthetic images, so it can be shared freely.",
+  "maintenance": "- On site, fill in the file server, user and password boxes in STEP 1. Untick 'Save the FAIL images' until the server is ready.\n- Untick 'Send the outputs' while commissioning, so the lines and files do not change.\n- On the camera: Discrete I/O Settings > Signal Type = Programmed for OUT0 and OUT1.\n- In Vision Suite, select Result_Pass as the Job Pass/Fail cell, so the protocol Job Pass bit and the HMI follow the result.\n- Wrong count: drag the search region (double-click its cell) or change 'Rings expected in the tray'.",
+  "legend": "The search region is drawn green when the tray passes and red when it fails. PASS/FAIL and the ring count are written at the top-left of the image.",
+  "layout": {
+    "title": "DEMO RING OUTPUTS   |   count the rings, reject on OUT0, save the FAIL images   |   built by Claude with standard Cognex In-Sight tools",
+    "notes": [
+      "How it works:  PatMax counts the rings in the search region.  The tray PASSES when the count is right.  STEP 4 sends the result: OUT0 = reject, OUT1 = pass, FAIL images to the file server.",
+      "Built from a blank job: every tool below is a standard Cognex In-Sight function.  Change only the yellow boxes."
+    ],
+    "settings": [
+      {
+        "name": "SearchRegion",
+        "type": "region",
+        "label": "Search region  (drag it on the image)",
+        "x": 280,
+        "y": 500,
+        "w": 3560,
+        "h": 2000,
+        "color": "If({Result_Pass},0x32CD32,0xFF0000)"
+      },
+      {
+        "name": "ExpectedRings",
+        "label": "Rings expected in the tray",
+        "min": 1,
+        "max": 30,
+        "value": 24
+      },
+      {
+        "name": "AcceptScore",
+        "label": "PatMax accept score",
+        "min": 10,
+        "max": 100,
+        "value": 50
+      },
+      {
+        "name": "TrainRing",
+        "type": "button",
+        "label": "Train the ring model on the current image",
+        "caption": "Train ring",
+        "build_trigger": true
+      }
+    ],
+    "speed": {
+      "time_limit_ms": 10000
+    },
+    "results": [
+      {
+        "name": "Pass",
+        "pass": true,
+        "label": "INSPECTION RESULT  (1 = PASS)",
+        "formula": "{RingsFound}=={ExpectedRings}"
+      },
+      {
+        "name": "RingsFound",
+        "label": "Rings found",
+        "formula": "GetNFound({FindRings})"
+      }
+    ],
+    "steps": [
+      {
+        "title": "FIND THE RINGS  (Cognex PatMax RedLine)",
+        "rows": [
+          {
+            "name": "TrainArea",
+            "label": "Training ring (1 good ring)",
+            "formula": "Annulus($A$0,0,0,0,560,780,62,132,0)",
+            "note": "Ring-shaped area the ring model is taught on: ring 1 of demo_01_good.png (x 560, y 780)."
+          },
+          {
+            "name": "RingModel",
+            "label": "Ring model (PatMax)",
+            "formula": "TrainPatMaxRedLine($A$0,0,0,0,0,0,440,320,0,0,{TrainArea},0,0,1,1,4,1,20,{TrainRing},0,0,0)",
+            "note": "Press 'Train ring' in STEP 1 to retrain on the current image."
+          },
+          {
+            "name": "Model_Trained",
+            "label": "Model trained?  (1 = yes)",
+            "formula": "GetTrained({RingModel})"
+          },
+          {
+            "name": "FindRings",
+            "label": "Find all rings (PatMax)",
+            "timed": true,
+            "formula": "FindPatMaxRedLine($A$0,0,0,0,0,0,100,100,0,0,{SearchRegion},{RingModel},30,{AcceptScore},0,1,0,0,0,0,100,100,25,0,60,5000,0)",
+            "note": "Up to 30 rings inside the search region."
+          }
+        ]
+      }
+    ],
+    "banner": {
+      "details": "FormatString(\"%.0f of %.0f rings  |  %.0f ms\",{RingsFound},{ExpectedRings},{Speed_TotalMs})"
+    },
+    "outputs": {
+      "discrete": [
+        { "line": 0, "value": "fail" },
+        { "line": 1, "value": "pass" }
+      ],
+      "images": {
+        "storage": "ftp",
+        "when": "fail",
+        "path": "fail-images",
+        "name": "rings",
+        "format": "png"
+      }
+    }
+  },
+  "verify": {
+    "trained_cell": "{Model_Trained}",
+    "max_errors": 0,
+    "expect": {
+      "Result_RingsFound": [24, 24],
+      "Result_Pass": [1, 1]
+    }
+  }
+}

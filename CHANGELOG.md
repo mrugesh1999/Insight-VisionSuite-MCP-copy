@@ -58,6 +58,39 @@
   shapes, optionally following a fixture) with a Show checkbox each, Train buttons with a build trigger, checkboxes,
   lists, text and float settings. Control states are written byte for byte as Vision Suite saves them (self-test).
 
+### Checked against real jobs
+An audit of the connector's knowledge, and a read-only scan of 101 In-Sight Vision Suite spreadsheet jobs an
+application engineer built (weighted to the 43 largest; only anonymised patterns and counts went into the cards):
+- **Rules reach Claude in the Code tab**: Claude Code cuts server instructions at about 2,000 characters, so they are
+  now 1,884 (safety and In-Sight rules first); the full method moved into the tool descriptions and `read_guide`.
+- **Restart warning**: when a chat runs an older connector than the one installed, `quick_start`, `get_environment`
+  and a yellow banner on the panel say to quit and reopen the Claude desktop app.
+- **Help lookup**: the In-Sight help's Global_Topics pages (ReadFile, arrays, Map ...) and the whole 3D help are
+  indexed; `Sum`, `Max`, `Map` and others no longer return another function's page; every topic links to
+  docs.cognex.com for the installed version.
+- **Corrected signatures** from the stored forms in real jobs: `WriteImage` (12 arguments), `WriteData` (10),
+  `WriteDiscrete` (4-6, with per-model bit limits), `ReadDiscrete`, `TransFixtureToPixel` (7), `Button`, `GetClock`,
+  `HistMean`, `TrainMatchColor`/`TrainExtractColor`, `GetAnomalyScore`, the `EdgeAIClassify` order and result reading.
+  The validator uses these counts on every PC, so correct real-job forms are no longer flagged.
+- **Communications**: new card sections for discrete I/O (packed output word, polarity, limits), the Industrial
+  Ethernet block, event-driven sequences, images/data/TCP/serial and the job settings outputs depend on; PLC buffer
+  sizes, protocol and byte-order values and discrete bit ranges are checked. Communication cells that cannot work on
+  the PC (no PLC, FTP or TCP partner, Offline) are listed as expected instead of failing a build; local file writes
+  still count.
+- **Outputs block in the layout template**: discrete lines packed into one `WriteDiscrete` word (fail-high by
+  default), a PLC packet (`FormatOutputBuffer` + `WriteResultsBuffer` with a byte map), images on fail or all
+  (`WriteImage`, timestamped names, server and user in settings), a CSV log - all behind an Outputs enabled setting.
+  Regions can be drawn on a filtered image and coloured by a formula.
+- **Job Pass/Fail cell**: `validate_job` warns when it is missing or points at an empty or text cell (common after rows
+  are inserted), and a build ends with where to set it.
+- **Honest usage counts**: the connector's own generated jobs no longer count as "proven use"; inflated counts in the
+  cards were removed.
+- **Rules first**: the playbook and the Edge AI card now say PatMax location, edge and defect tools and measurement
+  first; Edge AI in a hybrid only when variability, anomalies or scratches need it, with its time measured. New jobs
+  target firmware 26.2+.
+- **Same on every PC**: the installed In-Sight version's own manuals are always in the reference library, and
+  `--selftest knowledge` (cards, data, resources, instruction length, optics) runs in CI.
+
 ### See it, report it
 - **Image walkthrough panel**: `view_image`, `contact_sheet` and `vision_suite_snapshot` show images large in the chat
   with Claude's note; contact-sheet thumbnails open full size. Images are analysed locally, never uploaded.

@@ -134,6 +134,13 @@ When a connector tool fails in a way that looks like a bug, call report_issue an
             return g[3] == null ? WorkflowGuide : Embedded(g[3]);
         }
 
+        /// <summary>True for a guide whose text is in this file rather than an embedded docs page.</summary>
+        public static bool GuideInCode(string id)
+        {
+            var g = GuideList.FirstOrDefault(x => string.Equals(x[0], (id ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            return g != null && g[3] == null;
+        }
+
         public static void Register(McpServer server, Toolbox tb)
         {
             if (ServerInstructions.Length > InstructionsLimit)

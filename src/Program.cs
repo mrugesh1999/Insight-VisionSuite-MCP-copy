@@ -270,8 +270,10 @@ namespace IsvsMcp
             var notListed = cards.Select(c => "isvs://reference/" + c.Id).Where(u => !uris.Contains(u)).ToList();
             check(notListed.Count == 0, "every card is listed as a resource" + listed(notListed));
             var guides = uris.Where(u => u.StartsWith("isvs://guide/")).ToList();
-            var notEmbedded = guides.Where(u => !names.Contains("IsvsMcp.docs." + u.Substring("isvs://guide/".Length) + ".md")).ToList();
-            check(guides.Count > 0 && notEmbedded.Count == 0, guides.Count + " guides embedded in the exe" + listed(notEmbedded));
+            // embedded docs pages, or text kept in Guides.cs (the workflow guide)
+            var notEmbedded = guides.Select(u => u.Substring("isvs://guide/".Length))
+                .Where(id => !Guides.GuideInCode(id) && !names.Contains("IsvsMcp.docs." + id + ".md")).ToList();
+            check(guides.Count > 0 && notEmbedded.Count == 0, guides.Count + " guides built into the exe" + listed(notEmbedded));
 
             // server instructions: hosts cut longer text, so the rules and safety notes would never reach the model
             var len = Guides.ServerInstructions.Length;

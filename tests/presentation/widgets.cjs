@@ -18,7 +18,7 @@ const fresh = {
   models: ['IS2802M', 'IS3812M', 'IS3905M', 'IS8905M'],
   modelInfo: { IS3905M: { width: 2448, height: 2048, mp: 5 }, IS3812M: { width: 4096, height: 3000, mp: 12.3 } },
   checks: [{ id: 'job', state: 'ok' }, { id: 'images', state: 'ok' }],
-  session: { rev: 1, latestPanel: 1, started: false, events: [] }
+  session: { rev: 1, latestPanel: 1, started: false, items: [] }
 };
 const host = `<!doctype html><html><head><style>body{margin:0}iframe{border:0;width:100%;height:1400px}</style></head><body><iframe title="MCP widget" src="/ui/quick-start.html"></iframe><script>
 window.calls=[];window.state=${JSON.stringify(fresh)};window.report=${JSON.stringify(report).replace(/</g, '\\u003c')};window.failNext=false;window.latestPanel=1;
@@ -75,20 +75,38 @@ const server = http.createServer((req, res) => {
     await f.locator('#useFolder:enabled').click();
     await f.locator('#selected:visible').waitFor();
     await f.locator('#primary:enabled').click();
-    // 3 Prepare: one batch action, then the Ready page
+    // 3 Prepare: one batch action, then the dashboard (no more wizard steps)
     await f.locator('#primary').filter({ hasText: 'Prepare workspace' }).waitFor();
     await f.locator('#primary').click();
-    await f.locator('#p-ready:visible').waitFor();
-    assert.match(await f.locator('#recap').innerText(), /IS3905M/);
-    // 4 Ready: the setup goes to the chat once
+    await f.locator('#p-dash:visible').waitFor();
+    assert.equal(await f.locator('#steps').isVisible(), false, 'The step strip goes away on the dashboard');
+    assert.match(await f.locator('#facts').innerText(), /IS3905M/);
+    await f.locator('#streamEmpty:visible').waitFor();
+    // the setup goes to the chat once, then the hand-off button goes away
     await f.locator('#primary').filter({ hasText: 'Start in chat' }).click();
-    await f.locator('#primary').filter({ hasText: 'Sent to the chat' }).waitFor();
+    await f.locator('#status').filter({ hasText: 'Sent to the chat' }).waitFor();
+    assert.equal(await f.locator('#primary').isVisible(), false);
+    // Claude's steps stream in: a running row with the live label, then done with its note and the run result
+    await page.evaluate(() => { const s = state.session; s.rev++; s.busy = true; s.items = [
+      { id: 1, at: '10:00:00', label: 'Looking at an image', detail: 'img_01.png', state: 'done', seconds: 0.4 },
+      { id: 2, at: '10:00:05', label: 'Building the job in Vision Suite', detail: 'Ring-Check', state: 'running', seconds: 3, step: 'Pasting cells' }] });
+    await f.locator('.task[data-state="running"]').waitFor();
+    await f.locator('#liveStep').filter({ hasText: 'Pasting cells' }).waitFor();
+    assert.equal(await f.locator('#streamCount').innerText(), '1/2');
+    assert.equal(await f.locator('#badge').innerText(), 'LIVE');
+    await page.evaluate(() => { const s = state.session; s.rev++; s.busy = false; Object.assign(s.items[1], { state: 'done', seconds: 21, note: 'Built Ring-Check.jobx (412 cells)' }); delete s.items[1].step;
+      s.lastRun = { set: 'train', images: 4, pass: 3, fail: 1, avgMs: 18.4, maxMs: 21.7, at: '10:01' } });
+    await f.locator('.task[data-state="done"]').nth(1).waitFor();
+    await f.locator('#live').waitFor({ state: 'hidden' });
+    assert.equal(await f.locator('#streamCount').innerText(), '2/2');
+    assert.match(await f.locator('#result').innerText(), /3\s*OK[\s\S]*1\s*NG/);
+    assert.match(await f.locator('.task').nth(1).innerText(), /412 cells/);
     let calls = await page.evaluate(() => calls);
     assert.equal(calls.filter(c => c.method === 'tools/call' && c.params.name === 'workspace_setup' && c.params.arguments.action === 'ready').length, 1);
     assert.equal(calls.filter(c => c.method === 'ui/message').length, 1);
     assert.ok(calls.some(c => c.method === 'ui/notifications/size-changed'), 'The panel reports its size');
-    // errors stay visible in the action bar
-    await f.locator('#s-choose').click(); await f.locator('#p-choose:visible').waitFor();
+    // errors stay visible in the action bar; the dashboard leads back to the setup steps
+    await f.locator('#setupBtn').click(); await f.locator('#p-choose:visible').waitFor();
     await page.evaluate(() => { failNext = true }); await f.locator('#model').selectOption('IS3812M');
     await f.locator('#status.error').filter({ hasText: 'Test error' }).waitFor();
     // a newer Quick Start panel shrinks this one to one line
@@ -106,7 +124,7 @@ const server = http.createServer((req, res) => {
     // widths, dark mode and offline assets for every surface
     for (const width of [320, 390, 760, 1280]) {
       await page.setViewportSize({ width, height: 1000 });
-      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/image-walkthrough.html', '/artifacts/presentation/demo-report.html']) {
+      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/quick-start.html#prepare', '/ui/image-walkthrough.html', '/artifacts/presentation/demo-report.html']) {
         await page.goto(origin + file);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflow at ' + width + ' ' + file);
         assert.ok(await page.evaluate(() => Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)), 'Missing image');
@@ -127,6 +145,6 @@ const server = http.createServer((req, res) => {
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: four-step setup, in-panel folders, prepare and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

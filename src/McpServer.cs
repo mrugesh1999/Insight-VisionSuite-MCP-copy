@@ -286,6 +286,8 @@ namespace IsvsMcp
                 _progressToken = meta == null ? null : meta["progressToken"];
                 _progress = 0;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                // a row in the panel's live stream (panel polling and browsing are left out)
+                var item = Session.CurrentItem = Session.ToolStarted(name, args);
                 try { r = tool.Handler(args); }
                 catch (ToolException tex) { r = ToolResult.Error(tex.Message); }
                 catch (Exception ex)
@@ -293,7 +295,8 @@ namespace IsvsMcp
                     Log.Write("Tool " + name + " failed: " + ex);
                     r = ToolResult.Error(name + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 }
-                finally { _progressToken = null; }
+                finally { _progressToken = null; Session.CurrentItem = 0; }
+                Session.ToolFinished(item, r, sw.Elapsed.TotalSeconds);
                 if (name != "session_status")
                 {
                     var err = r.IsError ? r.Content.OfType<JsonObject>().Select(c => c.Str("text")).FirstOrDefault() : null;

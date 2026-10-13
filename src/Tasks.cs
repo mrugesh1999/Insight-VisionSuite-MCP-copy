@@ -68,8 +68,10 @@ namespace IsvsMcp
                 foreach (var old in All.Values.Where(x => x.Finished && (DateTime.Now - x.Started).TotalHours > 6).Select(x => x.Id).ToList()) All.Remove(old);
             }
             Session.TaskStarted(tool);
+            var item = Session.CurrentItem;
             var th = new Thread(() =>
             {
+                Session.CurrentItem = item;   // notes from the background work go to the tool call's row
                 try { t.Result = work(s => { if (!string.IsNullOrEmpty(s)) { t.Step = s; Session.Touch(); } }); }
                 catch (ToolException ex) { t.Result = ToolResult.Error(ex.Message); }
                 catch (Exception ex)

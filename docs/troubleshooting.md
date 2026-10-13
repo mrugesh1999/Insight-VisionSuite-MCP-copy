@@ -7,13 +7,21 @@ Start with the built-in check, in a chat or in a command prompt:
 
 ## Installing and starting
 
-**Claude doesn't show the In-Sight tools.**
-Quit Claude Desktop completely: right-click the Claude icon in the system tray (next to the clock) and choose Quit.
-Then open it again. Check *Settings > Extensions* (if you installed the `.mcpb`) or *Settings > Developer* (if you
-used `install.cmd`): **insight-vision-suite** should be listed and running.
+**Claude doesn't show the In-Sight tools, or the connector isn't listed.**
+Quit the Claude desktop app completely: right-click the Claude icon in the system tray (next to the clock) and choose
+Quit. Then open it again, open the **Code** tab and start a new session. Type `/mcp`: **insight-vision-suite** should
+be listed and connected. If it isn't, run the setup again (`insight-vision-suite-setup.exe`, or `install.cmd` from the
+zip) and read what it prints. If it says the Claude desktop app was not found, open the app once (it creates its
+settings folder on first start), quit it from the tray and run the setup again.
+
+**The setup warns about the older Claude Desktop extension, or the connector runs twice.**
+Versions 1.0.x installed a Claude Desktop extension (`.mcpb`). The setup now adds the connector to the Claude desktop
+app directly, so remove the extension: in Claude, *Settings > Extensions > In-Sight Vision Suite > Uninstall*. Then
+quit the app from the tray and open it again.
 
 **The installer says "The connector is running".**
-Claude has the program open. Quit Claude Desktop from the tray, close Claude Code, and run `install.cmd` again.
+Claude has the program open. Quit the Claude desktop app from the tray, close any Claude Code terminal, and run the
+setup (or `install.cmd`) again.
 
 **Windows or IT blocks the program, or it "is not allowed to run".**
 Your company's security policy (AppLocker, Windows Defender Application Control, an antivirus) decides what may run.
@@ -24,17 +32,23 @@ signature (sign it with the company certificate) or by its SHA-256 checksum, whi
 Windows doesn't let a normal program drive one that runs as administrator. Start Vision Suite normally (not "Run as
 administrator"), or run both Claude and Vision Suite the same way.
 
-**GitHub is blocked on the company network.**
-Download the files elsewhere, or have a colleague put the `.mcpb` / `.zip` on a company share or in Teams. Check them
-against `SHA256SUMS.txt` from the release. The connector itself never uses the network.
+**The browser or the company network blocks the `.exe` download.**
+Use the [Windows zip](https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip)
+instead. It holds the same program: unzip it and double-click `install.cmd`.
 
-**Windows SmartScreen warns about `isvs-mcp.exe`.**
-The program isn't code-signed. Choose *More info > Run anyway*, or build it yourself from the source (`build.ps1`,
+**GitHub is blocked on the company network.**
+Download the files elsewhere, or have a colleague put the setup file or the zip on a company share or in Teams. Check
+them against `SHA256SUMS.txt` from the release. The connector itself never uses the network.
+
+**"Windows protected your PC" (SmartScreen), or the browser warns about the setup file.**
+The program isn't code-signed. If the browser warns about the download, choose *Keep*. When Windows shows "Windows
+protected your PC", choose *More info > Run anyway*. IT can sign the program with the company certificate and allow
+it for everyone (see the [IT guide](it-deployment.md)). You can also build it yourself from the source (`build.ps1`,
 which uses the C# compiler that ships with Windows).
 
 **The Quick Start panel doesn't appear in the chat.**
-Claude Desktop shows it. Claude Code and some other apps show the same checklist as text, and everything works the
-same way. If Claude Desktop shows only text, update Claude Desktop.
+The Claude desktop app shows it, in the **Code** tab and in chats. Claude Code in a terminal shows the same checklist
+as text, and everything works the same way. If the desktop app shows only text, update the Claude desktop app.
 
 ## Vision Suite and the emulator
 
@@ -109,9 +123,11 @@ buttons in the job report panel.
 
 ## Logs
 
-Claude Desktop writes the connector's log to `mcp-server-insight-vision-suite.log` in its logs folder:
+The connector writes its own log, one file per day, kept for 14 days:
+`%LOCALAPPDATA%\ISVS-MCP\logs\isvs-mcp-YYYYMMDD.log`. Problems Claude recorded with `report_issue` are in
+`%LOCALAPPDATA%\ISVS-MCP\issues.md`.
 
-- standard install: `%APPDATA%\Claude\logs`
-- Microsoft Store install: `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\logs`
+Look there first: the Claude desktop app may not keep a separate log for the connector. Both files are plain text and
+can contain folder and job names, so read them before you share them.
 
-Set the environment variable `ISVS_MCP_DEBUG=1` for extra screenshot diagnostics.
+Set the environment variable `ISVS_MCP_DEBUG=1` for extra screenshot diagnostics in the same log.

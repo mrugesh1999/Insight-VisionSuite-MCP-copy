@@ -14,9 +14,9 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, results, inspection times
    and evidence images.
 
-The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no network service or telemetry. Your AI host (for example, Claude Desktop) controls what conversation and tool content is sent to its model provider.
+The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no network service or telemetry. Your AI host (the Claude desktop app) controls what conversation and tool content is sent to its model provider.
 
-<p align="center"><a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a></p>
+<p align="center"><a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-setup.exe"><img src="docs/images/button-install-claude-code.svg" height="56" alt="Install for Claude Code in the Claude desktop app"></a></p>
 
 <p align="center"><img src="docs/images/quick-start-panel.png" width="560" alt="Quick start panel in the Claude chat"></p>
 
@@ -26,34 +26,35 @@ The connector runs on your Windows PC, and only Vision Suite writes and signs th
 
 - A **Windows 10 or 11** PC with **In-Sight Vision Suite 3.1+** and the **In-Sight 26.2** package: spreadsheet editor
   and emulator.
-- **Claude Desktop** (recommended: the panels appear inside the chat) or **Claude Code**.
+- The **Claude desktop app** for Windows. The connector works best in its **Code** tab, where the Quick Start panel,
+  the image walkthrough and the report appear right in the conversation.
 - Nothing else. The program needs .NET Framework 4.8, which is part of Windows.
 
-## Install (one click)
+## Install
 
-<p align="center">
-  <a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite.mcpb"><img src="docs/images/button-install-desktop.svg" height="48" alt="Install for Claude Desktop"></a>
-</p>
+1. Click **Install for Claude Code** at the top of this page (or
+   [download the setup file](https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-setup.exe)).
+2. Open `insight-vision-suite-setup.exe` and press Enter. It installs the connector for your Windows user, adds it to
+   the Claude desktop app and checks your PC. If the browser or Windows warns about the file, choose **Keep**, then
+   **More info > Run anyway** (IT can sign and allow it for everyone, see below).
+3. Quit the Claude desktop app from the system tray (right-click the Claude icon > **Quit**) and open it again.
 
-- **Claude Desktop:** click **Install for Claude Desktop**, then open the downloaded file. Claude Desktop shows the
-  extension; click **Install**. Done.
-- **Claude Code too:** download the [Windows zip](https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip), unzip, and double-click **`install.cmd`**. It installs the program
-  for your Windows user, adds it to Claude Desktop and Claude Code, and checks your PC. Then quit Claude Desktop from
-  the system tray (right-click the Claude icon > Quit) and open it again.
-
-No administrator rights are needed. The buttons always download the newest version, so updating is the same click. To
-remove it, use Claude Desktop's *Settings > Extensions*, or double-click `uninstall.cmd` from the zip. The buttons need
-you signed in to GitHub with access to this repository; every version is under
+No administrator rights are needed. The button always downloads the newest version, so updating is the same click. To
+remove it, run `"%LOCALAPPDATA%\Programs\insight-vision-suite-mcp\isvs-mcp.exe" --uninstall`. The download needs you
+signed in to GitHub with access to this repository; every version is under
 [Releases](https://github.com/fpresta0607/insight-vision-suite-mcp/releases).
 
-**On a company-managed PC?** Install works without administrator rights. If Windows or IT blocks it, send IT the
+**On a company-managed PC?** Install works without administrator rights. If the `.exe` download is blocked, use the
+[Windows zip](https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-mcp-windows.zip)
+instead (the same program: unzip, double-click `install.cmd`). If Windows or IT blocks the program, send IT the
 one-page [IT guide](docs/it-deployment.md). It covers what the program does and doesn't do, checksums, signing with
 the company certificate, silent install for many PCs, and the Claude organisation settings.
 
 ## First use: type "quick start"
 
-Open a new chat and type **quick start** (or just describe the job you want). The Quick Start panel appears in the
-chat and takes you through four steps, one button each:
+In the Claude desktop app, open the **Code** tab and start a session in your projects folder (for example
+`Documents\Accounts`). Type **quick start** (or just describe the job you want). The Quick Start panel appears in the
+conversation and takes you through three steps, one button each:
 
 1. **Check PC**: In-Sight Vision Suite, the In-Sight 26.2 spreadsheet editor and emulator, what is running, and the
    Edge AI USB licence key.
@@ -62,10 +63,15 @@ chat and takes you through four steps, one button each:
    images. Nothing from last time is picked for you.
 3. **Prepare**: one click opens Vision Suite, starts (or switches) the emulator, connects the editor and loads an
    image. Leave Vision Suite untouched while it works.
-4. **Ready**: a recap of the setup and a live view of what Claude is doing in the chat. **Start in chat** hands over.
 
-Claude waits for the panel instead of asking the same questions in the chat. In Claude Code the same checklist appears
-as text; ask Claude to "get everything ready".
+Then the panel turns into a **live dashboard** for the rest of the session: Claude's steps stream in as it works (a
+check draws itself when a step finishes; the running step shows what it is doing and for how long), next to the
+latest run's OK/NG counts and inspection times and your setup. **Start in chat** hands over.
+
+Claude waits for the panel instead of asking the same questions in the chat. **Use Quick Start for a fresh session or
+a new project only.** Within a project you don't go back through it: tell Claude what to change (*"switch to the
+IS3805"*, *"use the other image folder"*, *"load image 12"*) and it does it from the chat. When you move on to another
+customer or project, Claude suggests Quick Start (or a fresh session) so the PC and the new project are set up cleanly.
 
 ## Building a job, step by step
 

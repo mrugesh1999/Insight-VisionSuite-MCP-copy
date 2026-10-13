@@ -13,9 +13,10 @@ labels: bug
 
 **Versions**
 - Connector version (`isvs-mcp.exe --version`):
-- Claude Desktop or Claude Code (and its version):
+- Claude desktop app: Code tab or chat (and the app's version):
 - Vision Suite / In-Sight version:
 
 **Screenshots or log**
-<!-- Claude Desktop log: mcp-server-insight-vision-suite.log in %APPDATA%\Claude\logs.
+<!-- Connector log: %LOCALAPPDATA%\ISVS-MCP\logs\isvs-mcp-YYYYMMDD.log (one file per day), and
+     %LOCALAPPDATA%\ISVS-MCP\issues.md if Claude recorded the problem. Remove folder or job names you can't share.
      Please do NOT attach customer images or jobs - describe them, or reproduce it with the demo. -->

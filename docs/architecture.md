@@ -2,11 +2,11 @@
 
 The connector is one Windows program, `isvs-mcp.exe`, written in C# 5 for .NET Framework 4.8 and compiled with the
 `csc.exe` that ships with Windows (`build.ps1`). There are no NuGet packages, no installer framework and no network
-access. Claude Desktop or Claude Code starts it and talks to it over stdin/stdout using the
-[Model Context Protocol](https://modelcontextprotocol.io).
+access. The Claude desktop app (its Code tab and chats) or Claude Code in a terminal starts it and talks to it over
+stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io).
 
 ```
- Claude (Desktop / Code)
+ Claude desktop app (Code tab, chats) / Claude Code in a terminal
       |  MCP over stdio (JSON-RPC)             in-chat panels (MCP Apps): ui/quick-start.html, ui/job-report.html
       v
  McpServer.cs  ----------------------------  tools/list, tools/call, resources (guides + panels), prompts, progress
@@ -83,7 +83,8 @@ panels:
 |---|---|
 | `isvs-mcp.exe --selftest` | Decodes and re-encodes every job in the workspace; the bytes must round-trip exactly. |
 | `isvs-mcp.exe --doctor` | The quick-start checklist. |
-| `isvs-mcp.exe --install [--no-register] [--no-check]` / `--uninstall` | Per-user install / removal (what `install.cmd` and `uninstall.cmd` run). |
+| `isvs-mcp.exe --install [--no-register] [--no-check] [--claude-code-cli]` / `--uninstall` | Per-user install / removal (what `install.cmd` and `uninstall.cmd` run). Adds it to the Claude desktop app; `--claude-code-cli` also to Claude Code in a terminal. |
+| `isvs-mcp.exe --setup` | Asks, then installs. A double-click on `insight-vision-suite-setup.exe` (no arguments, a console window instead of Claude's pipes) does the same. |
 | `isvs-mcp.exe --call <tool> <json or @file>` | Runs one tool from the command line and waits for long work. `ISVS_MCP_SAVE_IMAGES=<dir>` saves returned images. |
 | `isvs-mcp.exe --vs status / capture / menu / title / open / newjob / saveas / dialog / profile` | UI Automation diagnostics. |
 | `examples/demo-ring-check` | An end-to-end test: build it from scratch, run its four images, check the report. See its README. |

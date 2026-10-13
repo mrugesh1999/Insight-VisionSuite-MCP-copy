@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="344" height="56" viewBox="0 0 344 56" role="img" aria-label="Install for Claude Code, in the Claude desktop app for Windows">
+  <title>Install for Claude Code (Claude desktop app, Windows)</title>
+  <rect x="1" y="1" width="342" height="54" fill="#000000" stroke="#FFF200" stroke-width="2"/>
+  <rect x="1" y="1" width="54" height="54" fill="#FFF200"/>
+  <g fill="none" stroke="#000000" stroke-width="3.2" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M28 14v19"/>
+    <path d="M20 26l8 8 8-8"/>
+    <path d="M18 37v5h20v-5"/>
+  </g>
+  <text x="71" y="28" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900" font-size="16.5"
+        fill="#FFF200" textLength="236" lengthAdjust="spacingAndGlyphs">Install for Claude Code</text>
+  <text x="71" y="44" font-family="Arial, Helvetica, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF"
+        textLength="236" lengthAdjust="spacing">CLAUDE DESKTOP APP · CODE TAB · WINDOWS</text>
+</svg>

@@ -11,8 +11,10 @@ namespace IsvsMcp
 {
     /// <summary>
     /// Per-user install, built into the program so it needs no administrator rights, no PowerShell and no installer
-    /// framework: copies itself to %LOCALAPPDATA%\Programs\insight-vision-suite-mcp, adds itself to Claude Desktop
-    /// (claude_desktop_config.json, with a backup) and Claude Code (claude mcp add --scope user), then checks the PC.
+    /// framework: copies itself to %LOCALAPPDATA%\Programs\insight-vision-suite-mcp, adds itself to the Claude desktop
+    /// app (claude_desktop_config.json, with a backup), which loads it into Code-tab sessions and chats, then checks the
+    /// PC. Claude Code in a terminal (claude mcp add --scope user) is added on request (--claude-code-cli), or instead when
+    /// the desktop app is not installed. Double-clicking the downloaded setup file runs <see cref="Setup"/>.
     /// </summary>
     public static class Installer
     {
@@ -35,9 +37,59 @@ namespace IsvsMcp
             if (File.Exists(path)) DeleteFile(path + ":Zone.Identifier");
         }
 
+        /// <summary>The same settings build.ps1 writes next to the program: long paths (OneDrive project folders get deep).
+        /// The setup download is the program alone, so the installer writes them when there is no file to copy.</summary>
+        private const string AppConfig =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+            "<configuration>\r\n" +
+            "  <startup>\r\n" +
+            "    <supportedRuntime version=\"v4.0\" sku=\".NETFramework,Version=v4.6.2\" />\r\n" +
+            "  </startup>\r\n" +
+            "  <runtime>\r\n" +
+            "    <AppContextSwitchOverrides value=\"Switch.System.IO.UseLegacyPathHandling=false;Switch.System.IO.BlockLongPaths=false\" />\r\n" +
+            "  </runtime>\r\n" +
+            "</configuration>\r\n";
+
+        /// <summary>
+        /// What a double-click on the downloaded setup file does (a console window instead of Claude's pipes): says what
+        /// will happen, waits for Enter, installs, and keeps the window open until the result has been read.
+        /// </summary>
+        public static int Setup()
+        {
+            try { Console.Title = "In-Sight Vision Suite connector for Claude"; } catch (Exception) { }
+            Console.WriteLine("In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion);
+            Console.WriteLine();
+            Console.WriteLine("This adds the connector to Claude Code in the Claude desktop app, for " + Environment.UserName + " only.");
+            Console.WriteLine("No administrator rights are needed. The program goes to " + TargetDir + ".");
+            var installed = InstalledVersion();
+            if (installed != null)
+                Console.WriteLine(installed == Toolbox.ServerVersion ? "Version " + installed + " is already installed: this repairs it."
+                                                                     : "Version " + installed + " is installed: this updates it to " + Toolbox.ServerVersion + ".");
+            Console.WriteLine();
+            Console.Write("Press Enter to install, or close this window to cancel. ");
+            if (Console.ReadLine() == null) return 1;   // no one to ask
+            Console.WriteLine();
+            int code;
+            try { code = Install(new string[0]); }
+            catch (Exception ex) { Console.WriteLine("The install stopped: " + ex.Message); code = 1; }
+            Console.WriteLine();
+            Console.Write("Press Enter to close this window. ");
+            Console.ReadLine();
+            return code;
+        }
+
+        /// <summary>Version of the installed copy, or null when there is none (or it does not answer).</summary>
+        private static string InstalledVersion()
+        {
+            if (!File.Exists(TargetExe)) return null;
+            string output;
+            return Run(TargetExe, "--version", "quiet", out output) == 0 && output.Trim().Length > 0 ? output.Trim() : null;
+        }
+
         public static int Install(string[] args)
         {
             bool register = !args.Contains("--no-register");
+            bool cli = args.Contains("--claude-code-cli");
             var self = Assembly.GetExecutingAssembly().Location;
             Console.WriteLine("In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion + " - installing for " + Environment.UserName + " (no administrator rights needed)");
             Directory.CreateDirectory(TargetDir);
@@ -58,11 +110,12 @@ namespace IsvsMcp
                         restartNeeded = true;
                     }
                     if (File.Exists(self + ".config")) File.Copy(self + ".config", TargetExe + ".config", true);
+                    else File.WriteAllText(TargetExe + ".config", AppConfig, new UTF8Encoding(false));
                 }
                 catch (IOException)
                 {
-                    Console.WriteLine("The connector is running (Claude has it open). Quit Claude Desktop from the system tray (right-click the Claude icon > Quit),");
-                    Console.WriteLine("close Claude Code, and run the installer again.");
+                    Console.WriteLine("The connector is running (Claude has it open). Quit the Claude desktop app from the system tray");
+                    Console.WriteLine("(right-click the Claude icon > Quit), close any Claude Code terminal, and run the setup again.");
                     return 1;
                 }
                 catch (UnauthorizedAccessException ex)
@@ -74,13 +127,16 @@ namespace IsvsMcp
             }
             Unblock(TargetExe);
             Unblock(TargetExe + ".config");
-            Console.WriteLine("Installed: " + TargetExe + (restartNeeded ? "  (Claude had the old version open: it keeps running until Claude Desktop restarts)" : ""));
+            Console.WriteLine("Installed: " + TargetExe + (restartNeeded ? "  (Claude has the old version open until the Claude desktop app restarts)" : ""));
 
+            bool desktop = false, terminal = false;
             if (register)
             {
                 Console.WriteLine();
-                RegisterDesktop(TargetExe, true);
-                RegisterClaudeCode(TargetExe, true);
+                desktop = RegisterDesktop(TargetExe, true);
+                // the Code tab takes the desktop app's entry; a terminal entry is only for people who use the 'claude' command
+                if (cli || !desktop) terminal = RegisterClaudeCode(TargetExe, true);
+                WarnOldExtension();
             }
             else Console.WriteLine("Claude registration skipped (--no-register).");
 
@@ -88,11 +144,55 @@ namespace IsvsMcp
             {
                 Console.WriteLine();
                 Console.WriteLine("Checking this PC:");
-                Run(TargetExe, "--doctor", null);
+                Doctor(TargetExe);
             }
             Console.WriteLine();
-            Console.WriteLine("Done. Next: quit Claude Desktop from the system tray and open it again, start a new chat and type:  quick start");
+            if (desktop || !register)
+            {
+                Console.WriteLine("Done. Next:");
+                Console.WriteLine("  1. Quit the Claude desktop app: right-click the Claude icon in the system tray (next to the clock) > Quit.");
+                Console.WriteLine("     Then open it again.");
+                Console.WriteLine("  2. Open the Code tab and start a session in your projects folder (for example Documents\\Accounts).");
+                Console.WriteLine("  3. Type:  quick start");
+            }
+            else
+            {
+                Console.WriteLine("Almost done: install the Claude desktop app from https://claude.ai/download, open it once,");
+                Console.WriteLine("then run this setup again. Claude Code works best in the desktop app's Code tab.");
+                if (terminal) Console.WriteLine("Meanwhile Claude Code in a terminal has it: run 'claude' in your projects folder and type:  quick start");
+            }
             return 0;
+        }
+
+        /// <summary>The PC check, as the checklist lines a person reads (the rest of quick_start's text is for Claude).</summary>
+        private static void Doctor(string exe)
+        {
+            string output;
+            Run(exe, "--doctor", "quiet", out output);
+            var lines = output.Replace("\r", "").Split('\n')
+                .Where(l => l.StartsWith("[OK]") || l.StartsWith("[WARN]") || l.StartsWith("[FAIL]") || l.StartsWith("[TODO]") || l.StartsWith("[INFO]"))
+                .ToList();
+            if (lines.Count == 0) { Console.WriteLine("  (no answer from the check; Quick Start in Claude checks the PC again)"); return; }
+            foreach (var l in lines) Console.WriteLine("  " + l);
+        }
+
+        /// <summary>The Claude Desktop extension (.mcpb) of versions up to 1.0.1 starts the same connector a second time in
+        /// chats; the desktop app's own entry replaces it.</summary>
+        private static void WarnOldExtension()
+        {
+            foreach (var config in ClaudeDesktopConfigPaths())
+            {
+                try
+                {
+                    var ext = Path.Combine(Path.GetDirectoryName(config), "Claude Extensions");
+                    if (!Directory.Exists(ext)) continue;
+                    if (!Directory.GetDirectories(ext).Any(d => Path.GetFileName(d).IndexOf("insight-vision-suite", StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                    Console.WriteLine("Note: the older Claude Desktop extension of this connector is also installed. Remove it so Claude does not");
+                    Console.WriteLine("      start the connector twice: Claude > Settings > Extensions > In-Sight Vision Suite > Uninstall.");
+                    return;
+                }
+                catch (Exception) { }
+            }
         }
 
         public static int Uninstall()
@@ -116,13 +216,14 @@ namespace IsvsMcp
                 }
             }
             Console.WriteLine("Your jobs, designs, reports and settings (%APPDATA%\\ISVS-MCP\\config.json) were not touched.");
-            Console.WriteLine("If you installed the Claude Desktop extension (.mcpb), remove it in Claude Desktop: Settings > Extensions.");
+            Console.WriteLine("If you also installed the older Claude Desktop extension (.mcpb), remove it in Claude: Settings > Extensions.");
             return 0;
         }
 
-        // ------------------------------------------------------------------ Claude Desktop
+        // ------------------------------------------------------------------ Claude desktop app (Code tab and chats)
 
-        /// <summary>claude_desktop_config.json of the standard and the Microsoft Store builds of Claude Desktop.</summary>
+        /// <summary>claude_desktop_config.json of the standard and the Microsoft Store builds of the Claude desktop app. Its
+        /// Code tab loads the servers listed there into every local session.</summary>
         public static List<string> ClaudeDesktopConfigPaths()
         {
             var list = new List<string>();
@@ -140,14 +241,15 @@ namespace IsvsMcp
             return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        public static void RegisterDesktop(string exe, bool add)
+        /// <summary>Adds (or removes) the connector in the Claude desktop app's configuration; false when the app is not
+        /// installed (its folder appears when it first runs).</summary>
+        public static bool RegisterDesktop(string exe, bool add)
         {
-            // only Claude Desktop installs that exist (their folder is created when Claude Desktop first runs)
             var paths = ClaudeDesktopConfigPaths().Where(p => Directory.Exists(Path.GetDirectoryName(p))).ToList();
             if (paths.Count == 0)
             {
-                Console.WriteLine("Claude Desktop: not found (install it and start it once, then run this again) - skipped.");
-                return;
+                if (add) Console.WriteLine("Claude desktop app: not found on this PC - skipped.");
+                return false;
             }
             foreach (var path in paths)
             {
@@ -160,14 +262,14 @@ namespace IsvsMcp
                     if (text.Trim().Length > 0)
                     {
                         root = Json.Parse(text) as JsonObject;
-                        if (root == null) { Console.WriteLine("Claude Desktop: skipped " + path + " (not a JSON object)."); continue; }
+                        if (root == null) { Console.WriteLine("Claude desktop app: skipped " + path + " (not a JSON object)."); continue; }
                     }
                 }
                 var servers = root.Obj("mcpServers");
                 var current = servers == null ? null : servers.Obj(ServerName);
                 if (add && current != null && string.Equals(current.Str("command"), exe, StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.WriteLine("Claude Desktop: already set up (" + path + ").");
+                    Console.WriteLine("Claude desktop app: already set up (" + path + ").");
                     continue;
                 }
                 if (!add && current == null) continue;
@@ -176,8 +278,9 @@ namespace IsvsMcp
                 if (add) servers[ServerName] = Json.Obj("command", exe, "args", new List<object>());
                 else servers.Remove(ServerName);
                 File.WriteAllText(path, Json.Write(root, true), new UTF8Encoding(false));
-                Console.WriteLine("Claude Desktop: " + (add ? "added" : "removed") + " '" + ServerName + "' (" + path + ", backup kept).");
+                Console.WriteLine("Claude desktop app: " + (add ? "added" : "removed") + " '" + ServerName + "' (" + path + ", backup kept).");
             }
+            return true;
         }
 
         private static void Backup(string path)
@@ -187,7 +290,7 @@ namespace IsvsMcp
             File.Copy(path, b);
         }
 
-        // ------------------------------------------------------------------ Claude Code
+        // ------------------------------------------------------------------ Claude Code in a terminal
 
         private static string FindOnPath(params string[] names)
         {
@@ -202,20 +305,27 @@ namespace IsvsMcp
             return null;
         }
 
-        public static void RegisterClaudeCode(string exe, bool add)
+        public static bool RegisterClaudeCode(string exe, bool add)
         {
             var claude = FindOnPath("claude.exe", "claude.cmd");
-            if (claude == null) { Console.WriteLine("Claude Code: the 'claude' command is not installed - skipped (Claude Desktop is enough)."); return; }
-            Run("cmd.exe", "/c \"\"" + claude + "\" mcp remove --scope user " + ServerName + "\"", "quiet");
-            if (!add) { Console.WriteLine("Claude Code: removed '" + ServerName + "' (if it was set up)."); return; }
-            var code = Run("cmd.exe", "/c \"\"" + claude + "\" mcp add --scope user " + ServerName + " -- \"" + exe + "\"\"", null);
-            Console.WriteLine(code == 0 ? "Claude Code: added '" + ServerName + "' for all your projects."
-                                        : "Claude Code: could not add it automatically. Run:  claude mcp add --scope user " + ServerName + " -- \"" + exe + "\"");
+            if (claude == null)
+            {
+                if (add) Console.WriteLine("Claude Code (terminal): the 'claude' command is not installed - skipped.");
+                return false;
+            }
+            string ignored;
+            Run("cmd.exe", "/c \"\"" + claude + "\" mcp remove --scope user " + ServerName + "\"", "quiet", out ignored);
+            if (!add) { Console.WriteLine("Claude Code (terminal): removed '" + ServerName + "' (if it was set up)."); return true; }
+            var code = Run("cmd.exe", "/c \"\"" + claude + "\" mcp add --scope user " + ServerName + " -- \"" + exe + "\"\"", null, out ignored);
+            Console.WriteLine(code == 0 ? "Claude Code (terminal): added '" + ServerName + "' for all your projects."
+                                        : "Claude Code (terminal): could not add it automatically. Run:  claude mcp add --scope user " + ServerName + " -- \"" + exe + "\"");
+            return code == 0;
         }
 
         /// <summary>Runs a program, echoing its output (unless quiet), and returns its exit code.</summary>
-        private static int Run(string file, string arguments, string quiet)
+        private static int Run(string file, string arguments, string quiet, out string output)
         {
+            output = "";
             var psi = new ProcessStartInfo(file, arguments)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -227,7 +337,7 @@ namespace IsvsMcp
                 using (var p = Process.Start(psi))
                 {
                     var err = p.StandardError.ReadToEndAsync();
-                    var output = p.StandardOutput.ReadToEnd();
+                    output = p.StandardOutput.ReadToEnd();
                     p.WaitForExit(180000);
                     if (quiet == null)
                     {

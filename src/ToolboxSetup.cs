@@ -29,12 +29,14 @@ namespace IsvsMcp
                 ReadOnly = false,
                 Meta = UiMeta(QuickStartUi),
                 Description =
-                    "START HERE, once per conversation. In Claude Desktop it opens the Quick Start panel in the chat, where the user checks this PC (In-Sight " +
+                    "START HERE, for a fresh session or a new project only. In the Claude desktop app it opens the Quick Start panel in the chat, where the user checks this PC (In-Sight " +
                     "Vision Suite and the In-Sight 26.2 editor and emulator), picks the camera model, the project folder, new or existing job and the test " +
                     "images, and prepares Vision Suite with one button. While the panel is open the user answers there: do NOT ask for the camera, folder, job, " +
                     "images or setup in the chat, do not open choose_path and do not call workspace_setup yourself - reply with one short sentence pointing to " +
                     "the panel and end your turn; the panel sends a message when the user is done. Pass project_folder / emulator_model only when the user " +
-                    "already named them. Hosts without panels get the checks as text: then use workspace_setup. Call it again only if the user asks.",
+                    "already named them. When setup is done the panel turns into a live dashboard of your work. Changes within the same project go through " +
+                    "workspace_setup, never a new quick_start; when the user starts a NEW project, recommend Quick Start (or a fresh session) and call it when " +
+                    "they agree. Hosts without panels get the checks as text: then use workspace_setup.",
                 InputSchema = S.Object(S.Props(
                     "emulator_model", S.Str("Camera model the user named, e.g. IS3905M. Leave out otherwise: the user picks it in the panel."),
                     "project_folder", S.Str("Project folder the user named (job + test images). Leave out otherwise: the user picks it in the panel."),
@@ -71,7 +73,7 @@ namespace IsvsMcp
                 Name = "session_status",
                 Title = "Session status (panel)",
                 Meta = AppOnly(),
-                Description = "Live state for the in-chat Quick Start panel: choices, what is running, Claude's current Vision Suite operation and recent events. Not for the model: use workspace_setup.",
+                Description = "Live state for the in-chat Quick Start panel and its dashboard: choices, what is running, and the stream of Claude's steps in this session. Not for the model: use workspace_setup.",
                 InputSchema = S.Object(S.Props("since", S.Int("The revision the panel already shows (the answer is short when nothing changed)."))),
                 Handler = SessionStatus
             });
@@ -615,7 +617,9 @@ namespace IsvsMcp
             o["latestPanel"] = Session.LatestPanel;
             o["started"] = Session.Started;
             o["activity"] = Session.Activity();
-            o["events"] = Session.Recent(full ? 10 : 6);
+            o["items"] = Session.Recent(full ? 40 : 12);
+            o["busy"] = Session.Busy();
+            o["elapsed"] = Session.Elapsed();
             o["lastRun"] = Session.LastRun;
             if (full)
             {

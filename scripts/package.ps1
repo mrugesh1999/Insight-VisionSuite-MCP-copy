@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-  Builds the release files into .\dist. The names never change (the version is in the release tag and the manifest),
-  so the README's install buttons - releases/latest/download/<name> - always get the newest:
-    insight-vision-suite.mcpb             Claude Desktop extension - double-click to install
-    insight-vision-suite-mcp-windows.zip  program + install.cmd / uninstall.cmd (Claude Desktop and Claude Code), docs
+  Builds the release files into .\dist. The names never change (the version is in the release tag), so the README's
+  install button - releases/latest/download/insight-vision-suite-setup.exe - always gets the newest:
+    insight-vision-suite-setup.exe        the program itself: double-click installs it for Claude Code in the Claude
+                                          desktop app (same as isvs-mcp.exe --setup)
+    insight-vision-suite-mcp-windows.zip  the same program + install.cmd / uninstall.cmd and the docs, for PCs that
+                                          block .exe downloads and for IT
     SHA256SUMS.txt                        checksums, for IT to verify the downloads
 
 .PARAMETER SignWith
@@ -34,7 +36,7 @@ if ($SignWith) {
     Write-Host "Signed isvs-mcp.exe ($($cert.Subject))"
 }
 
-foreach ($old in 'insight-vision-suite.mcpb', 'insight-vision-suite-mcp-windows.zip', 'SHA256SUMS.txt') { Remove-Item (Join-Path $dist $old) -Force -ErrorAction SilentlyContinue }
+foreach ($old in 'insight-vision-suite-setup.exe', 'insight-vision-suite.mcpb', 'insight-vision-suite-mcp-windows.zip', 'SHA256SUMS.txt') { Remove-Item (Join-Path $dist $old) -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
@@ -49,20 +51,13 @@ function New-Zip($path, $entries) {
     Write-Host "Wrote $path ($([math]::Round((Get-Item $path).Length / 1KB)) KB)"
 }
 
-# Claude Desktop extension (.mcpb = zip with manifest.json at the root)
-$manifest = Get-Content (Join-Path $repo 'packaging\manifest.json') -Raw | ConvertFrom-Json
-$manifest.version = $version
-$manifestFile = Join-Path $env:TEMP 'isvs-mcp-manifest.json'
-# UTF-8 without a byte-order mark: Claude Desktop reads the manifest as plain JSON
-[IO.File]::WriteAllText($manifestFile, ($manifest | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
-New-Zip (Join-Path $dist 'insight-vision-suite.mcpb') ([ordered]@{
-    'manifest.json'              = $manifestFile
-    'icon.png'                   = (Join-Path $repo 'packaging\icon.png')
-    'server/isvs-mcp.exe'        = $exe
-    'server/isvs-mcp.exe.config' = "$exe.config"
-})
+# the install button's download: the program alone. Double-clicked it asks, installs itself (writing its .config) and
+# adds itself to the Claude desktop app, whose Code tab loads it. (The Claude Desktop extension, .mcpb, is no longer
+# built: extensions do not load in the Code tab, and a second copy would run the connector twice in chats.)
+Copy-Item $exe (Join-Path $dist 'insight-vision-suite-setup.exe')
+Write-Host "Wrote $(Join-Path $dist 'insight-vision-suite-setup.exe') ($([math]::Round((Get-Item $exe).Length / 1KB)) KB)"
 
-# program + one-click installer for Claude Desktop and Claude Code
+# the same program + install.cmd / uninstall.cmd and the docs, for PCs that block .exe downloads and for IT
 $files = [ordered]@{
     'isvs-mcp.exe'        = $exe
     'isvs-mcp.exe.config' = "$exe.config"
@@ -73,9 +68,9 @@ $files = [ordered]@{
 Get-ChildItem (Join-Path $repo 'docs') -Filter *.md | ForEach-Object { $files["docs/$($_.Name)"] = $_.FullName }
 New-Zip (Join-Path $dist 'insight-vision-suite-mcp-windows.zip') $files
 
-# checksums for IT (also covers the program inside both packages)
+# checksums for IT (the setup file is the program itself; isvs-mcp.exe is the copy inside the zip)
 $lines = @()
-foreach ($f in @((Join-Path $dist 'insight-vision-suite.mcpb'), (Join-Path $dist 'insight-vision-suite-mcp-windows.zip'), $exe)) {
+foreach ($f in @((Join-Path $dist 'insight-vision-suite-setup.exe'), (Join-Path $dist 'insight-vision-suite-mcp-windows.zip'), $exe)) {
     $lines += ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + '  ' + (Split-Path $f -Leaf))
 }
 [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))

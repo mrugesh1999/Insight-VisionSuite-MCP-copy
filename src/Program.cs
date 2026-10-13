@@ -18,10 +18,13 @@ namespace IsvsMcp
             try { SetProcessDPIAware(); } catch (Exception) { }
             try
             {
+                // a double-click opens a console window (Claude starts the program with pipes): install it
+                if (args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected) return Installer.Setup();
                 if (args.Length == 0 || args[0] == "--stdio") return RunServer();
                 switch (args[0])
                 {
                     case "--selftest": return SelfTest(args.Skip(1).ToArray());
+                    case "--setup": return Installer.Setup();
                     case "--install": return Installer.Install(args.Skip(1).ToArray());
                     case "--uninstall": return Installer.Uninstall();
                     case "--register-claude-desktop": Installer.RegisterDesktop(Assembly.GetExecutingAssembly().Location, true); return 0;
@@ -40,11 +43,14 @@ namespace IsvsMcp
                     default:
                         Console.Error.WriteLine(
                             "In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion + "\n" +
-                            "  (no arguments)               run as an MCP server over stdio (what Claude starts)\n" +
-                            "  --install [--no-register]    install for this Windows user (no admin) and add it to Claude Desktop and Claude Code\n" +
+                            "  (no arguments)               run as an MCP server over stdio (what Claude starts); double-clicked: --setup\n" +
+                            "  --setup                      ask, then install (what a double-click on the downloaded file does)\n" +
+                            "  --install [--no-register] [--no-check] [--claude-code-cli]\n" +
+                            "                               install for this Windows user (no admin) and add it to the Claude desktop app\n" +
+                            "                               (its Code tab and chats); --claude-code-cli also adds Claude Code in a terminal\n" +
                             "  --uninstall                  remove it from Claude and delete the installed copy (your files stay)\n" +
                             "  --doctor                     check this PC: Vision Suite, In-Sight 26.2, emulator, folders\n" +
-                            "  --register-claude-desktop    add this exe to Claude Desktop (claude_desktop_config.json)\n" +
+                            "  --register-claude-desktop    add this exe to the Claude desktop app (claude_desktop_config.json)\n" +
                             "  --unregister-claude-desktop  remove it again\n" +
                             "  --init-config [folder...]    write the config file (workspace folders)\n" +
                             "  --env                        show detected Cognex software and workspace folders\n" +

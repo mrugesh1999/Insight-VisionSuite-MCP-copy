@@ -2,11 +2,30 @@
 
 ## 1.1.0 – 2026-10-13
 
+### Install
+- **One button: Install for Claude Code.** It downloads `insight-vision-suite-setup.exe`, the program itself.
+  Double-click it and press Enter: it installs for your Windows user and adds itself to the Claude desktop app, which
+  loads it into Code-tab sessions and chats. The zip with `install.cmd` stays for PCs that block `.exe` downloads.
+- **The Claude Desktop extension (`.mcpb`) is no longer published.** Extensions are not documented to load in the
+  desktop app's Code tab, and a second copy would run the connector twice. The setup warns when the old extension is
+  still installed.
+- **Claude Code in a terminal** (`claude mcp add --scope user`) is added only with `--claude-code-cli`, or when the
+  Claude desktop app is not installed.
+- The setup writes `isvs-mcp.exe.config` itself when it was downloaded on its own, prints a short PC checklist and ends
+  with the next steps (quit the app from the tray, open the Code tab, type *quick start*).
+
 ### Quick Start, in step with the chat
-- **Four-step panel** in the Cognex design system: Check PC, Choose, Prepare, Ready. It always starts at step 1 and
-  never preselects last time's project or camera (they are one-click suggestions). Folders are picked inside the panel.
-- **Ready page with live activity**: what Claude is doing right now (step and seconds), the latest run and a short
-  timeline. The panel moves to Ready by itself when Claude starts building, and an older panel shrinks to one line.
+- **Three-step panel** in the Cognex design system: Check PC, Choose, Prepare. It always starts at step 1 and never
+  preselects last time's project or camera (they are one-click suggestions). Folders are picked inside the panel.
+- **Then a live dashboard instead of a wizard**: every tool call Claude makes streams in as a row (label, what it is
+  about, time); a long Vision Suite operation stays live with its current step and a running clock, and its result
+  ("Built ... (412 cells)", "11 PASS, 1 FAIL") lands on its row. Counts come from the rows, finished rows step back, the
+  check draws itself, and when Claude is idle the stream folds to the newest four rows. Beside it: the latest run's
+  OK/NG counts and times, and the setup. Plain HTML/CSS, no framework; it polls a tiny local call, fast only while
+  something runs. The panel switches to the dashboard by itself when Claude starts building, and an older panel
+  shrinks to one line.
+- **Quick Start is for a fresh session or a new project.** Within a project Claude changes the camera, job or images
+  from the chat (`workspace_setup`) and never reopens the panel; for a new project it recommends Quick Start.
 - **Claude no longer asks in the chat** what the panel asks (`quick_start` opens the panel once; `workspace_setup` does
   the steps without a panel). The panel also tells Claude its state (`ui/update-model-context`).
 - **No wasted space**: every panel reports its exact content height. The Details log is gone.

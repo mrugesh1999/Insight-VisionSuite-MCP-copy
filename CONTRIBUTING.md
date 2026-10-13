@@ -31,8 +31,8 @@ ideas.
    - it renders the demo sheet
    - it packages the release files
 
-   Download them from the run's *Artifacts* to try your change: the `.mcpb`, the `.zip`, and a picture of the sheet
-   in `checks`.
+   Download them from the run's *Artifacts* to try your change: the setup `.exe`, the `.zip`, and a picture of the
+   sheet in `checks`.
 6. The maintainer (see `.github/CODEOWNERS`) reviews and merges. Releases are made from `main` (see the bottom of this
    page).
 
@@ -48,8 +48,8 @@ No Visual Studio, SDK or package manager is needed. Keep it that way: no NuGet p
 .NET Framework 4.8. The compiler is C# 5, so there's no string interpolation (`$"..."`), `?.`, `nameof` or
 expression-bodied members.
 
-If the build says the exe is in use, Claude is running it: quit Claude Desktop from the tray, or build elsewhere with
-`.\build.ps1 -OutDir <folder>`.
+If the build says the exe is in use, Claude is running it: quit the Claude desktop app from the tray, or build
+elsewhere with `.\build.ps1 -OutDir <folder>`.
 
 ## Try your change
 
@@ -65,10 +65,12 @@ If the build says the exe is in use, Claude is running it: quit Claude Desktop f
    images it returns.
 3. **End to end**: build and run the demo (`examples/demo-ring-check`) and check the job report. Use a scratch project
    folder, never a customer's job.
-4. **In Claude Desktop**:
-   1. Run `install.cmd`.
-   2. Restart Claude Desktop.
-   3. Type *quick start*.
+4. **In the Claude desktop app's Code tab**:
+   1. Run `install.cmd` from the source folder (it builds the program first), or `bin\isvs-mcp.exe --install` after
+      `.\build.ps1`.
+   2. Quit the Claude desktop app from the tray (right-click the Claude icon > Quit) and open it again.
+   3. Open the **Code** tab, start a session in a scratch project folder and type *quick start*. `/mcp` shows whether
+      the connector is connected.
 
    For quick UI iterations, open `ui/quick-start.html` in a browser; it shows sample data.
 
@@ -114,15 +116,17 @@ See [docs/architecture.md](docs/architecture.md). In short:
 
 1. Bump `ServerVersion` in `src/Toolbox.cs`.
 2. Update `CHANGELOG.md`.
-3. Run `scripts\package.ps1`. Add `-SignWith <thumbprint>` to sign the program with a code-signing certificate. It
-   writes three files to `dist`:
-   - `insight-vision-suite.mcpb` (Claude Desktop extension)
-   - `insight-vision-suite-mcp-windows.zip` (program + `install.cmd`)
+3. Run `scripts\package.ps1`. Add `-SignWith <thumbprint>` to sign the program with a code-signing certificate before
+   it is packaged. It writes three files to `dist`:
+   - `insight-vision-suite-setup.exe` (the program itself; double-clicked, it asks and then installs)
+   - `insight-vision-suite-mcp-windows.zip` (the same program + `install.cmd` / `uninstall.cmd` and the docs, for PCs
+     that block `.exe` downloads and for IT)
    - `SHA256SUMS.txt`
 
-   The names never change: the README's install buttons link to `releases/latest/download/<name>`.
+   The names never change: the README's install button links to
+   `releases/latest/download/insight-vision-suite-setup.exe`. The Claude Desktop extension (`.mcpb`) is no longer built.
 4. Create a GitHub release and attach the three files:
 
    ```
-   gh release create v<version> dist\insight-vision-suite.mcpb dist\insight-vision-suite-mcp-windows.zip dist\SHA256SUMS.txt --title "v<version>" --notes-file <notes>
+   gh release create v<version> dist\insight-vision-suite-setup.exe dist\insight-vision-suite-mcp-windows.zip dist\SHA256SUMS.txt --title "v<version>" --notes-file <notes>
    ```

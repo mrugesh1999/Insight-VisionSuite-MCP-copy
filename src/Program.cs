@@ -56,6 +56,7 @@ namespace IsvsMcp
                             "  --env                        show detected Cognex software and workspace folders\n" +
                             "  --call <tool> <json|@file>   run one tool from the command line (testing)\n" +
                             "  --selftest [paths]           decode/re-encode every job found (format regression test)\n" +
+                            "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
                             "  --vs <command>               Vision Suite automation diagnostics (status, capture, menu, title, open, newjob, saveas, dialog, profile)\n" +
                             "  --version");
                         return 2;
@@ -83,7 +84,7 @@ namespace IsvsMcp
             Guides.Register(server, tb);
             Log.Write("ready: " + Toolbox.ServerVersion + ", " + server.Tools.Count + " tools, roots: " + string.Join("; ", tb.Cfg.Roots.Select(r => r.Path).ToArray()) +
                       ", In-Sight editor: " + (tb.Install.ActiveEditor == null ? "none" : tb.Install.ActiveEditor.Version));
-            Reference.StartIndex(tb.Cfg);   // index the user's manuals in the background (cached: quick after the first time)
+            Reference.StartIndex(tb.Cfg, tb.Install);   // index the In-Sight manuals and the user's documents in the background (cached: quick after the first time)
             server.Run();
             return 0;
         }

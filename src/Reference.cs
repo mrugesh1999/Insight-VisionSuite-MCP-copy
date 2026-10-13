@@ -577,7 +577,7 @@ namespace IsvsMcp
                             switch (x.LocalName)
                             {
                                 case "t": inText = !x.IsEmptyElement; break;
-                                case "tab": sb.Append('\t'); break;
+                                case "tab": if (!x.HasAttributes) sb.Append('\t'); break;   // a tab in the text, not a tab stop (w:tabs/w:tab w:pos=...)
                                 case "br": case "cr": sb.Append('\n'); break;
                                 case "tbl": if (!x.IsEmptyElement) table++; break;
                             }

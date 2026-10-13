@@ -39,7 +39,9 @@ was rejected; it never means the paste was too big.
 2. **`GetJobTimeOutElapsed` and `GetJobTimeOutRemaining`** must be the *entire* formula of their cell. No arithmetic
    around them, and only single cells or comma lists as arguments, no ranges. To time a block of rows, add a helper cell
    such as `Sum(ErrFree(O29:O208))` and pass that one cell.
-3. **`CountError`** over a multi-column range of empty cells was rejected. List the cells instead.
+3. **`CountError`** over a multi-column range of **empty** cells was rejected by the paste. Ranges over filled cells
+   work in saved jobs: the Vision Suite Distance tool block uses `counterror($B$42:$D$42)==0` over its filled min, value
+   and max cells. If the range may still be empty when pasted, list the cells instead.
 4. **Text from `If` or `Choose`** must sit in its own cell before it is passed to a text argument, such as the text of
    `PlotString` or a `PlotCircle` label.
 5. **No circular references.**
@@ -86,15 +88,26 @@ checks, applies and signs the job exactly as for a manual paste.
     with the *Image shown rotated 180 deg* setting.
 - `PlotCircle(Image, X, Y, Radius, Label, Color, Show)` and `PlotLine(Image, X1, Y1, X2, Y2, Label, Color, ...)` draw
   shapes.
-- Colours:
+- Colours. Jobs write them as hex or decimal; both mean the same colour:
 
-| Colour | Value | Meaning |
-|---|---|---|
-| green | `0x32CD32` | PASS |
-| red | `0xFF0000` | FAIL |
-| orange | `0xFFA500` | warning |
-| grey | `0x9A9A9A` | not judged |
-| yellow | `0xFFCC00` | zones |
+| Colour | Hex | Decimal | Where it is used |
+|---|---|---|---|
+| green | `0x32CD32` | `3329330` | PASS text, pass outlines, pass border (the user's jobs write it as 3329330 in 54 of 124 plot calls) |
+| lime | `0x00FF00` | `65280` | Status / MultiStatus positive LED, framework input LEDs |
+| red | `0xFF0000` (also `0x00FF0000`) | `16711680` | FAIL text, fail outlines, framework border, Status zero LED |
+| yellow | `0xFFFF00` | `16776960` | Status negative LED, warnings, one job's fail border |
+| grey | `0x808080` | `8421504` | framework I/O LED, line off |
+| orange red | `0xFF4500` | `16729344` | fail border and regions (one job) |
+| lawn green | `0x7CFC00` | `8190976` | "training in progress" message (one job) |
+| orange | `0xFFA500` | `16753920` | warning (template) |
+| grey | `0x9A9A9A` | `10132122` | not judged (template) |
+| amber | `0xFFCC00` | `16763904` | zones (template) |
+
+- `Status(Value, Label+, Label0, Label-, Color+, Color0, Color-)`: for a 0/1 pass cell, Color+ shows pass and Color0
+  shows fail. The negative label only appears for values < 0.
+- The user's own jobs show PASS/FAIL as two gated cells in 32-36 pt, rather than one `If` text cell:
+  `[enabled-if pass] PlotString($A$0,"PASS",200,300,3329330,36,0,1)` and
+  `[enabled-if NOT(pass)] PlotString($A$0,"FAIL",200,300,0xFF0000,36,0,1)`.
 
 ## Speed: always measure and report it
 
@@ -104,6 +117,14 @@ checks, applies and signs the job exactly as for a manual paste.
   each step's duration. The layout template builds all of this from `"timed": true`.
 - `vision_suite_run_images` reports the total time per image, and the job report lists the slowest time, the average
   and where the time goes.
+- **Firmware.** New jobs target firmware 26.2 or newer. `SetJobTimeOut`, `GetJobTimeOutElapsed`,
+  `GetJobTimeOutRemaining` and `GetJobTimedOut` exist from 26.1.0, so the 26.2 target has them. Legacy jobs saved on
+  24.x-25.x time their steps with `GetTime(cell1, cell2, ...)`, which returns the sum of their execution times (the
+  snippets also pass ranges, e.g. `GetTime(A3:H11,A12:F12)`), and the whole job with `GetAllTime(A0)` in a cell of its
+  own. Keep that style when editing such a job. The tool's own Timeout argument (FindPatMaxRedLine: 0-30000 ms,
+  default 5000) is the time limit there.
+- **Edge AI time** depends on the camera hardware. Time each Edge AI step on the target camera and report what it adds;
+  keep the rule-based version when it meets the cycle time and the accuracy.
 
 ## Formatting
 

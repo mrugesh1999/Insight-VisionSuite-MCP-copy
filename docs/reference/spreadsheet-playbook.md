@@ -1,8 +1,8 @@
 ---
 id: spreadsheet-playbook
 title: In-Sight spreadsheet application playbook
-covers: how an expert solves In-Sight spreadsheet applications - approach, recipes per application type, interactive and composite regions (EditRegion, EditCompositeRegion), External Region, image filters, fixturing, speed, PASS/FAIL logic and PLC outputs, Edge AI versus rule-based tools
-sources: installed In-Sight 26.2 help (Help_InSight revision 26.2.0.88; Help_InSight3D); Cognex sample jobs in C:\ProgramData\Cognex\In-Sight\In-Sight\26.2.0\SampleJobs; Cognex predefined snippets and other formulas found in the user's job library (search_jobs); cell states decoded from the user's .jobx files
+covers: how an expert solves In-Sight spreadsheet applications - approach, recipes per application type, interactive and composite regions (EditRegion, EditCompositeRegion), External Region, image filters, fixturing, speed, PASS/FAIL logic and PLC outputs, Edge AI versus rule-based tools (rules first, hybrid Edge AI), the user's house style and the Cognex S..Z framework, Job Pass/Fail cell, rings with Curve 360, ShiftRegister, events, firmware 26.2 target
+sources: installed In-Sight 26.2 help (Help_InSight revision 26.2.0.88; Help_InSight3D); Cognex sample jobs in C:\ProgramData\Cognex\In-Sight\In-Sight\26.2.0\SampleJobs; Cognex predefined snippets and other formulas found in the user's job library (search_jobs); cell states decoded from the user's .jobx files; review of 101 of the user's own Vision Suite jobs (anonymised, counts only)
 ---
 # In-Sight spreadsheet application playbook
 
@@ -11,7 +11,9 @@ fit each application, how to give a human draggable regions instead of hard-code
 Statements come from the 26.2 help or from real jobs. Anything marked "(inferred)" is expert practice or a conclusion
 from job data that the help does not state; verify it on the target camera. Exact parameter lists:
 `lookup_function`; argument order the user really uses: `search_jobs`; every function by category: the
-`function-catalog` card.
+`function-catalog` card. New jobs target firmware 26.2 or newer. Jobs saved on older firmware (ViDiEL* tool names,
+timing with `GetTime` / `GetAllTime`) are legacy: read them, do not target them. Counts marked "the user's jobs" come
+from a review of 101 of the user's own Vision Suite jobs (85 with cells), excluding jobs this connector built.
 
 ## Approach
 
@@ -28,14 +30,18 @@ from job data that the help does not state; verify it on the target camera. Exac
 4. **Fixture everything else to it.** Every inspection region is defined relative to the locator result, so it moves
    and rotates with the part. Regions stay small and tight.
 5. **Inspect inside fixtured regions** with the simplest tool that separates good from bad: histogram before blob,
-   blob before pattern, rule-based before Edge AI, unless the variation demands otherwise.
+   blob before pattern, rule-based before Edge AI. **Rules first:** the most practical, bulletproof deployments are
+   PatMax RedLine to locate, then edge and defect tools, then measurement. Add Edge AI (classify, segment, anomaly) as a
+   hybrid only when it makes the job simpler: part variability too high for a pattern match, anomalies with no fixed
+   form, or segmenting scratches. Edge AI adds processing time that depends on the camera hardware, so measure what it
+   adds before choosing it. Simplicity over complexity, if it does the job.
 6. **Decide** in plain logic cells: each check produces 1 (pass) or 0 (fail), errors are turned into fail on purpose
    (`ErrFree`, `CountError`), and one job pass cell combines them.
 7. **Display** a clear PASS/FAIL and the reason on the image, region outlines in pass or fail colour.
 8. **Output** the decision and key values to the PLC (`WriteResultsBuffer`, discrete outputs, named cells or OPC UA).
 9. **Measure time** on every test image (`SetJobTimeOut`, `GetJobTimeOutElapsed`, Profile Job) and tune the slow
-   tools. Run all test images, including the hardest good part and the subtlest defect, and keep margins on every
-   threshold.
+   tools; report what each Edge AI tool adds. Run all test images, including the hardest good part and the subtlest
+   defect, and keep margins on every threshold.
 10. **Make it editable.** Put every threshold in a named edit control (`EditInt`, `EditFloat`), every region in a
     draggable region control (`EditRegion`, `EditCompositeRegion`), and label the sheet so a technician can adjust it.
 
@@ -66,15 +72,105 @@ The next block takes its fixture from the previous one: `B15 Fixture($A$3,GetX($
 The snippets name cells with dots (`Pattern_1.Pass`); the connector's paste rejects dots, so use `Result_*` style names
 instead (see the `spreadsheet-primer` doc).
 
+## The user's house style
+
+Counts come from 85 of the user's exported jobs with cells: 59 distinct jobs built by the user after merging
+near-duplicates and leaving out 2 connector-built jobs. Match this style when building or editing the user's jobs.
+
+**Tool column and result table.** The main tools (PatMax RedLine, Edge AI, FindLine, FindCircle) sit in column A. The
+getters Vision Suite inserts with them sit in the same row, under a row of text headers:
+- PatMax: `'Index 'X 'Y 'Angle 'Scale 'Score`
+- histograms: `'Thresh 'Contrast 'DarkCount 'BrightCount 'Average`
+- classifiers: `'Health 'Num Classes 'Index 'Label 'Num Images 'Score`
+
+217 tool cells sit in column A in 54 jobs. 205 of them have their getters in the same row, and 149 have a header row
+directly above. 47 jobs stack two or more tools down column A. Per-row tools of a table (ExtractHistogram, DetectBlobs,
+InspectEdge, beads) sit to the right, in the table's rows. Section titles are plain text (`'LOCATE PART`).
+
+**Cognex framework in columns S..Z** (30 of 85 jobs, 11 distinct). Each block has a title, a version number and `'End`
+in column Z. Addresses are examples; copies place the blocks a few rows higher or lower (a 19-job family has Job.Pass at
+S23).
+
+```text
+Job pass/fail     S15 'Job Pass/Fail
+                  S16 Job.ToolsPass = $G$9&&$G$20&&...      one "counts for the job" cell per tool
+                  S17 Job.Pass = ErrFree($S$16)             T17 Job.Fail = !$S$17
+Counters          S19 CountPassFail($A$0,$S$17,X19)  X19 Button("Reset")  GetPassCount / GetFailCount / GetErrorCount / GetTotalCount
+Border            U16 $A$0, V16 GetX($U$16), W16 GetY($U$16), X16 GetWidth($U$16)-1, Y16 GetHeight($U$16)-1,
+                  Z16..Z19 4 x PlotLine($U$16,x0,y0,x1,y1,"",If($S$17,0x32CD32,0x00FF0000),1,0,0)
+Discrete inputs   Y56 ReadDiscrete($A$0,1,3)
+                  T57 If(BitAnd(ErrFree($Y$56),Power(2,$S57-1)),1,0)      S57 = line number
+                  U57 ListBox("None","On","Off")                          force
+                  V57 Status(Switch($U57,0,0,$T57,1,1,0,0),"","","",0x00FF00,0x808080,0xFF0000)
+Discrete outputs  W68 $V68*Power(2,$S68) per line;  W67 sum($W$68:$W$83);  Y67 WriteDiscrete($A$0,0,7,$W$67)
+Write image       WriteImage(img,$A$0,StorageListBox,Server,User,Password,Path,Concatenate(Name,if(TS,GetClock(Now($A$0),Choose(i,"%m%d%y",...)),"")),FileTypeListBox,if(Append,MaxAppend,-1),ResetButton,GraphicsCheckBox)
+Write data        WriteData(FormatString("%s%s",...),$A$0,Storage,Server,User,Password,Path,Name,FormatListBox,AppendListBox)   (unproven: snippet cells cache #ERR)
+TCP/IP            TCPClient(Host,Port,If(Type==4,5,Type),TimeoutMs,Terminator,MaxSize) or TCPServer(Port,If(Type==4,5,Type),Terminator,MaxSize); WriteDevice($A$0,DeviceCell,Text)
+Serial            Event(36);  ReadSerial(EventCell);  Stringf(ReadSerialCell);  WriteSerial($A$0,Text,RawBytesCheckBox)
+Timing            GetTime(A0) acquisition, GetTime(ToolCell), GetTime(A3:H11,A12:F12) per block, GetAllTime(A0) total
+```
+
+- Each block switches off with an Enabled CheckBox or ListBox and `[enabled-if]`, and reports communication errors with
+  `CountError(...)`, `GetErrorCode` and `GetErrorString`.
+- Outputs: line 0 is left at 0 in 6 of 10 jobs. Where it is wired, it is Job.Fail or a tool result, never Job.Pass. The
+  block writes 7 bits, one more than the 3800/3900 allow (see the `communications` card).
+- **Job Pass/Fail cell:** S17, condition 11. In the 19-job family the setting still says S17, an empty cell. After moving
+  the block, check the setting.
+
+**Decisions.**
+- Thresholds are literals inside formulas (`if(G15>67,1,0)`, `IF($F$32<45,1,0)`), combined with `And(...)` or `&&` and
+  guarded with `ErrFree`. That is 144 comparisons against a literal other than 0/1 in 16 jobs, against 86 comparisons with
+  EditInt/EditFloat cells in 4 jobs. When reading a user's job, list the literal thresholds as hidden settings.
+- Edge AI decides with `Exact(label,"OK")` (see the `edge-ai` card).
+- **Limits table** (one job): `'Name | 'Actual | 'Limit 1 | 'Limit 2 | 'Result`, with `Result = and(V3>=W3,V3<=X3)` and a
+  `MultiStatus(<result>,0,1,0,16711680,65280)` LED per row, shown on the HMI as a Custom View. Build the job pass from the
+  Result cells, and point each LED at its own row.
+- About half of the distinct jobs (26-28 of 59) are feasibility sheets with no single overall decision.
+
+**Operator view.**
+- **Status LEDs:** `Status(value,"PASS","FAIL","",65280,16711680,16776960)`. Colours are positive green, zero red,
+  negative yellow. Status is used in 20 of 59 jobs.
+- **PASS/FAIL text** as two gated cells, at (200,300) or (200,400) in 32-36 pt:
+  `[enabled-if pass] PlotString($A$0,"PASS",200,300,3329330,36,0,1)` and
+  `[enabled-if fail] PlotString($A$0,"FAIL",200,300,0xFF0000,36,0,1)`. Seen in 5 distinct jobs and one 19-job family.
+- **Pass/fail border** on the image edges in 32 of 85 jobs.
+- **HMI:** a Custom View (a cell range drawn over the image) in 10 jobs, and EasyView items (tool Pass, distances, class,
+  Train/Cancel buttons, regions, enables) in 8. No job uses Dialog or Wizard.
+
+**Navigation** (two jobs). A home menu lists each inspection with an enabled value,
+`Status(enabled,"Enabled","Disabled","",65280,16711680,16776960)`, an `EditString(255)` name and
+`Jump(<name cell>,$A$40)`. Every section starts with `Jump("Home",$A$0)`. Help syntax: `Jump(Label, Jump Location)`.
+
+**Timing in legacy jobs.** No job the user built uses the SetJobTimeOut family, which needs firmware 26.1.0 or later;
+62 of the 85 jobs run 24.4-25.3. New jobs target 26.2, where the connector's Speed_* cells use that family. The
+legacy jobs use:
+- `GetTime(<tool cell>)` per tool: 68 calls in 24 jobs
+- `GetAllTime(A0)` alone in its cell for the total: 21 jobs
+- the snippets' block time `GetTime(A3:H11,A12:F12)`
+
+The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most calls, 17 ms in one family.
+
+**Defects found in the user's jobs (check for these when reviewing a job).**
+- The Job Pass/Fail cell points at an empty or text cell (21 of 85 jobs). In 19 jobs it is S17, left behind after the
+  block moved to S23; in 2 it is a column header.
+- A constant decision: `If(Or(...),1,1)` fed a discrete pass output.
+- A copied absolute reference: every row of a limits table read `MultiStatus($Y$2,...)`, so `And(T2:T5)` and Job.Pass
+  were 1 while row 5 failed.
+- Stale branch results: disabled cells keep their last value, so results from a branch that did not run this image are
+  stale unless they are ANDed with the branch's selection bit.
+- Inspections at fixed image coordinates after a PatMax locator (see Fixturing).
+
 ## Recipes by application
 
 ### Presence / absence
 
-- **Best first tool:** `ExtractHistogram` in a small fixtured region, then `HistMean`, `HistCount` (dark or bright
-  pixel count) or `HistTailPercentage` / `HistHeadPercentage` (robust bright or dark level). Fast and tolerant.
-  The user's jobs use this pattern most (ExtractHistogram 30 532 uses, HistTailPercentage 29 920).
+- **Best first tool:** `ExtractHistogram` in a small fixtured region with the result table Vision Suite inserts with it:
+  `HistThresh(H,0,255)`, `HistContrast(H,0,255)`, `HistCount(H,0,Thresh-1)` (dark pixels), `HistCount(H,Thresh,255)`
+  (bright pixels), `HistMean(H,0,255)`. Fast and tolerant. The user's own jobs decide on these values, most often
+  `HistCount` against a threshold (in about 7 independent applications). `HistTailPercentage` / `HistHeadPercentage`
+  are valid but unused in the user's own jobs.
 - Typical: `ExtractHistogram($A$0, FixX, FixY, FixAngle, dx, dy, w, h, 0, 0, 0, 0)` then
-  `HistCount(Hist, 0, Thresh-1)` for dark pixels or `HistTailPercentage(Hist, 1)` for the grey level of the brightest
+  `HistCount(Hist, 0, Thresh-1)` for dark pixels. `HistTailPercentage(Hist, 1)` gives the grey level of the brightest
   1 % (inferred use of the percentage; it ignores a few hot pixels).
 - Shape-defined features (a clip, a screw head) or parts that vary in brightness: `FindPatMaxRedLine` with Number to
   Find 1 and the score as the measure, or `DetectBlobs` with area limits.
@@ -230,7 +326,9 @@ Annulus(Image, FixX, FixY, FixTheta, X, Y, InnerRadius, OuterRadius, Show)
 Circle(Image, FixX, FixY, FixTheta, X, Y, Radius, Show)
 ```
 
-- `Image` must be the same image the tool works on (A0, an alias of it, or a filtered image).
+- `Image` must share the pixel grid of the tool's image: `$A$0`, an alias of it, a Filter output or an Edge AI mask, not
+  a CalibrateImage, TransformImage or ScaleImage output (inferred). In the user's jobs 104 of 105 region controls sit on
+  `$A$0` or an alias of it; one sits on a Filter output.
 - `X, Y, Theta` of an `Edit*` control are its **fixture**: the coordinate system the shape is drawn in. 0,0,0 means
   image coordinates; `GetX(loc), GetY(loc), GetAngle(loc)` of a locator makes the shape follow the part.
 - The 0/1 flags allow (1, default) or lock (0) moving, sizing, rotating, bending, or adding and removing subregions or
@@ -270,8 +368,8 @@ region"; an EditCompositeRegion gives a mix of added and subtracted shapes. Set 
 | DetectBlobs | 11th | same as ExtractHistogram |
 | FindPatMaxRedLine | 11th | same plus Polygon (for example `GetPolygon` of a blob) |
 | TrainPatMaxRedLine | 11th | same plus Polygon |
-| MatchColor, TrainMatchColor | 11th in MatchColor (after the region) | Annulus, Circle, Region, EditAnnulus, EditCircle, EditCompositeRegion, EditPolygon, EditRegion |
-| ExtractColor, TrainExtractColor | 11th in ExtractColor | as ExtractHistogram |
+| MatchColor, TrainMatchColor | 11th in MatchColor (after the region); 3rd in TrainMatchColor, which has no fixture or region numbers | Annulus, Circle, Region, EditAnnulus, EditCircle, EditCompositeRegion, EditPolygon, EditRegion |
+| ExtractColor, TrainExtractColor | 11th in ExtractColor; 2nd in TrainExtractColor per the help (copy a working formula) | as ExtractHistogram |
 | InspectEdge, InspectEdgeTrainBeadPath | 11th, "External Region or Path" | Annulus, Region, EditAnnulus, EditMaskedRegion, EditPolylinePath, EditRegion (no composite) |
 
 `Filter` lists an External Region in its help, but every Filter formula in the user's library has 19 arguments with no
@@ -383,6 +481,38 @@ the inner and outer radius).
 - `EditMultiGraphics(Image, Name, ShowLabels, Control0, ...)` edits several region controls at once.
 - Publish region controls to EasyView or a WebHMI Dialog so the operator can adjust them on the line.
 
+### Full rings with Curve +/-360
+
+A rectangle region with Curve 360 or -360 closes into a ring. Width runs around the ring and Height is the ring width
+(inferred from the shapes; the help defines Curve as the angular deviation between the X axis and the opposite
+boundary). 46 cells in 7 of the user's jobs (two applications) use this instead of an annulus:
+
+- Ring PatMax model: `TrainPatMaxRedLine($A$0,0,0,0,3255.261,1121.016,531.101,34.098,78.283,-360,0,0,-85,1,1,4,1,20,0,0,0,0)` (5 jobs of one application).
+- Calipers all around each found part: `InspectEdge($A$0,$C9,$D9,$E9,-66.43,39.603,546.675,19.222,57.97,-360,0,5,5,0,35,3,0,0,20,0)`, then `InspectEdgeForDefect` (25 rows in one job).
+- Grey level in a small ring around each found hole: `ExtractHistogram($A$0,$B$8,$C$8,0,-5.334,-10.385,48,10,338.296,360,0,0)` (16 cells in two jobs).
+
+### Region controls in the user's jobs
+
+- 17 of 99 hand-written jobs have region controls: `EditRegion` 34 cells, `EditCompositeRegion` 71 (62 of them
+  per-part two-circle masks, one per table row, in two copies of one job), `EditPoint` 6. None uses `EditAnnulus`,
+  `EditCircle`, `EditPolygon`, `EditMaskedRegion`, `EditPolylinePath` or the `Region` / `Annulus` / `Circle`
+  structures.
+- Most tools still get typed-in region numbers: `ExtractHistogram` 357 vs 67 with an External Region,
+  `FindPatMaxRedLine` 48 vs 3, `TrainPatMaxRedLine` 44 vs 7, `DetectBlobs` 35 vs 0, `InspectEdge` 36 typed and 5 from
+  `EditRegion` result cells.
+- 142 of the 158 cells that reference an `EditRegion` read it with `GetX`, `GetY`, `GetWidth`, `GetHeight`,
+  `GetAngle` or `GetCurve`. 132 of them are the result table Vision Suite inserts next to the control. Tools and
+  `PlotRegion` take those cells with fixture 0,0,0. In one job, a control fixtured at (2153, 868, 41.5 deg) reads back
+  an angle of 311.4 deg.
+- Composite PatMax model regions seen: one rectangle, one circle, one annulus, two rectangles.
+- `EditRegion` Show is 0 in 31 of 34. The per-part composites use Show 2.
+- Region outlines show the result. 11 snippet plots use `if($E$9,0x32CD32,0x00FF0000)` on the check's pass cell (a
+  twelfth reads an unrelated edit box, so it is always green). One job draws each of 6 regions twice with literal
+  colours (`3329330` = `0x32CD32`, `0xFF4500`), switched by `[enabled-if pass]` and `[enabled-if fail]`. 30 jobs also
+  frame the image with four `PlotLine` cells in the job-pass colour (19 of them copies of one template).
+- One OCR region has Bend 1 although its reader has no curve argument, so an operator could bend it with no effect.
+  Keep Bend 0 when the tool has no curve.
+
 ### How region controls store their shapes (for tools that write cells)
 
 Decoded from the user's .jobx files and checked against the cached results; not documented by Cognex. The editor
@@ -445,6 +575,70 @@ direction only. Other image functions:
 Speed rules: filter only the region you inspect, keep kernels as small as the defect allows, chain filters only when
 each one is needed, and remember every filter cell runs on every trigger (inferred).
 
+### Filters and masks in the user's Vision Suite jobs
+
+In 99 hand-written Vision Suite spreadsheet jobs, image preprocessing is rare. `Filter` appears in 3 jobs (6 cells, all
+in the 19-argument form above), `ImageMath` and `CalibrateImage` in one job each, and `TransformImage`, `ScaleImage`,
+`ColorToGreyscaleFilter`, `GreyscaleDistance`, `CompareImage`, `GetImage` and `Stitch` in none. The most common "filter"
+is an Edge AI mask read by a blob tool (36 `GetOutputMask` cells in 11 jobs, 32 of them feeding `DetectBlobs`). HDR+
+(`hdrMode` 1) is on in 19 of 101 jobs and HDR (2) in 3 more.
+
+**Filter chains** (the edge-defect chain under "Surface and cosmetic defects" is one of them):
+
+- Chains seen: Local Median 15 x 1, then Binarize at 70; and Binarize at 110, then Close 3 x 3. Each Filter reads the
+  previous Filter cell. Every Binarize has Auto Threshold off (thresholds 40, 70 and 110).
+- **One-axis fixture for a full-width band:** `Filter($A$0,0,$D$69,0,0,-295.338,2448,80.251,0,17,15,1,1,128,128,128,1,1,0)`
+  follows the part (`D69` = Y of the largest blob) up and down only. The band spans the image width, so it cannot
+  leave the image sideways. The `InspectEdge` that reads it is fixtured to the blob X and Y, and its region lies inside
+  the band.
+- **Pitfall from the same job:** the second band (Binarize 110, then Close) stays at image coordinates while its
+  `InspectEdge` follows the part. Only about 47 px separate the top of the calipers from the top of the filtered strip,
+  so a larger upward shift puts the calipers on unfiltered pixels. Fixture the Filter region and the tool that reads it
+  the same way.
+- Filter only what a tool reads. One job binarises a 5,320 x 3,032 region and feeds it to an `ImageMath` difference
+  (operation 0) that no cell uses.
+
+**Filter type from a list** (Vision Suite "Filter an Image" snippet, one job). The list has 26 names, but there is no
+type 16, so the snippet maps the list index to the type code with `Switch`:
+
+```text
+E26 ListBox("Binarize","Bottom Hat","Clip",...,"Top Hat")      index 0-25
+F25 Switch(E26,0,0,0,1,1,...,15,15,16,17,17,18,...,25,26)      index 16 -> type 17, ..., index 25 -> type 26
+A30 Filter($A$25,0,0,0,GetX($D$25),GetY($D$25),GetWidth($D$25),GetHeight($D$25),GetAngle($D$25),$F$25,$A$28,$B$28,$C$28,$D$28,$E$28,$F$28,$G$28,$H$28,$B$32&&($H$30||$H$31||$H$32))
+A3  $A$30                                                       the next block's InputImage is the filtered image
+```
+
+- Show 1 draws the processed image over the display at all times. The snippet turns it on only while the block is on
+  and one of its check boxes (ShowOutputImage, ShowImage, Focus) is ticked.
+- `A29 Choose($F$25,0,1,0,1,1,1,0,1,...)` enables the kernel boxes only for types that use a kernel. Similar cells
+  enable Threshold, Min/Max and Gain/Smoothness.
+
+**Edge AI mask as the preprocessing step** (10 jobs):
+
+```text
+B22 EdgeAISegment($A$0,0,0,0,0,0,1920,1200,0,64,50,0)
+C22 GetClassLabel(B22,0)            class name by index 0, 1, 2 ...; #ERR past the last class
+D22 GetOutputMask(B22,C22)          mask image of that class
+E22 DetectBlobs(D22,0,0,0,0,0,1920,1200,0,0,0,0,10,0,0,1,0,10000,2000000,0)
+B28 SortBlobs(E22,2,4,0,0,0,0)      2 blobs, sorted by distance from the fixture origin (Sort By 4)
+```
+
+- The usual blob settings on a mask (28 of 32 cells) end in `0,0,10,0,1,1,0,50,2000000,Show`: External Region 0,
+  all blobs, threshold 10, Fill Holes off, boundary blobs kept, white blobs on a black background, area 50 to
+  2,000,000. The example above drops boundary blobs and raises the minimum area to 10,000.
+- Segmenter feature sizes in the jobs: 16, 32, 64 and 128.
+- A fixtured segmenter and its blob tool share the fixture and nearly the same region:
+  `ViDiELSegment($A$0,C9,D9,E9,-362.069,275.918,473.965,145.004,318.988,16,50,2)` (legacy name; `EdgeAISegment` on
+  26.2), then `DetectBlobs(C13,C9,D9,E9,-362.069,275.918,474,146,318.988,0,0,0,10,0,1,1,0,50,2000000,1)`. After copying
+  such rows, check the fixture references. In one job the copied rows point at empty cells (validate_job warns
+  "References empty cell").
+- Sorted blob positions then fixture edge tools: `InspectEdge($A$0,D29,E29,F29,...)` (blob angle) or
+  `InspectEdge($A$0,D29,E29,90,...)` (blob centre at a fixed 90 deg).
+- `GetOutputMask(AnomalyCell)` with one argument returns the anomaly mask image. In two large jobs it is the tool's
+  output cell and nothing reads it. The EdgeAIAnomalyDetect help lists an Output Mask output but gives no syntax.
+- Radial inspection: 26.2 has no dedicated polar-unwrap function. The `ScaleImage` help says it can unbend a curved
+  region, but no job uses it. The jobs bend the tool regions themselves with Curve +/-360 (see Regions).
+
 ## Fixturing
 
 - **Pattern fixture:** `TrainPatMaxRedLine` + `FindPatMaxRedLine`, then `Fixture($A$0, GetX(P,0), GetY(P,0),
@@ -461,6 +655,49 @@ each one is needed, and remember every filter cell runs on every trigger (inferr
   small feature varies inside a large part.
 - Edge AI tools (Anomaly Detect especially) expect fixtured input so every sample is seen from the same position.
 - Check the fixture first in the pass logic: if the locator fails, report "not located", not a defect.
+
+### Fixture patterns in the user's Vision Suite jobs
+
+32 of 99 hand-written jobs fixture at least one 2D tool or region control (12 of the 41 jobs with 300 or more
+cells). Two more fixture only 3D tools. Every PatMax locator runs in image coordinates: all 51 `TrainPatMaxRedLine`
+and 51 `FindPatMaxRedLine` calls use fixture 0,0,0. `Fixture()` and `TransPatternsToFixture` appear only in the Vision
+Suite snippet blocks. Everywhere else the locator result reaches the tools through helper cells (550 calls in 29
+jobs: 479 vision-tool calls and 71 region-control calls).
+
+| Fixture source | Jobs | How the fixture reaches the tool |
+|---|---|---|
+| FindPatMaxRedLine, result rows | 16 | `B9` index, `C9 GetX($A$9,B9)`, `D9 GetY($A$9,B9)`, `E9 GetAngle($A$9,B9)`; each tool in the row takes `$C9,$D9,$E9`. Some jobs add `C9 B9<GetNFound(...)` and `[enabled-if C9]` on the row |
+| FindPatMaxRedLine, snippet blocks | 3 | `C8 TransPatternsToFixture(0,0,0,$A$7,$H$8)`; `B15 Fixture($A$3,GetX($C$8,0),GetY($C$8,0),GetAngle($C$8,0),0)` (index 1 follows the second part); `C15 EditRegion($A$15,GetX($B$15),GetY($B$15),GetAngle($B$15),1,1,1,0,"Region",0)`; the tool unpacks C15 with fixture 0,0,0. Blocks without a locator keep `Fixture($A$3,0,0,0,0)` |
+| Blobs (`DetectBlobs`, or `SortBlobs` of an Edge AI mask) | 5 | `GetX/GetY(blobs,i)`; theta 0, a constant, or the blob angle |
+| FindCircle, two levels | 2 | master `FindCircle($A$0,0,0,0,...)`; seven `FindCircle($A$0,$B$6,$C$6,0,...)` fixtured to it; each `ExtractHistogram` fixtured to its own hole. If the master fails, every child is #ERR |
+| Edge-fit point | 2 | `GetFitEdgePosX/Y(InspectEdgePosition,0)` or `(...,1)` as fixture X (and Y) of `FindLine` or `ViDiELClassify` |
+| EditPoint | 2 | `EditPoint($A$0,0,0,0,1,"Point",2)`; the region controls (one in one job, two in the other) take `GetX`/`GetY` of the point as fixture, so one drag moves them |
+| FindLine | 1 | `ExtractColorHistogram($A$0,$C$6,0,0,...)`, `C6` = X of the line |
+| Blob bounding-rectangle corner | 1 | see below |
+
+- **Theta:** 0 (translation only) in 147 calls / 13 jobs; a locator angle in 128 calls / 19 jobs; a constant angle in
+  284 calls / 2 jobs.
+- **Single-axis fixtures** when the part moves only one way: `Filter($A$0,0,$D$69,0,...)` (Y only),
+  `ViDiELClassify($A$0,$C$9,0,0,...)` (X of a sorted blob), `ViDiELClassify($A$0,B11,0,0,...)` (X of an edge-fit
+  point), `ExtractColorHistogram($A$0,$C$6,0,0,...)` (X of a FindLine edge). On 26.2 write `EdgeAIClassify`.
+- **Corner of a blob:** `A11 BoundingRectangle($A$4,0,0,0,0,0,0)`. `G11 if(F11<90,F11,F11-180)` turns blob angles of
+  90 deg and more back by 180 deg. The corners are `TransFixtureToPixel($A$0,$B$11,$C$11,$F$11,0,0,0)`, `(...,$D$11,0,0)`,
+  `(...,$D$11,$E$11,0)` and `(...,0,$E$11,0)`, and `A13 if(F11>90,I11,K11)` picks one. Then
+  `E13 EditRegion($A$0,$B$13,$C$13,$G$11,1,1,1,1,"EditRegion",0)` and
+  `InspectEdge($A$0,0,0,0,F13,G13,H13,I13,J13,K13,...)` read its result row (5 times in one job).
+- **Calibrated image for the locator only:** `C4 Calibrate(D4:K4)` (two pixel/world point pairs in 8 cells),
+  `A5 CalibrateImage($A$0,$C$4)`, then PatMax trained and run on A5 (results in world units). The edge tools stay on
+  `$A$0` in pixels, and a fixed mm-per-pixel cell converts their widths. World-unit results are not used as fixtures.
+- **Sectors around a found centre** (one large job; the connector's `demo-ring-check` example uses the same
+  technique): the same relative box at a fixed theta per sector, `ExtractHistogram($A$0,D9,E9,0,72,-30,30,60,0,0,0,0)`
+  to `ExtractHistogram($A$0,D9,E9,315,72,-30,30,60,0,0,0,0)` (8 slices 45 deg apart), then `HistCount` per slice and
+  `Min` across them.
+- **Pitfall:** 21 of the 40 hand-written jobs with a PatMax locator and inspection tools never fixture the
+  inspections. 19 are copies of one template that searches -35 to 35 deg and then reads a histogram at fixed image
+  coordinates. Another runs Edge AI over the whole image, where no fixture is needed. Fixture every inspection region
+  to the locator unless the part is mechanically fixed, and check the locator first in the pass logic.
+- Edge AI tools take fixture arguments in 6 of 67 calls. 3 more follow the part through a fixtured `EditRegion` that
+  the tool unpacks with fixture 0,0,0 (snippet blocks). Both work.
 
 ## Speed
 
@@ -490,13 +727,27 @@ How to measure and limit:
   not; see the next section). `GetJobTimedOut($A$0)` = 1 if it happened.
 - `GetJobTimeOutElapsed(cells)` after a step gives its finish time; it must be the whole formula of its cell (connector
   rule). `GetJobTimeOutRemaining(cells)` gives the time left. `GetTime(range)` gives a block's execution time,
-  `GetAllTime($A$0)` acquisition-to-end time.
+  `GetAllTime(A0)` (alone in its cell) the acquisition-to-end time. The SetJobTimeOut family needs firmware 26.1.0 or
+  newer, which the 26.2 target has; legacy jobs time with `GetTime` and `GetAllTime(A0)` only.
+- Edge AI time depends on the camera hardware: time each Edge AI tool on the target and keep the rule-based version
+  when it meets the cycle time and the accuracy.
 - Profile Job panel (View > Profile Job): per-cell time, tool time and graphics time, execution order and dependencies.
   Times differ between the emulator and each camera model; measure on the target.
 - Disable work that is not needed: a cell's enable condition (`[enabled-if C18]`) skips the cell; the snippets disable
   a whole block with a ListBox On/Off cell. Skip inspection rows when the locator found nothing.
 - Keep the trigger interval at least 1.5 times the job time (23.1.1 release note) and check
   `GetImageOverrunBufferCount` for lost acquisitions.
+
+## Time, registers and events
+
+- **Previous versus current result:** `ShiftRegister(Event, Value, Steps, Reset)` keeps the last values of a cell
+  inside the running job (read them with `GetValue`, or `GetMean` / `GetSDev` / `GetMin` / `GetMax` for drift over the
+  last N parts). Compare the previous result with the current one there. Run-time history is never kept on the camera:
+  it leaves only by FTP or SFTP to the user's own server (`WriteImage` / `WriteData`, see the `communications` card).
+- **Events:** `Event(...)` cells sequence work that one trigger cannot do: several images with a different focus or
+  exposure each, started from a discrete input (`Event(101)` = IN1 rising edge), or a cell state toggled by a button or
+  a PLC External Event (`Event(200)`-`Event(207)`). The inspection itself stays on `$A$0`. The robot recipe (input edge,
+  exposure, AutoFocus, `Event(3)`, `Trigger`, `Event(1)`, output) is in the `communications` card.
 
 ## Decisions and outputs
 
@@ -512,26 +763,42 @@ How to measure and limit:
   as the Job Pass/Fail watch cell (Sensor menu > Job Status Settings: fail on #ERR, value < 0, = 0 and/or > 0); the
   result goes into the Job Pass bit of EtherNet/IP, PROFINET, SLMP and Modbus, the result queue and the HMI. In the
   sheet JSON this is `passFailCell` with `passFailCondition` 11 in the user's jobs, which matches fail on #ERR, < 0 and
-  = 0 (inferred bit mapping).
-- **Display:** `Status(cell, "Pass", "Fail", "Error", colours)`, `ColorLabel`, `PlotString` with PASS / FAIL in green
-  `0x32CD32` or red `0xFF0000`, region outlines in the same colours.
+  = 0 (inferred bit mapping). The connector's build does not set it, so tell the user to select the `Result_Pass` cell.
+  It does not follow inserted rows: 21 of the user's jobs watch an empty or text cell after the block moved.
+- **Display:** `Status(cell,"PASS","FAIL","",65280,16711680,16776960)` (for a 0/1 cell the negative label never shows),
+  `ColorLabel`, `PlotString` with PASS / FAIL in green `0x32CD32` or red `0xFF0000`, region outlines in the same colours.
 - **Counters:** `CountPassFail($A$0, PassCell, Reset)` with `GetPassCount`, `GetFailCount`, `GetErrorCount`,
   `GetTotalCount`.
-- **To a PLC:**
-  - Factory protocols: `FormatOutputBuffer(0, "d:d:f:b", v1, v2, v3, v4)` packs values (b bit, i int8, u uint8,
-    il int16, ul uint16, d int32, f float32, uq uint64, sN string), then `WriteResultsBuffer($A$0, $A$0, Buffer,
-    ResultCode, 100, 100)` sends them with the inspection ID (protocol 1 EtherNet/IP, 2 PROFINET, 3 SLMP, 4 Modbus TCP,
-    100 the enabled one). Read PLC data with `FormatInputBuffer` and `ReadUserDataBuffer`, values with `GetBufferData`.
-  - Discrete lines: `WriteDiscrete($A$0, StartBit, Bits, Value)` (Online only), inputs with `ReadDiscrete`.
-  - TCP or serial strings: `TCPServer` / `TCPClient` + `WriteDevice`, `FormatString` or `Stringf` for the text.
+- **To a PLC / the line** (what the user's jobs do; recipes in the `communications` card):
+  - Discrete: pack lines into one word (`Sum` of `value*Power(2,line)`) and write it once per image with
+    `WriteDiscrete($A$0,0,<lines>,word)` (Online only; each line needs Signal Type = Programmed). Respect the model limits:
+    7 bits on 2800, 6 on 3800/3900, 4 on 8900/L38, 16 on 6900. Agree on polarity; most of the user's jobs put FAIL on OUT0.
+    Inputs with `ReadDiscrete`.
+  - Factory protocol: `FormatOutputBuffer` (b bit, i int8, u uint8, il int16, ul uint16, d int32, f float32, uq uint64,
+    sN string; floats as `f`) -> optional `CombineOutputBuffers` -> `WriteResultsBuffer($A$0,$A$0,buf,{Result_Pass},100,100)`
+    (protocol 1 EtherNet/IP, 2 PROFINET, 3 SLMP, 4 Modbus TCP, 100 the enabled one). Read PLC data with
+    `ReadUserDataBuffer($A$0,...)` and one `GetBufferData` per field into named settings (none of the user's jobs does
+    this yet).
+  - Images and logs: WriteImage (12 arguments as stored) gated to FAIL images; WriteData CSV (10 arguments, Format before
+    Append); credentials in EditString/EditPassword cells; history goes to the user's own (S)FTP server, never kept on
+    the camera.
+  - TCP or serial strings: `FormatString` -> `WriteDevice` on a `TCPClient`/`TCPServer` cell, or `WriteSerial`.
   - Named cells for OPC UA tags, HMI and reports. See the `communications` card for protocol set-up.
+  - Always select the Job Pass/Fail cell, and re-select it after inserting rows above it.
 
 ## Edge AI versus rule-based tools
 
+**Rules first.** The most practical, bulletproof deployments are rules-based: PatMax RedLine to locate, edge and defect
+tools to inspect, then smart measurement. Edge AI (classify, segment, anomaly) is powerful but adds processing time
+that depends on the camera hardware. Use it in a hybrid when it makes the job simpler, not by default, and measure the
+time it adds on the target. Simplicity over complexity, if it does the job.
+
 ### When Edge AI is the better choice
 
-- High natural variation of good parts (natural products, textured or cast surfaces, printed backgrounds) where rules
-  would need constant tuning.
+- Part variability too high for a pattern match, or high natural variation of good parts (natural products, textured
+  or cast surfaces, printed backgrounds) where rules would need constant tuning.
+- Anomalies: defects with no known form, size or contrast (`EdgeAIAnomalyDetect`).
+- Segmenting scratches and similar cosmetic defects so blob and measurement tools can size them (`EdgeAISegment`).
 - Cosmetic or texture defects with no fixed size, shape or contrast (scratches on brushed metal, stains, wrinkles).
 - Deformable or variably shaped parts (cables, seals, bags, food).
 - Classification by appearance (right component or variant, orientation with subtle cues, many colour variants).
@@ -540,7 +807,9 @@ How to measure and limit:
 
 Prefer rule-based tools for **measurement and gauging**, precise **position**, **counting** of clean objects, code
 reading, and anything that must report numbers with traceable limits; they are faster, deterministic and need no
-licence. A common hybrid: locate and fixture with PatMax RedLine, then run Edge AI only on the small fixtured region.
+licence. The hybrid: locate and fixture with PatMax RedLine, then run Edge AI only on the small fixtured region, and
+feed a segment mask back into rule-based tools for the limits. Decision patterns and result blocks from the user's
+jobs are in the `edge-ai` card.
 
 ### The Edge AI tools
 
@@ -552,9 +821,10 @@ licence. A common hybrid: locate and fixture with PatMax RedLine, then run Edge 
 | EdgeAIRead | reads characters | Pre-Trained v2 Standard (default), v2 Complete, v1 Standard, or User-Trained by labelling | String, GetPassed (fielding), per-character score |
 | EdgeAIClassify3D, EdgeAISegment3D | the same on L38 height data | as above | as above |
 
-The same tools were called ViDiELClassify, ViDiELSegment, ViDiELAnomalyDetect and ViDiELRead before 26.1.0. Training is
-interactive in the property sheet; trained models cannot be pasted from another job (connector rule), so a generated
-job leaves a training step for the human.
+New jobs target firmware 26.2 or newer and use these EdgeAI* names. The same tools were called ViDiELClassify,
+ViDiELSegment, ViDiELAnomalyDetect and ViDiELRead before 26.1.0 (legacy jobs only). Training is interactive in the
+property sheet; trained models cannot be pasted from another job (connector rule), so a generated job leaves a
+training step for the human.
 
 ### Licensing
 
@@ -579,6 +849,10 @@ job leaves a training step for the human.
   C18 if(A18> B18, 1, 0)
   A21 [enabled when $C$18] EdgeAIRead($A$0,$C$15,$D$15,$E$15,43.502,-23.226,177.552,42.557,356.599,2,50,0,0,0,"",0)
   ```
+
+  The sample (saved by firmware 26.1) passes 16 arguments to EdgeAIRead; the 26.2 help table lists 13 and the legacy
+  ViDiELRead jobs use 13 (`...,2,50,"",0`). Copy the formula from a job saved by the target firmware or insert the tool
+  in Vision Suite.
 
 - The first inspection after a restart, and after a run-time change of region or character size, is slower.
 - On the In-Sight 6900, EdgeAISegment uses the GPU only if trained (or retrained) on the controller.

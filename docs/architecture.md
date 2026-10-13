@@ -91,3 +91,35 @@ panels:
 | `scripts/capture-html.ps1` | Renders a report or panel to PNG with Edge (used for `docs/images`). |
 
 Test against a scratch job (File > New Job) or the demo, never a customer's job.
+
+## Backlog from the user's jobs (not implemented)
+
+These come from the verified review of the user's 85 exported jobs with cells (anonymised; counts only). Keep them out
+of the embedded guides (design-files, spreadsheet-primer) until the code exists, and check the code first: some items
+may have landed since this list was written. The reference cards already document the facts behind them.
+
+### validate_job (src/Formula.cs ValidateSheet)
+
+| Check | Hits in the corpus |
+|---|---|
+| `passFailCell` empty while a `Result_Pass` / `Job.Pass` cell exists, or pointing at an empty or text cell | 21 of 85 jobs (19 at an empty S17 with Job.Pass at S23; 2 at a header), plus both connector-built jobs |
+| `passFailCell` differs from the cell named `Job.Pass` / `Result_Pass` (info only; may be deliberate) | 1 further job |
+| `If(cond,k,k)` with the same constant in both branches | 2 jobs, no false positives |
+| Identical `Status`/`MultiStatus` formula with an absolute reference in 3+ consecutive rows of one column | 1 job (the limits-table defect). Do not use the looser rule "3+ rows share an absolute reference": it fires in 33 of 59 jobs because per-part tables repeat `GetX($A$9,B9)` |
+| EdgeAIClassify / ViDiELClassify 10th argument not a cell holding `CheckBox(...)`, or that box ticked (1) in a saved job | 0 of 46 calls (all compliant) |
+| SetJobTimeOut family or EdgeAI* names used while the camera firmware is below 26.1.0 | only the 2 connector-built jobs use the timers; they target 26.2 |
+
+### Layout template (src/JobLayout.cs)
+
+| Field | Builds | Seen in the user's jobs |
+|---|---|---|
+| set Job Pass/Fail cell after the build | `passFailCell` = Result_Pass, condition 11 (Vision Suite UI step) | 17 of 59 jobs set it |
+| `speed.mode: "gettime"` (only for legacy firmware below 26.1.0) | `GetTime(cell)` per timed row; total = `GetAllTime(A0)` alone in its cell | 39 of 59 jobs on 24.4-25.3 |
+| `banner.border: true` | `$A$0`, GetX/GetY/GetWidth-1/GetHeight-1 helpers and four `PlotLine(img,...,"",If({Pass},0x32CD32,0xFF0000),1,0,0)` | 32 of 85 jobs |
+| `results[].min` / `results[].max` | limit columns, row result `InRange(value,min,max)`, a `Status(row,"OK","NG","",0x00FF00,0xFF0000,0xFFFF00)` LED; Result_Pass = And of the row results unless a pass formula is given | limits tables in 2 jobs |
+| `status_led: true` | `Status({Pass},"PASS","FAIL","",0x00FF00,0xFF0000,0xFFFF00)` next to Result_Pass | Status in 20 of 59 jobs |
+| `counters: true` | `CountPassFail($A$0,{Pass},{Reset})`, Result_PassCount / FailCount / ErrorCount / TotalCount and a `Button("Reset")` setting | framework jobs (30 of 85) |
+| `navigation: true` | one `Jump("STEP n  title",$B$row)` per step beside the STEP 1 title; `Jump("Top",$A$0)` on every step title | 2 jobs |
+| step `switch: true` | `ListBox("Off","On")` + `CheckBox("Include in PASS")` in the step title row; rows get `[enabled-if]`; the step counts as `If(on&&include,stepPass,1)` | 20 snippet blocks in 5 jobs |
+| step row `results: ["X","Y","Angle","Score"]` | header text above and getters to the right of the tool cell, like Vision Suite's inserted result table | 205 of 217 column-A tool cells |
+| framework guard | detect `Job.Pass` / `'End` in column Z and keep panels out of S..Z, or refuse | 30 of 85 jobs |

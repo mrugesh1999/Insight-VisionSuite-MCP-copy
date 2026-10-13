@@ -1,15 +1,18 @@
 ---
 id: edge-ai
 title: Edge AI inspections in In-Sight spreadsheet jobs
-covers: EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead, GetClassLabel, GetScore, GetPassed, GetModelHealth, GetAnomalyScore, GetOutputMask, licence dongle, training workflow, hybrid PatMax + Edge AI
-sources: installed In-Sight 26.2 help (EdgeAI* topics, revision 26.2.0.88, 2026-08-08); spreadsheet-playbook and function-catalog cards; the user's jobs (EdgeAIClassify 28 uses, EdgeAISegment 3, EdgeAIAnomalyDetect 4); WP_EdgeLearning (WPEL-EN-04-2023)
+covers: EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead, ViDiELClassify, ViDiELSegment, ViDiELRead, Collect Samples, GetClassLabel, GetScore, GetPassed, GetModelHealth, GetAnomalyScore, GetOutputMask, Exact, licence dongle, training workflow, hybrid PatMax + Edge AI, decision patterns
+sources: installed In-Sight 26.2 help (EdgeAI* topics, revision 26.2.0.88, 2026-08-08); spreadsheet-playbook and function-catalog cards; review of the user's own jobs (46 classifier, 14 segmenter and 4 anomaly detector calls under EdgeAI* and legacy ViDiEL* names; anonymised); WP_EdgeLearning (WPEL-EN-04-2023)
 ---
 # Edge AI inspections in In-Sight spreadsheet jobs
 
-Edge AI tools learn from labelled example images instead of hand-tuned rules. Use them where rules struggle: high
-part-to-part variation, cosmetic or texture defects, deformable parts, appearance classes, and applications where
-tuning rules would take long and still leave escapes. Keep rule-based tools for gauging, precise position, counting
-clean objects and code reading: they are faster, deterministic and need no licence.
+Edge AI tools learn from labelled example images instead of hand-tuned rules. The most practical, bulletproof
+deployments are still rules-based: PatMax RedLine to locate, edge and defect tools to inspect, measurement tools to
+gauge. Add Edge AI (classify, segment, anomaly) in a hybrid only when it makes the job simpler: part variability too
+high for a pattern match, anomalies with no fixed form, or segmenting scratches and similar cosmetic defects. Edge AI
+adds processing time that depends on the camera hardware, so measure what it adds on the target before choosing it.
+Simplicity over complexity, if it does the job. Keep rule-based tools for gauging, precise position, counting clean
+objects and code reading: they are faster, deterministic and need no licence.
 
 ## Choose the approach
 
@@ -21,8 +24,10 @@ clean objects and code reading: they are faster, deterministic and need no licen
 | Text on difficult backgrounds or varying fonts | EdgeAIRead | pre-trained models read without font training |
 | Clean, high-contrast features with fixed geometry | rule-based (PatMax RedLine, blob, edge, histogram) | microseconds to milliseconds, numbers with traceable limits |
 
-A strong default is the **hybrid**: locate the part with PatMax RedLine, put a small region on it that follows the
-fixture, and run the Edge AI tool only inside that region. Small fixtured regions are faster and more robust.
+Start with the rule-based version. When Edge AI is needed, the default is the **hybrid**: locate the part with PatMax
+RedLine, put a small region on it that follows the fixture, and run the Edge AI tool only inside that region. Small
+fixtured regions are faster and more robust. A segment mask can also feed rule-based tools (blob, edge, measurement)
+so the limits stay numeric.
 
 ## Licence (check first)
 
@@ -37,19 +42,65 @@ fixture, and run the Edge AI tool only inside that region. Small fixtured region
 Region arguments are image or fixture coordinates; with an EditRegion control pass its values and fixture 0,0,0:
 
 ```text
-EdgeAIClassify($A$0,0,0,0,GetX({Window}),GetY({Window}),GetWidth({Window}),GetHeight({Window}),GetAngle({Window}),<classes>,<unclassified>,<confidence 70>,<show>)   13 args
+EdgeAIClassify($A$0,0,0,0,X,Y,Width,Height,Angle,CollectSamples,Unclassified 0|1,Confidence 70,Show)              13 args
 EdgeAIAnomalyDetect($A$0,0,0,0,X,Y,Width,Height,Angle,AnomalyThreshold,Show)                                         11 args
 EdgeAISegment($A$0,0,0,0,X,Y,Width,Height,Angle,FeatureSize 16|32|64|128,Threshold,Show)                              12 args
 ```
 
-Real uses from the user's jobs: `EdgeAIClassify($A$0,0,0,0,0,0,2448,2048,0,H14,1,70,0)`,
+`EdgeAIClassify` has 13 arguments. The classes are defined in the property sheet (Train tab), not in the formula. The
+26.2 help order is: Image, Fixture X/Y/Theta, Region X/Y/Width/Height/Angle, **Collect Samples**, Unclassified
+Detection, Confidence Threshold, Show. All 46 classifier calls in the user's jobs pass a cell holding the Collect
+Samples check box as the 10th argument, and every box is unticked (0) in the saved job:
+
+```text
+H14  CheckBox("Collect Samples")     tick only while loading training images; 0 in a saved job
+A14  EdgeAIClassify($A$0,0,0,0,X,Y,Width,Height,Angle,$H$14,<unclassified 0|1>,<confidence, default 70>,<show 0|1|2>)
+```
+
+Confidence is 70 in 41 of 45 calls. Unclassified Detection is split about evenly (0 in 22, 1 in 21). Other real uses:
 `EdgeAIAnomalyDetect($A$0,0,0,0,14,1247.333,2426.667,116.667,0,50,0)`, `EdgeAISegment($A$0,0,0,0,0,0,2448,2048,0,32,50,0)`.
-Always run `lookup_function` for the exact meaning of the classifier's 10th to 12th arguments before writing them.
 Show: 0 hidden unless the cell is selected, 1 results, 2 input and results.
 
-Results to read (Result_* cells): `GetClassLabel(tool)`, `GetScore(tool)`, `GetPassed(tool)`, `GetModelHealth(tool)`
-(train until it is high), `GetIsUnclassified(tool)`, `GetAnomalyScore(tool,0)`, `GetAnomalyThreshold(tool)`,
-`GetOutputMask(segment,"Scratch")` (an image: run DetectBlobs or ExtractHistogram on it for size limits).
+**Names by firmware.** New jobs target firmware 26.2 or newer and use the EdgeAI* names above. Before 26.1.0 the tools
+were `ViDiELClassify`, `ViDiELSegment` and `ViDiELRead`, with the same arguments. The user's 24.4-25.3 jobs use only the
+ViDiEL names and their 26.1 jobs only the EdgeAI names: read the legacy names in old jobs, never write them in new ones.
+
+Dropping a classifier on the sheet inserts its result block. The user's jobs keep it beside the tool:
+
+```text
+row r-1  'Health | 'Num Classes | 'Index | 'Label | 'Num Images | 'Score
+row r    A EdgeAIClassify(...)  B GetModelHealth(A)  C GetNClasses(A)  D 0  E GetClassLabel(A,0)  F GetNImages(A,0)  G GetScore(A,0)  H CheckBox("Collect Samples")
+row r+1                                                     D 1  E GetClassLabel(A,1)  F GetNImages(A,1)  G GetScore(A,1)  H 'Is Unclassified  I GetIsUnclassified(A)
+row r+2                                                          E 'Unlabeled          F GetNImages(A,-2)
+```
+
+Results to read (Result_* cells):
+- **Classifier.** Pass a class index: `GetClassLabel(tool,i)` and `GetScore(tool,i)`. The help marks the index optional,
+  but the user's jobs always pass it (256 + 256 calls). **Index 0 is the predicted class.** In all 44 saved results
+  GetScore(tool,0) is the highest score, and Cognex's Classify snippet names GetClassLabel(tool,0) "PredictedClass". Also
+  read `GetModelHealth(tool)` (train until it is high) and `GetIsUnclassified(tool)`.
+- **Anomaly detector** (one application, two jobs): `GetClassLabel(tool,0,1)` ("OK"/"NG"), `GetAnomalyScore(tool)`,
+  `GetPassed(tool)` and `GetOutputMask(tool)`. The help lists an Index argument for GetAnomalyScore; the jobs use the
+  one-argument form. `GetAnomalyThreshold(tool)` gives the threshold in use.
+- **Segmenter:** `GetOutputMask(seg,<class name>)`, usually with the name from a label cell, `GetClassLabel(seg,0)`. The
+  mask is an image: run DetectBlobs or ExtractHistogram on it for size limits.
+
+### Decision patterns in the user's jobs
+
+- **One classifier per region, then And.** Per classifier, `E3 GetClassLabel(A3,0)` and `K3 Exact(E3,"OK")`. Then
+  `K96 And(K3,K13,...)`, `K97 Not(K96)`, `[enabled-if K96] PlotString($A$0,"PASS",200,300,0x32CD32,32,0,1)` and
+  `[enabled-if K97] PlotString($A$0,"FAIL",200,300,0xFF0000,32,0,1)`. One job does this over 10 classifiers. The user's
+  jobs compare labels with `Exact` (54 calls in 14 jobs), never with `=`.
+- **Cascade.** A first classifier picks the view or variant (`A30 Exact(E29,"Side")`, `A31 Exact(E29,"Top")`). Later
+  tools run only on that branch (`[enabled-if A30] EdgeAIClassify(...)`). A disabled cell is not executed and **keeps its
+  last value** (help: Cell State), so a branch that did not run shows results from an earlier image. AND every branch
+  result with its selection bit, e.g. `If(And(C17=1,C18=1,C19=1),1,0)`, and wrap results in `ErrFree` so that an
+  untrained or failed tool counts as 0.
+- **Segment, then measure.** `GetOutputMask(seg,label)`, then `DetectBlobs(mask,0,0,0,X,Y,W,H,0,0,0,0,10,0,1,1,0,50,2000000,1)`,
+  then `SortBlobs(blobs,...)`. The blob X/Y fixtures InspectEdge / FindLine measurements. This chain is in 10 of the 11
+  jobs that use GetOutputMask.
+- **Fixed regions.** 64 of 71 Edge AI calls in the user's distinct jobs use fixture 0,0,0 with a fixed region. For parts
+  that move, the PatMax-fixtured hybrid is still the default.
 
 ## Layout recipe (hybrid, classification)
 
@@ -58,7 +109,8 @@ Results to read (Result_* cells): `GetClassLabel(tool)`, `GetScore(tool)`, `GetP
   {"name": "SearchRegion", "label": "Where to look for the part", "type": "region", "x": 300, "y": 400, "w": 1800, "h": 1200},
   {"name": "PartModel", "label": "Part pattern", "type": "composite_region", "shapes": [{"shape": "rect", "x": 900, "y": 800, "w": 400, "h": 300}]},
   {"name": "TrainPart", "label": "Train the part pattern on this image", "type": "button", "caption": "Train part", "build_trigger": true},
-  {"name": "MinConfidence", "label": "Lowest classifier confidence that counts", "type": "float", "min": 0, "max": 100, "value": 70}
+  {"name": "MinConfidence", "label": "Lowest classifier confidence that counts", "type": "float", "min": 0, "max": 100, "value": 70},
+  {"name": "CollectSamples", "label": "Collect training images (tick only while loading images)", "type": "checkbox", "checked": false}
 ],
 "steps": [
   {"title": "LOCATE THE PART", "rows": [
@@ -68,17 +120,21 @@ Results to read (Result_* cells): `GetClassLabel(tool)`, `GetScore(tool)`, `GetP
       "fixture": ["GetX({Find},0)", "GetY({Find},0)", "GetAngle({Find},0)"], "fixture_at": [1100, 950, 0]}}
   ]},
   {"title": "CLASSIFY", "rows": [
-    {"name": "Classifier", "label": "Edge AI classifier (train it in Vision Suite)", "formula": "EdgeAIClassify($A$0,0,0,0,GetX({Window}),GetY({Window}),GetWidth({Window}),GetHeight({Window}),GetAngle({Window}),<see lookup_function>,1,{MinConfidence},0)", "timed": true,
+    {"name": "Classifier", "label": "Edge AI classifier (train it in Vision Suite)", "formula": "EdgeAIClassify($A$0,0,0,0,GetX({Window}),GetY({Window}),GetWidth({Window}),GetHeight({Window}),GetAngle({Window}),{CollectSamples},1,{MinConfidence},0)", "timed": true,
      "note": "Property sheet: add the training images, label each class, train until Model Health is high."}
   ]}
 ],
 "results": [
-  {"name": "Pass", "label": "Part is the expected class", "formula": "If(ErrFree(GetPassed({Classifier})),GetPassed({Classifier}),0)", "pass": true},
-  {"name": "Class", "label": "Class found", "formula": "GetClassLabel({Classifier})"},
-  {"name": "Confidence", "label": "Classifier confidence", "formula": "GetScore({Classifier})", "unit": "%"},
+  {"name": "Class", "label": "Class found", "formula": "GetClassLabel({Classifier},0)"},
+  {"name": "Pass", "label": "Part is the expected class", "formula": "ErrFree(Exact({Class},\"OK\"))", "pass": true},
+  {"name": "Confidence", "label": "Classifier confidence", "formula": "GetScore({Classifier},0)", "unit": "%"},
   {"name": "ModelHealth", "label": "Model health (train more if low)", "formula": "GetModelHealth({Classifier})"}
 ]
 ```
+
+"OK" stands for the good class exactly as named in the Train tab. `GetPassed(tool)` is what Cognex's Classify snippet
+uses, but the user's own cells never use it. The layout checkbox standing in for Collect Samples is untested: check it
+with a dry run and in Vision Suite.
 
 ## Training workflow with the connector
 
@@ -94,8 +150,9 @@ Results to read (Result_* cells): `GetClassLabel(tool)`, `GetScore(tool)`, `GetP
 
 ## Speed
 
-- Edge AI tools are usually the slowest cells: time them on the target camera, not the emulator. Smaller regions and
-  larger feature sizes (Segment) are faster.
+- Edge AI tools are usually the slowest cells, and how slow depends on the camera hardware: time them on the target
+  camera, not the emulator, and report what each one adds to the total (`timed: true`, Profile Job). If the rules-based
+  version meets the cycle time and the accuracy, keep it. Smaller regions and larger feature sizes (Segment) are faster.
 - `SetJobTimeOut` does not interrupt an Edge AI tool. Guard it: compare `GetJobTimeOutRemaining(...)` with the tool's
   expected time in an `If`, and use it as the tool's enable.
 - The first inspection after a restart, and after a run-time change of region size, is slower.
@@ -104,5 +161,7 @@ Results to read (Result_* cells): `GetClassLabel(tool)`, `GetScore(tool)`, `GetP
 
 - Installed In-Sight 26.2 help, EdgeAIClassify / EdgeAISegment / EdgeAIAnomalyDetect / EdgeAIRead topics (revision 26.2.0.88): parameters, outputs, training rules.
 - spreadsheet-playbook and function-catalog cards (this library): when to use AI, getters, licensing, timing.
-- The user's own jobs (search_jobs): argument counts and real formulas above.
+- The user's own jobs (search_jobs and a review of 101 exported jobs, anonymised): argument counts, result blocks,
+  decision patterns and real formulas above.
+- Application-engineering guidance from the user: rules first, Edge AI in a hybrid only where it makes the job simpler.
 - WP_EdgeLearning (WPEL-EN-04-2023): training with few images.

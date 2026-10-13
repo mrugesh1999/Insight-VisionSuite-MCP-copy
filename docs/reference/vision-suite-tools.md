@@ -120,6 +120,9 @@ reading difficulty and with character-size variation.
 | Pre-Trained v2 Standard (default) | as v1 | loose, around an average character; variable-width fonts | -15 % to +30 % |
 | Pre-Trained v2 Complete | upper and lower case, digits, all printable ASCII, euro sign | between upper- and lower-case height | -15 % to +30 % |
 
+- **Formula:** the 26.2 help table lists 13 arguments, the legacy ViDiELRead calls in the user's jobs use 13, and Cognex's
+  26.1-era sample job TimeoutForELTool passes 16. Insert the tool in Vision Suite or copy the formula from a job saved by
+  the target firmware (search_jobs) rather than writing it from the table.
 - **Region:** must stay inside the image (else #ERR). Leave at least 0.5 character height above and below and at least
   one character width at each side. The ELRead guide recommends one line of text and one font per ROI for size
   optimisation.
@@ -182,9 +185,11 @@ not covered; the 25.3.0 bulletin points to WebSDK documentation and an updated I
 
 ## Job design notes
 
-- **Check firmware first.** TrainBead/InspectBead, Charts and Job Validation need 25.1.0+; Profile Job, Timer, dot
-  calibration 25.3.0+; SetJobTimeOut and the EdgeAI* names 26.1.0+. Jobs re-saved on 24.4.0+ do not load on older
-  firmware.
+- **Check firmware first.** New jobs target firmware 26.2 or newer, which has everything below; older firmware is not
+  a target. TrainBead/InspectBead, Charts and Job Validation need 25.1.0+; Profile Job, Timer, dot calibration
+  25.3.0+; SetJobTimeOut and the EdgeAI* names 26.1.0+. Jobs re-saved on 24.4.0+ do not load on older firmware. When
+  reading a legacy job (24.x-25.x), expect ViDiEL* names and timing with `GetTime` / `GetAllTime(A0)` instead of the
+  SetJobTimeOut family.
 - **Bead jobs:** fixture to PatMax, radius about 3x bead width, Caliper Spacing as the minimum defect length, Defect Length
   Min to suppress one-caliper noise. Pass logic from GetBeadDefectCount(cell, 0) == 0, wrapping per-defect getters in
   ErrFree. Training is interactive (Find Bead Paths, Train Bead Path), so plan a manual step; the connector cannot paste

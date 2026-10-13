@@ -887,7 +887,20 @@ namespace IsvsMcp
                 if (e == null) return;
                 var folder = JobFolderOf(cfg);
                 var p = LoadPlan(folder);
-                if (p == null) { ToBuffer(cfg.DefaultProject, e); LastAfterToolMs = sw.Elapsed.TotalMilliseconds; LastAfterToolSplit = "buffered"; return; }
+                if (p == null)
+                {
+                    ToBuffer(cfg.DefaultProject, e);
+                    // Online-only functions get their camera checks in project memory with or without a plan
+                    if (tool == "import_to_vision_suite" && Session.ProjectConfirmed)
+                    {
+                        var saveAs = args == null ? null : args.Str("save_as");
+                        CameraChecks(e, ProjectOf(cfg, folder), folder != null ? JobName(cfg, folder, null) : NameOf(Path.GetFileNameWithoutExtension(saveAs ?? "")));
+                        FlushMemory();
+                    }
+                    LastAfterToolMs = sw.Elapsed.TotalMilliseconds;
+                    LastAfterToolSplit = "buffered";
+                    return;
+                }
                 double tLoad = sw.Elapsed.TotalMilliseconds;
                 e["n"] = p.MaxN + 1;
                 p.Ledger.Add(e);
@@ -899,11 +912,23 @@ namespace IsvsMcp
                 LastAfterToolSplit = "load " + tLoad.ToString("0.0", Inv) + ", gates " + (tAdvance - tLoad).ToString("0.0", Inv) +
                                      ", save " + (sw.Elapsed.TotalMilliseconds - tAdvance).ToString("0.0", Inv);
                 line = PlanLine(p, st);
-                if (st.From != st.To) moved = "Plan: " + st.From + " → " + st.To;
+                if (st.From != st.To) moved = MoveNote(p, st);
             }
             if (line != null) r.Text(line);
             if (moved != null) SessionNote(moved);
             LastAfterToolMs = sw.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>The dashboard row for a move: "Plan: design checks passed → build", "Plan: evaluate failed → refine 1/5".</summary>
+        static string MoveNote(PlanDoc p, Step st)
+        {
+            var to = p.Node == "done" ? "complete" : p.Node.Replace('_', ' ');
+            if (p.Node == "refine") to += " " + Json.AsInt(p.Loop["count"], 0) + "/" + Json.AsInt(p.Loop["cap"], 5) + (p.State("refine").Str("state") == "needs_user" ? ", needs you" : "");
+            var from = (st.From ?? "").Replace('_', ' ');
+            if (st.Failed && st.Judged != null) return "Plan: evaluate failed → " + to;
+            if (p.Node == "design" && p.State("evaluate").Str("state") == "calibrated") return "Plan: calibration run measured → design";
+            if (p.Index(p.Node) >= 0 && (p.Index(st.From) < 0 || p.Index(p.Node) < p.Index(st.From))) return "Plan: back to " + to;
+            return "Plan: " + from + (p.Def(st.From) != null && p.Def(st.From).Str("kind") == "user" ? " approved" : " checks passed") + " → " + to;
         }
 
         static void SessionNote(string text)

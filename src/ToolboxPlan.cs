@@ -156,10 +156,8 @@ namespace IsvsMcp
                             text = sb.ToString().TrimEnd();
                         }
                         else text = Memory.Digest(doc) + (all.Count > 0 ? "\n(job_memory read full=true for every entry; " + Path.GetFileName(path) + " in the " + (pc ? "connector's data folder" : "project folder") + ")" : "");
-                        var active = all.Where(Memory.IsActive).ToList();
                         var r = new ToolResult().Text(text);
-                        r.Structured = Json.Obj("count", active.Count, "open", active.Count(e => Memory.Status(e) == "open"),
-                                                "recent", active.Skip(Math.Max(0, active.Count - 2)).Select(e => (object)Memory.Describe(e, 80)).ToList());
+                        r.Structured = Memory.Summary(doc);
                         return r;
                     }
             }

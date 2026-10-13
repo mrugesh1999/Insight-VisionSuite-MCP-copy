@@ -101,6 +101,13 @@ const server = http.createServer((req, res) => {
     assert.equal(await f.locator('#streamCount').innerText(), '2/2');
     assert.match(await f.locator('#result').innerText(), /3\s*OK[\s\S]*1\s*NG/);
     assert.match(await f.locator('.task').nth(1).innerText(), /412 cells/);
+    // the application plan: one headline under the eyebrow, from session.plan (a failed evaluate, refine 1 of 5)
+    assert.equal(await f.locator('#planLine').isVisible(), false, 'No plan, no headline');
+    await page.evaluate(() => { const s = state.session; s.rev++; s.plan = { type: 'orientation', title: 'Orientation and polarity', variant: 'two_features', node: 'refine', index: 8, count: 11,
+      state: 'current', loop: [1, 5], gates: [{ label: 'labels_match', ok: false, why: '11/12' }, { label: 'speed', ok: true, why: '21 ms' }], waiting: 'edit, dry_run, preview, import.' } });
+    await f.locator('#planLine:visible').waitFor();
+    assert.equal(await f.locator('#planLine').innerText(), 'Plan · Orientation · 8/11 · evaluate failed · refine 1/5');
+    assert.equal(await f.locator('#planLine .bad').innerText(), 'evaluate failed');
     let calls = await page.evaluate(() => calls);
     assert.equal(calls.filter(c => c.method === 'tools/call' && c.params.name === 'workspace_setup' && c.params.arguments.action === 'ready').length, 1);
     assert.equal(calls.filter(c => c.method === 'ui/message').length, 1);
@@ -150,6 +157,6 @@ const server = http.createServer((req, res) => {
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, plan headline and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

@@ -34,14 +34,16 @@ namespace IsvsMcp
             return Path.Combine(Path.GetDirectoryName(jobPath), "Claude-Designs", Path.GetFileNameWithoutExtension(jobPath) + ".design.json");
         }
 
-        /// <summary>Keeps the design a job was built from (the import request, layout and all).</summary>
-        public static string SaveDesign(string jobPath, JsonObject design)
+        /// <summary>Keeps the design a job was built from (the import request, layout and all). <paramref name="builtHash"/>:
+        /// the design hash of the build that saved the job, so later runs name the design they ran on.</summary>
+        public static string SaveDesign(string jobPath, JsonObject design, string builtHash = null)
         {
             var copy = new JsonObject();
             copy["about_this_file"] = "Design of " + Path.GetFileName(jobPath) + ", saved by the In-Sight Vision Suite connector for Claude on " +
                                       DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ". Re-build it with import_to_vision_suite spec_file=<this file>, or ask Claude to adapt it.";
             foreach (var kv in design)
-                if (kv.Key != "spec_file" && kv.Key != "dry_run" && kv.Key != "about_this_file") copy[kv.Key] = kv.Value;
+                if (kv.Key != "spec_file" && kv.Key != "dry_run" && kv.Key != "about_this_file" && kv.Key != "built_design") copy[kv.Key] = kv.Value;
+            if (!string.IsNullOrEmpty(builtHash)) copy["built_design"] = builtHash;
             var path = DesignPath(jobPath);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, Json.Write(copy, true), new UTF8Encoding(false));
@@ -50,7 +52,7 @@ namespace IsvsMcp
 
         /// <summary>A small edit of an existing job (start_from='open'): its cells replace the same addresses in the
         /// saved design's hand-placed cells, so the design keeps rebuilding the job as it is now.</summary>
-        public static string MergePatch(string jobPath, JsonObject patch, string baseJob = null)
+        public static string MergePatch(string jobPath, JsonObject patch, string baseJob = null, string builtHash = null)
         {
             var path = DesignPath(jobPath);
             if (!File.Exists(path) && baseJob != null)
@@ -65,7 +67,7 @@ namespace IsvsMcp
                 }
                 if (File.Exists(from)) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.Copy(from, path, true); }
             }
-            if (!File.Exists(path)) return SaveDesign(jobPath, patch);
+            if (!File.Exists(path)) return SaveDesign(jobPath, patch, builtHash);
             var design = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject ?? new JsonObject();
             var add = (patch.Arr("cells") ?? new List<object>()).OfType<JsonObject>().ToList();
             var addrs = new HashSet<string>(add.Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
@@ -75,7 +77,20 @@ namespace IsvsMcp
             var log = design.Arr("edits") ?? new List<object>();
             log.Add(Json.Obj("at", DateTime.Now.ToString("s"), "cells", string.Join(",", addrs.ToArray())));
             design["edits"] = log;
-            return SaveDesign(jobPath, design);
+            return SaveDesign(jobPath, design, builtHash);
+        }
+
+        /// <summary>The design hash of the build that saved the job (kept in its design file), or null.</summary>
+        public static string BuiltDesign(string jobPath)
+        {
+            try
+            {
+                var path = DesignPath(jobPath);
+                if (!File.Exists(path)) return null;
+                var d = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject;
+                return d == null ? null : d.Str("built_design");
+            }
+            catch (Exception) { return null; }
         }
 
         /// <summary>Forgets earlier test-image results (the job was rebuilt, so they no longer apply), screenshots included
@@ -219,8 +234,8 @@ namespace IsvsMcp
             catch (Exception) { return false; }
         }
 
-        /// <summary>Stores one test image's named results and screenshot.</summary>
-        public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng, string set = null)
+        /// <summary>Stores one test image's named results and screenshot, with the design hash of the job it ran on.</summary>
+        public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng, string set = null, string design = null)
         {
             var dir = Folder(jobPath);
             Directory.CreateDirectory(Path.Combine(dir, "screenshots"));
@@ -239,7 +254,7 @@ namespace IsvsMcp
             var all = File.Exists(runsPath) ? Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject() : new JsonObject();
             var entry = new JsonObject();
             foreach (var kv in results) entry[kv.Key] = kv.Value;
-            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + Path.GetFileName(shot), "set", set);
+            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + Path.GetFileName(shot), "set", set, "design", design);
             File.WriteAllText(runsPath, Json.Write(all, true), new UTF8Encoding(false));
         }
 
@@ -304,7 +319,7 @@ namespace IsvsMcp
             if (File.Exists(designPath)) File.Copy(designPath, Path.Combine(dir, name + ".design.json"), true);
             var runs = LoadRuns(jobPath);
             var html = Path.Combine(dir, name + ".html");
-            var app = design == null ? null : design.Obj("application");
+            var app = WithProjectMemory(tb, jobPath, design == null ? null : design.Obj("application"));
             // the camera: as the application names it, else the camera chosen in Quick Start
             var proposed = app == null ? null : app.Obj("proposed_system");
             var info = Reference.Camera(proposed != null && proposed.Str("camera") != null ? Regex.Match(proposed.Str("camera"), @"IS\s?[\w-]+|ISL38-\d+", RegexOptions.IgnoreCase).Value.Replace(" ", "") : null)
@@ -341,6 +356,85 @@ namespace IsvsMcp
             File.Move(tmp, zip);
 
             return Json.Obj("folder", dir, "report", html, "pdf", pdf, "pdfNote", pdfNote, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
+        }
+
+        /// <summary>
+        /// The report's application block with the project memory added (the design file is not changed): the user's
+        /// requirements (source user only) as rows the block does not already have, and open questions and camera checks
+        /// as next steps. Only for a job inside the chosen project folder.
+        /// </summary>
+        static JsonObject WithProjectMemory(Toolbox tb, string jobPath, JsonObject app)
+        {
+            var project = tb.Cfg.DefaultProject;
+            if (string.IsNullOrEmpty(project) || !Session.ProjectConfirmed || !Setup.IsInside(jobPath, project)) return app;
+            var path = Memory.PathFor(project);
+            if (!File.Exists(path)) return app;
+            List<JsonObject> active;
+            try { active = Memory.Entries(Memory.Load(path)).Where(Memory.IsActive).ToList(); }
+            catch (Exception) { return app; }
+            var reqs = active.Where(e => e.Str("kind") == "requirement" && e.Str("source") == "user").ToList();
+            var open = active.Where(e => e.Str("kind") == "question" || e.Str("kind") == "camera_check").ToList();
+            if (reqs.Count == 0 && open.Count == 0) return app;
+            var o = app == null ? new JsonObject() : (JsonObject)Json.Parse(Json.Write(app));
+
+            // rows the block already has (same label or same value) stay as Claude wrote them
+            var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string, string> row = (l, v) => { have.Add((l ?? "").Trim()); if (!string.IsNullOrWhiteSpace(v)) have.Add("=" + v.Trim()); };
+            Action<object> collect = rows =>
+            {
+                foreach (var r in (rows as List<object>) ?? new List<object>())
+                {
+                    var pair = r as List<object>;
+                    var obj = r as JsonObject;
+                    if (pair != null && pair.Count > 0) row(Json.AsString(pair[0]), pair.Count > 1 ? Json.AsString(pair[1]) : null);
+                    else if (obj != null) row(obj.Str("label") ?? obj.Str("name"), obj.Str("value"));
+                }
+                var dict = rows as JsonObject;
+                if (dict != null) foreach (var kv in dict) row(kv.Key, Json.AsString(kv.Value));
+            };
+            var groups = o["requirements"] as JsonObject;
+            var list = o["requirements"] as List<object>;
+            if (groups != null) foreach (var kv in groups) collect(kv.Value);
+            if (list != null) foreach (var g in list.OfType<JsonObject>()) collect(g["rows"]);
+            var add = new List<object>();
+            foreach (var e in reqs)
+            {
+                var label = RequirementLabel(e);
+                var value = Memory.Show(e["value"]);
+                value = value.Length > 0 ? value + (e.Str("unit") != null ? " " + e.Str("unit") : "") : e.Str("text") ?? "";
+                if (value.Length == 0 || have.Contains(label) || have.Contains("=" + value.Trim())) continue;
+                row(label, value);
+                add.Add(Json.Arr(label, value));
+            }
+            if (add.Count > 0)
+            {
+                if (list != null) list.Add(Json.Obj("group", "Stated requirements", "rows", add));
+                else
+                {
+                    if (groups == null) { groups = new JsonObject(); o["requirements"] = groups; }
+                    var stated = groups.Arr("Stated requirements");
+                    if (stated != null) stated.AddRange(add); else groups["Stated requirements"] = add;
+                }
+            }
+            var next = o.Arr("next_steps") ?? new List<object>();
+            foreach (var e in open.Take(6))
+            {
+                var text = (e.Str("kind") == "question" ? "Open question: " : "Camera check: ") + (e.Str("text") ?? Memory.Describe(e, 160));
+                if (!next.Any(x => string.Equals(Json.AsString(x), text, StringComparison.OrdinalIgnoreCase))) next.Add(text);
+            }
+            if (next.Count > 0) o["next_steps"] = next;
+            return o;
+        }
+
+        /// <summary>"processing_budget_ms" → "Processing budget"; a requirement without a key is labelled by its kind.</summary>
+        static string RequirementLabel(JsonObject e)
+        {
+            var key = e.Str("key");
+            if (string.IsNullOrEmpty(key)) return "Requirement";
+            var words = key.Split(new[] { '_', '-', ' ' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (words.Count > 1 && new[] { "ms", "ppm", "mm", "um", "deg", "s", "pct", "hz", "px" }.Contains(words[words.Count - 1].ToLowerInvariant())) words.RemoveAt(words.Count - 1);
+            var s = string.Join(" ", words.ToArray());
+            return s.Length == 0 ? "Requirement" : char.ToUpperInvariant(s[0]) + s.Substring(1);
         }
 
         private static byte[] ToJpeg(byte[] png, int maxSide, long quality)

@@ -520,6 +520,7 @@ namespace IsvsMcp
                 if (!Session.ProjectConfirmed && !string.IsNullOrEmpty(Cfg.DefaultProject))
                     sb.AppendLine("Last used (only a suggestion, NOT chosen): project " + Cfg.Display(Cfg.DefaultProject) + ", camera " + (Cfg.DefaultModel ?? "-") + ".");
                 if (key == null) sb.AppendLine("Edge AI licence key (USB): not found - Edge AI tools would show errors in the emulator.");
+                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project)) sb.AppendLine(l);
             }
             else
             {
@@ -537,8 +538,14 @@ namespace IsvsMcp
                 sb.AppendLine("Choices: camera model " + ch.Model + (Session.ModelConfirmed ? "" : " (remembered, not confirmed)") + ", In-Sight " + ch.Version +
                               ", project folder " + (projectChosen ? ch.Project : "NOT CHOSEN (ask the user, then workspace_setup action='choose' project_folder=...)") +
                               ", job " + (ch.NewJob ? "NEW (build from scratch, start_from='blank'; it gets its own folder in the project)" : ch.Job ?? "-") + ", images " + (ch.Images ?? "-") + ".");
-                if (ch.Sets != null) sb.AppendLine("Image sets (" + Cfg.Display(JobFolders.ManifestPath(ch.Sets.Folder)) + "): " + ch.Sets.Train.Count + " training, " + ch.Sets.Test.Count + " test.");
+                if (ch.Sets != null)
+                {
+                    int labelled = ch.Sets.All.Count(f => ch.Sets.LabelOf(f) != null);
+                    sb.AppendLine("Image sets (" + Cfg.Display(JobFolders.ManifestPath(ch.Sets.Folder)) + "): " + ch.Sets.Train.Count + " training, " + ch.Sets.Test.Count + " test" +
+                                  (labelled > 0 ? ", " + labelled + " labelled" + (ch.Sets.Classes.Count > 0 ? " (" + string.Join(", ", ch.Sets.Classes.ToArray()) + ")" : "") : ", not labelled yet") + ".");
+                }
                 if (matching.Count > 0 && set != null && !matching.Contains(ch.Model)) sb.AppendLine("Camera models whose sensor matches the images: " + string.Join(", ", matching.ToArray()) + ".");
+                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project)) sb.AppendLine(l);
             }
 
             // ---------------- structure for the panel
@@ -600,6 +607,19 @@ namespace IsvsMcp
             return result;
         }
 
+        /// <summary>"Plan: ..." and "Project memory: ..." for the check: a resumed session sees where the job stands.</summary>
+        private List<string> PlanAndMemoryLines(string project)
+        {
+            var lines = new List<string>();
+            try
+            {
+                lines.Add(Plans.StatusLine() ?? "Plan: none yet (study and label the images, then job_plan action='start').");
+                if (Directory.Exists(project)) lines.Add(Memory.Headline(project));
+            }
+            catch (Exception ex) { Log.Write("Plan and memory lines: " + ex.Message); }
+            return lines;
+        }
+
         /// <summary>Orders "26.2.0" > "25.3.1" > "6.4.0".</summary>
         private sealed class VersionOrder : IComparer<string>
         {
@@ -630,6 +650,12 @@ namespace IsvsMcp
             o["busy"] = Session.Busy();
             o["elapsed"] = Session.Elapsed();
             o["lastRun"] = Session.LastRun;
+            // the application plan and project memory of the chosen project (both cached until their file changes)
+            if (Session.ProjectConfirmed)
+            {
+                try { o["plan"] = Plans.Summary(); } catch (Exception ex) { Log.Write("Plan summary: " + ex.Message); }
+                try { o["memory"] = Memory.Summary(Cfg.DefaultProject); } catch (Exception ex) { Log.Write("Memory summary: " + ex.Message); }
+            }
             if (full)
             {
                 o["projectConfirmed"] = Session.ProjectConfirmed;

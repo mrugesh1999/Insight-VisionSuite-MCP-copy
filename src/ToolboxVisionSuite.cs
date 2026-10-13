@@ -230,6 +230,12 @@ namespace IsvsMcp
             var pkg = JobPackage.Build(this, job, null, null, null);
             var r = new ToolResult().Text("Job package for " + Cfg.Display(job) + " is ready.");
             JobPackage.Describe(this, pkg, r, true);
+            // for the application plan: the report has the application pages when the design holds an application block
+            JsonObject saved = null;
+            try { if (File.Exists(JobPackage.DesignPath(job))) saved = Json.Parse(File.ReadAllText(JobPackage.DesignPath(job), Encoding.UTF8)) as JsonObject; }
+            catch (Exception) { }
+            var application = saved == null ? null : saved.Obj("application");
+            r.Evidence = Json.Obj("application", application != null && application.Count > 0);
             if (removed != null)
             {
                 r.Text(removed.Count == 0 ? "Clean-up: nothing to remove; the folder holds only the job, its design, the image sets and this report."
@@ -342,25 +348,34 @@ namespace IsvsMcp
             var layoutNotes = new List<string>();
             args = ExpandDesign(args, layoutNotes);
             var cells = args.Arr("cells") ?? new List<object>();
+            var thenSteps = (args.Arr("then") ?? new List<object>()).OfType<JsonObject>().ToList();
             Sheet sheet;
             if (args.Str("start_from") == "blank" || !args.Has("base_job"))
-                sheet = JobBuilder.BuildBlank(Json.Obj("cells", cells, "then", args.Arr("then") ?? new List<object>()), null, null).Sheet;
+                sheet = JobBuilder.BuildBlank(Json.Obj("cells", cells, "then", thenSteps.Cast<object>().ToList()), null, null).Sheet;
             else
             {
-                var spec = Json.Obj("cells", cells);
-                if (args.Has("range")) spec["delete"] = args.Str("range");
+                // as the build does: the paste block is cleared, then the cells and the 'then' cells are written
+                var all = new List<object>(cells);
+                foreach (var st in thenSteps) all.AddRange(st.Arr("cells") ?? new List<object>());
+                var spec = Json.Obj("cells", all);
+                var block = PasteRange(args, cells);
+                if (block != null) spec["delete"] = block;
                 sheet = JobBuilder.Build(Cfg.Resolve(args.Str("base_job")), spec, null, null).Sheet;
             }
+            var designHash = DesignHashOf(sheet, cells, thenSteps);
             var lastRow = sheet.Cells.Select(c => c.Row).DefaultIfEmpty(0).Max();
             var rows = (args.Str("rows") ?? ("0-" + Math.Min(lastRow, 45))).Split('-');
             var cols = (args.Str("cols") ?? "A-X").Split('-');
             int r0 = int.Parse(rows[0]), r1 = int.Parse(rows[rows.Length - 1]);
             int c0 = char.ToUpperInvariant(cols[0][0]) - 'A', c1 = char.ToUpperInvariant(cols[cols.Length - 1][0]) - 'A';
             var png = SheetPreview.Render(sheet, r0, r1, c0, c1, Json.AsInt(args["max_width"] ?? 1800, 1800));
-            return new ToolResult().Text("Layout preview, rows " + r0 + "-" + r1 + ", columns " + (char)('A' + c0) + "-" + (char)('A' + c1) +
-                                         " (" + sheet.Cells.Count() + " cells in the design, last row " + lastRow + "; formulas show the function they call - values appear once the job runs)." +
-                                         (layoutNotes.Count > 0 ? "\n" + string.Join("\n", layoutNotes.ToArray()) : ""))
-                                   .Image(png, "image/png");
+            var r = new ToolResult().Text("Layout preview, rows " + r0 + "-" + r1 + ", columns " + (char)('A' + c0) + "-" + (char)('A' + c1) +
+                                          " (" + sheet.Cells.Count() + " cells in the design, last row " + lastRow + "; formulas show the function they call - values appear once the job runs)." +
+                                          (layoutNotes.Count > 0 ? "\n" + string.Join("\n", layoutNotes.ToArray()) : "") +
+                                          "\nDesign hash " + designHash + " (a dry run and a build of this design give the same hash).")
+                                    .Image(png, "image/png");
+            r.Evidence = Json.Obj("design", designHash);
+            return r;
         }
 
         private ToolResult VisionSuiteRunImages(JsonObject args)
@@ -382,7 +397,14 @@ namespace IsvsMcp
             {
                 var s = Json.AsString(x);
                 var named = sets == null ? null : sets.Get(s);
-                if (named != null) { images.AddRange(named); setName = setName == null ? s.ToLowerInvariant() : "mixed"; continue; }
+                if (named != null)
+                {
+                    images.AddRange(named);
+                    var which = s.ToLowerInvariant();
+                    which = which == "training" ? "train" : which == "testing" || which == "validation" ? "test" : which;
+                    setName = setName == null ? which : "mixed";
+                    continue;
+                }
                 if (sets == null && (s == "train" || s == "test" || s == "all")) throw new ToolException("There are no image sets for this job yet: create them with image_sets (training set + held-back test set).");
                 var pth = ResolveInProject(s);
                 if (Directory.Exists(pth)) images.AddRange(Directory.GetFiles(pth).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
@@ -777,8 +799,11 @@ namespace IsvsMcp
             sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
                           (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards).");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
-            int idx = 0, passes = 0, fails = 0, shotsSent = 0;
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0, withErrors = 0;
             var times = new List<double>();
+            // the design the open job was built from, and per image what the plan's gates read (Result_* and Speed_TotalMs)
+            var design = JobPackage.BuiltDesign(jobFile);
+            var perImage = new List<object>();
             int filmPos = -1;
             // results come from the saved copies, so the grid can stay hidden for the whole run (screenshots need no clicks)
             using (VisionSuiteUi.ImageOnlyView())
@@ -819,7 +844,19 @@ namespace IsvsMcp
                 using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
-                try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                if (errs > 0) withErrors++;
+                var values = new JsonObject();
+                foreach (var kv in named)
+                {
+                    double v;
+                    if ((kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) || string.Equals(kv.Key, "Speed_TotalMs", StringComparison.OrdinalIgnoreCase)) &&
+                        double.TryParse(kv.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v))
+                        values[kv.Key] = JsonNumber.From(v);
+                }
+                double ms = total == null ? double.NaN : Json.AsDouble(total, double.NaN);
+                perImage.Add(Json.Obj("name", file != null ? Path.GetFileName(file) : label, "label", sets == null || file == null ? null : sets.LabelOf(file),
+                                      "pass", pass.HasValue ? (object)pass.Value : null, "ms", double.IsNaN(ms) ? null : (object)Math.Round(ms, 1), "errs", errs, "values", values));
             }
             foreach (var copy in new[] { RunCopy(jobFile, runDir, 1), RunCopy(jobFile, runDir, 2) })
                 try { File.Delete(copy); } catch (Exception) { }
@@ -839,6 +876,10 @@ namespace IsvsMcp
                                        "at", DateTime.Now.ToString("HH:mm"));
             Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
                          (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
+            // the plan judges this run against the image labels; the per-image values are used then and never kept
+            result.Evidence = Json.Obj("set", setName, "design", design, "n", frames.Count, "pass", passes, "fail", fails, "errors", withErrors,
+                                       "max_ms", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null, "avg_ms", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null,
+                                       "images", perImage);
             // results and screenshots are recorded for the report; the report itself is written once, by document_job, when the job is final
             result.Text("Recorded for the report: " + frames.Count + " image(s). The report is written once, with document_job, when the job is final.");
             return result;
@@ -1000,6 +1041,10 @@ namespace IsvsMcp
                 }
             }
             var sheet = res.Sheet;
+            // for the application plan: the design hash (the same in the dry run, the preview and the build) and what the design holds
+            var designHash = DesignHashOf(sheet, cells, thenSteps);
+            var facts = Plans.DesignFacts(sheet, designArgs.Obj("layout"));
+            var evidence = ImportEvidence(args.Bool("dry_run"), designHash, res.Issues, facts);
             // What gets pasted first: the design's own cells (a 'then' step may later change some of them).
             var firstPass = blank ? JobBuilder.BuildBlank(Json.Obj("cells", cells), null, null).Sheet : sheet;
             var block = firstPass.Cells.Where(c => CellAddr.InRange(c.Address, range)).ToList();
@@ -1025,9 +1070,19 @@ namespace IsvsMcp
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
+            sb.AppendLine(DesignLine(designHash, facts));
             if (errors.Count > 0 && !args.Bool("allow_errors"))
-                return ToolResult.Error(sb.AppendLine("Not imported because of validation errors (fix them or pass allow_errors=true).").ToString().TrimEnd());
-            if (args.Bool("dry_run")) return new ToolResult().Text(sb.AppendLine("DRY RUN — Vision Suite was not touched.").ToString().TrimEnd());
+            {
+                var refused = ToolResult.Error(sb.AppendLine("Not imported because of validation errors (fix them or pass allow_errors=true).").ToString().TrimEnd());
+                refused.Evidence = evidence;
+                return refused;
+            }
+            if (args.Bool("dry_run"))
+            {
+                var dry = new ToolResult().Text(sb.AppendLine("DRY RUN — Vision Suite was not touched.").ToString().TrimEnd());
+                dry.Evidence = evidence;
+                return dry;
+            }
             if (newJobFolder != null)
             {
                 Directory.CreateDirectory(newJobFolder);
@@ -1064,7 +1119,13 @@ namespace IsvsMcp
             }
             if (args.Has("image")) plan.ImagePath = ResolveInProject(args.Str("image"));
             var verify = args.Obj("verify");
-            if (verify != null) plan.Verify = say => VerifyJob(main, output, sheetName, plan.ImagePath, verify, say);
+            if (verify != null)
+                plan.Verify = say =>
+                {
+                    var why = VerifyJob(main, output, sheetName, plan.ImagePath, verify, say);
+                    evidence["verify"] = why == null ? "passed" : "failed";
+                    return why;
+                };
             plan.DiscardCurrent = args.Has("backup_current") && !args.Bool("backup_current");
             plan.FindJobFile = FindJobFile;
             if (!plan.DiscardCurrent)
@@ -1075,12 +1136,17 @@ namespace IsvsMcp
                 plan.BackupPath = Path.Combine(Path.GetDirectoryName(output), "Claude-Backups", (name.Length == 0 ? "job" : name) + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             }
             // keep the full design even if the build stops half way (a later small patch then merges into it)
-            if (!patchOpen && !output.Contains("\\Claude-Runs\\")) { try { JobPackage.SaveDesign(output, designArgs); } catch (Exception ex) { Log.Write("Could not save the design: " + ex.Message); } }
+            // (the job on disk is still the last build until this one saves, so its design hash stays)
+            if (!patchOpen && !output.Contains("\\Claude-Runs\\"))
+            {
+                try { JobPackage.SaveDesign(output, designArgs, File.Exists(output) ? JobPackage.BuiltDesign(output) : null); }
+                catch (Exception ex) { Log.Write("Could not save the design: " + ex.Message); }
+            }
             var baseForDesign = baseJob;
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 plan.OnStep = say;
-                return RunImport(plan, sb, output, sheetName, sheet, range, extraAddrs, thenSteps, patchOpen, designArgs, baseForDesign);
+                return RunImport(plan, sb, output, sheetName, sheet, range, extraAddrs, thenSteps, patchOpen, designArgs, baseForDesign, evidence);
             });
         }
 
@@ -1104,14 +1170,16 @@ namespace IsvsMcp
         }
 
         private ToolResult RunImport(VisionSuiteImport.Plan plan, StringBuilder sb, string output, string sheetName, Sheet sheet, string range,
-            List<string> extraAddrs, List<JsonObject> thenSteps, bool patchOpen, JsonObject designArgs, string baseJob)
+            List<string> extraAddrs, List<JsonObject> thenSteps, bool patchOpen, JsonObject designArgs, string baseJob, JsonObject evidence)
         {
             var log = new StringBuilder();
             try { VisionSuiteImport.Run(plan, log); }
             catch (ToolException ex)
             {
                 sb.AppendLine().AppendLine("Steps:").Append(log);
-                return ToolResult.Error(sb.AppendLine("STOPPED: " + ex.Message).ToString().TrimEnd());
+                var stopped = ToolResult.Error(sb.AppendLine("STOPPED: " + ex.Message).ToString().TrimEnd());
+                stopped.Evidence = evidence;
+                return stopped;
             }
             sb.AppendLine().AppendLine("Steps:").Append(log);
             if (plan.SaveAs == null) return new ToolResult().Text(sb.AppendLine("Not saved: the change is in Vision Suite only. Save once at the end of the work.").ToString().TrimEnd());
@@ -1153,6 +1221,7 @@ namespace IsvsMcp
             if (kpis.Length > 0) sb.AppendLine("Named results on that image: " + kpis);
             var passStep = problems.Any() ? null : PassFailStep(savedSheet, designArgs);
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
+            result.Evidence = evidence;
             try { using (var bmp = VisionSuiteUi.Capture("display")) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
             catch (Exception) { }
             if (problems.Count > 0) result.IsError = true;
@@ -1166,8 +1235,10 @@ namespace IsvsMcp
             if (output.IndexOf("\\Claude-Runs\\", StringComparison.OrdinalIgnoreCase) >= 0) return result;
             try
             {
-                if (patchOpen) JobPackage.MergePatch(output, designArgs, baseJob);
-                else JobPackage.SaveDesign(output, designArgs);
+                // the design file keeps the hash of this build, so runs on the job name the design they ran on
+                var built = problems.Any() ? null : evidence.Str("design");
+                if (patchOpen) JobPackage.MergePatch(output, designArgs, baseJob, built);
+                else JobPackage.SaveDesign(output, designArgs, built);
                 JobPackage.ClearRuns(output);
                 // no report here: it is written once, by document_job, when the job is final
                 result.Text("Next: run the job on the training images while improving it (vision_suite_run_images images='train'), then once on the held-back test images (images='test') to measure it. " +
@@ -1351,6 +1422,90 @@ namespace IsvsMcp
                             : "") +
                    "Leave these cells out of 'cells', 'range' and 'then'" + (learned ? "" : ", or put the training function back in the cell (it then retrains with its Train button or build trigger)") +
                    ". Nothing was changed.";
+        }
+
+        // ================================================================= evidence for the application plan
+
+        /// <summary>The design hash: the cells a build pastes (the design's cells and its 'then' cells, never A0) as the
+        /// built sheet holds them. The dry run, the preview and the build compute it the same way.</summary>
+        private static string DesignHashOf(Sheet built, IEnumerable<object> cells, IEnumerable<JsonObject> thenSteps)
+        {
+            var addrs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in cells.Concat(thenSteps.SelectMany(st => st.Arr("cells") ?? new List<object>())).OfType<JsonObject>())
+            {
+                int col, row;
+                if (CellAddr.TryParse(c.Str("cell"), out col, out row)) addrs.Add(CellAddr.Format(col, row));
+            }
+            addrs.Remove("A0");
+            return Plans.DesignHash(built.Cells.Where(c => addrs.Contains(c.Address)));
+        }
+
+        /// <summary>The block a build clears and pastes: 'range', else the cells' bounding box (start_from 'open': its
+        /// first cell, as import_to_vision_suite does); null without cells.</summary>
+        private static string PasteRange(JsonObject args, List<object> cells)
+        {
+            if (!string.IsNullOrEmpty(args.Str("range"))) return args.Str("range");
+            var addrs = new List<int[]>();
+            foreach (var o in cells.OfType<JsonObject>())
+            {
+                int c, r;
+                if (CellAddr.TryParse(o.Str("cell"), out c, out r)) addrs.Add(new[] { c, r });
+            }
+            if (addrs.Count == 0) return null;
+            if (args.Str("start_from") == "open") return CellAddr.Format(addrs[0][0], addrs[0][1]) + ":" + CellAddr.Format(addrs[0][0], addrs[0][1]);
+            return CellAddr.Format(addrs.Min(a => a[0]), addrs.Min(a => a[1])) + ":" + CellAddr.Format(addrs.Max(a => a[0]), addrs.Max(a => a[1]));
+        }
+
+        private static readonly Regex SyntaxIssueRx = new Regex(@"^(Unmatched|Missing|Trailing comma|Reference \S+ is outside|Unterminated|Unexpected)", RegexOptions.CultureInvariant);
+
+        /// <summary>Short codes for the validator's findings ("error:arity", "warning:empty_ref"), for the plan's ledger:
+        /// what kind of problem, never the cell text.</summary>
+        private static List<object> IssueCodes(IEnumerable<Issue> issues)
+        {
+            var codes = new List<string>();
+            foreach (var i in issues.OrderBy(x => x.Severity == "error" ? 0 : 1))
+            {
+                var m = i.Message ?? "";
+                var first = Regex.Match(m, @"^[A-Za-z]+").Value;
+                string code =
+                    m.IndexOf("argument(s)", StringComparison.Ordinal) >= 0 ? "arity" :
+                    m.StartsWith("Function '", StringComparison.Ordinal) ? "unknown_function" :
+                    m.StartsWith("References empty", StringComparison.Ordinal) ? "empty_ref" :
+                    m.StartsWith("Cell references itself", StringComparison.Ordinal) ? "self_ref" :
+                    m.StartsWith("Circular reference", StringComparison.Ordinal) ? "circular" :
+                    m.IndexOf("is already used by", StringComparison.Ordinal) >= 0 ? "duplicate_name" :
+                    m.StartsWith("Cell name", StringComparison.Ordinal) ? "cell_name" :
+                    m.IndexOf("name before firmware", StringComparison.Ordinal) >= 0 ? "legacy_name" :
+                    m.StartsWith("The Job Pass/Fail cell", StringComparison.Ordinal) || m.StartsWith("The result queue", StringComparison.Ordinal) ? "pass_cell" :
+                    m.StartsWith("Job-timer", StringComparison.Ordinal) || m.StartsWith("GetJobTimeOut", StringComparison.Ordinal) || m.StartsWith("CountError", StringComparison.Ordinal) ? "paste_rule" :
+                    SyntaxIssueRx.IsMatch(m) ? "syntax" :
+                    Formula.CommsFunctions.Contains(first) || first.EndsWith("Buffer", StringComparison.Ordinal) ? "comms" : "other";
+                var c = (i.Severity ?? "warning") + ":" + code;
+                if (!codes.Contains(c)) codes.Add(c);
+            }
+            return codes.Cast<object>().ToList();
+        }
+
+        /// <summary>import_to_vision_suite's evidence: {kind, design, errors, warnings, codes, facts, verify}.</summary>
+        private static JsonObject ImportEvidence(bool dryRun, string hash, List<Issue> issues, JsonObject facts)
+        {
+            return Json.Obj("kind", dryRun ? "dry_run" : "build", "design", hash,
+                            "errors", issues.Count(i => i.Severity == "error"), "warnings", issues.Count(i => i.Severity == "warning"),
+                            "codes", IssueCodes(issues), "facts", facts, "verify", "none");
+        }
+
+        /// <summary>"Design hash a41c09e2b7: 9 function(s) (FindPatMaxRedLine 1, ...); 4 result(s); 6 setting(s); every vision
+        /// step timed; Online-only: none."</summary>
+        private static string DesignLine(string hash, JsonObject facts)
+        {
+            var fns = facts.Obj("functions") ?? new JsonObject();
+            var untimed = (facts.Arr("untimed") ?? new List<object>()).Select(Json.AsString).ToList();
+            var online = (facts.Arr("online_only") ?? new List<object>()).Select(Json.AsString).ToList();
+            return "Design hash " + hash + ": " +
+                   fns.Count + " function(s) (" + string.Join(", ", fns.Take(12).Select(kv => kv.Key + " " + Json.AsString(kv.Value)).ToArray()) + (fns.Count > 12 ? ", ..." : "") + "); " +
+                   (facts.Arr("results") ?? new List<object>()).Count + " result(s); " + (facts.Arr("settings") ?? new List<object>()).Count + " setting(s); " +
+                   (facts.Bool("timed") ? "every vision step timed" : "not timed: " + string.Join(", ", untimed.Take(4).ToArray())) + "; Online-only: " +
+                   (online.Count > 0 ? string.Join(", ", online.ToArray()) + " (camera checks go to project memory)" : "none") + ".";
         }
     }
 }

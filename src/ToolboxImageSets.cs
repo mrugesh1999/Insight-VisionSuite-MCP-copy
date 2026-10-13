@@ -27,13 +27,18 @@ namespace IsvsMcp
                     "yet) and writes images.json there; the images themselves are never copied. Pick 'train' yourself after looking at a contact_sheet " +
                     "(file names or numbers), or give train_count for an even spread. 'move' moves images between the sets, 'show' lists them, " +
                     "'filmstrip' loads a set into Vision Suite's Record/Playback filmstrip. Then use images='train' / 'test' in vision_suite_run_images, " +
-                    "contact_sheet and view_image.",
+                    "contact_sheet and view_image. Label every image (labels on create or move, or action 'label'): the application plan checks the " +
+                    "job's decisions against the labels. Unlabelled images get labels proposed from their file and folder names (ok, ng, good, bad, fwd, " +
+                    "bwd, none, empty); confirm them with the user before you pass them.",
                 InputSchema = S.Object(S.Props(
-                    "action", S.Enum("What to do (default show).", "create", "show", "move", "filmstrip"),
+                    "action", S.Enum("What to do (default show).", "create", "show", "move", "label", "filmstrip"),
                     "name", S.Str("create: the application / job name for the new job folder, e.g. 'Cap-Orientation'."),
                     "images", S.Str("create: folder with the customer's images (default: the test images chosen in Quick Start). filmstrip: 'train', 'test' or 'all'."),
-                    "train", S.StrArray("create / move: images for the training set - file names, paths or 1-based numbers from the contact sheet."),
+                    "train", S.StrArray("create / move: images for the training set - file names, paths, 1-based numbers from the contact sheet or ranges like '1-12'."),
                     "test", S.StrArray("move: images to move to the test set."),
+                    "labels", S.FreeObject("create / move / label: the class of each image, e.g. {\"forward\": [\"1-12\", \"img_30.png\"], \"backward\": [...], \"none\": [...]} " +
+                                           "(good/bad, forward/backward/none or the Edge AI class names; ok, ng, fwd, bwd and empty are stored as good, bad, forward, " +
+                                           "backward and none; images by file name, path, contact-sheet number or range)."),
                     "train_count", S.Int("create: pick this many training images spread evenly when 'train' is not given (default 20 %, 5-15).", 1, 200),
                     "note", S.Str("create: why these images were chosen (kept in images.json and the report).")))
                 ,
@@ -152,10 +157,11 @@ namespace IsvsMcp
                         var s = new JobFolders.ImageSets { Folder = folder, Source = source, Note = args.Str("note"), Train = train, Test = files.Where(f => !train.Contains(f)).ToList() };
                         var size = Setup.Images(files[0]);
                         s.Width = size.Width; s.Height = size.Height;
+                        int labelled = ApplyLabels(s, LabelsArg(args), files);
                         JobFolders.Save(s);
                         Cfg.DefaultImages = source;
                         try { Cfg.Save(); } catch (Exception) { }
-                        Session.Note("sets", "Image sets: " + s.Train.Count + " training, " + s.Test.Count + " test");
+                        Session.Note("sets", "Image sets: " + s.Train.Count + " training, " + s.Test.Count + " test" + (labelled > 0 ? ", " + labelled + " labelled" : ""));
                         return DescribeSets(s, "Created the image sets.");
                     }
                 case "move":
@@ -166,9 +172,20 @@ namespace IsvsMcp
                         foreach (var f in Pick(all, (args.Arr("test") ?? new List<object>()).Select(Json.AsString))) { sets.Train.Remove(f); if (!sets.Test.Contains(f)) sets.Test.Add(f); }
                         sets.Train = all.Where(sets.Train.Contains).ToList();
                         sets.Test = all.Where(sets.Test.Contains).ToList();
+                        ApplyLabels(sets, LabelsArg(args), all);
                         JobFolders.Save(sets);
                         Session.Note("sets", "Image sets: " + sets.Train.Count + " training, " + sets.Test.Count + " test");
                         return DescribeSets(sets, "Updated the image sets.");
+                    }
+                case "label":
+                    {
+                        if (sets == null) throw new ToolException("No image sets yet: action='create' first (it takes labels too).");
+                        var labels = LabelsArg(args);
+                        if (labels == null || labels.Count == 0) return DescribeSets(sets, "No labels given: pass labels, e.g. {\"good\": [\"1-6\"], \"bad\": [\"7-12\"]}.");
+                        int n = ApplyLabels(sets, labels, sets.All);
+                        JobFolders.Save(sets);
+                        Session.Note("sets", "Labelled " + n + " image(s): " + LabelCounts(sets));
+                        return DescribeSets(sets, "Labelled " + n + " image(s).");
                     }
                 case "filmstrip":
                     {
@@ -193,7 +210,9 @@ namespace IsvsMcp
             }
         }
 
-        /// <summary>Matches names, paths or 1-based numbers against a list of files.</summary>
+        private static readonly System.Text.RegularExpressions.Regex NumberRangeRx = new System.Text.RegularExpressions.Regex(@"^(\d+)\s*-\s*(\d+)$");
+
+        /// <summary>Matches names, paths, 1-based numbers or ranges of numbers ("1-12") against a list of files.</summary>
         private static List<string> Pick(List<string> files, IEnumerable<string> specs)
         {
             var picked = new List<string>();
@@ -203,6 +222,16 @@ namespace IsvsMcp
                 if (s.Length == 0) continue;
                 int n;
                 string hit = null;
+                var range = NumberRangeRx.Match(s);
+                // "1-12" is a range, unless an image is named exactly that
+                if (range.Success && !files.Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), s, StringComparison.OrdinalIgnoreCase)))
+                {
+                    int a = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture), b = int.Parse(range.Groups[2].Value, CultureInfo.InvariantCulture);
+                    if (a > b) { var t = a; a = b; b = t; }
+                    if (a < 1 || b > files.Count) throw new ToolException("Images " + s + " are outside 1-" + files.Count + " (the contact-sheet numbers of the whole set).");
+                    for (int k = a; k <= b; k++) if (!picked.Contains(files[k - 1])) picked.Add(files[k - 1]);
+                    continue;
+                }
                 if (int.TryParse(s, out n) && n >= 1 && n <= files.Count) hit = files[n - 1];
                 hit = hit ?? files.FirstOrDefault(f => string.Equals(f, s, StringComparison.OrdinalIgnoreCase))
                           ?? files.FirstOrDefault(f => string.Equals(Path.GetFileName(f), s, StringComparison.OrdinalIgnoreCase))
@@ -222,10 +251,154 @@ namespace IsvsMcp
             sb.AppendLine("TRAINING set (" + s.Train.Count + ", develop and tune on these): " + string.Join(", ", s.Train.Select(Path.GetFileNameWithoutExtension).ToArray()));
             sb.AppendLine("TEST set (" + s.Test.Count + ", held back to measure the finished job): " + string.Join(", ", s.Test.Take(60).Select(Path.GetFileNameWithoutExtension).ToArray()) + (s.Test.Count > 60 ? " ..." : ""));
             if (!string.IsNullOrEmpty(s.Note)) sb.AppendLine("Why: " + s.Note);
+            // labels: what the plan compares the job's decisions with
+            var all = s.All;
+            var unlabelled = all.Where(f => s.LabelOf(f) == null).ToList();
+            if (s.Labels.Count > 0) sb.AppendLine("Labels: " + LabelCounts(s) + (unlabelled.Count > 0 ? "; unlabelled " + unlabelled.Count + ": " + Numbers(all, unlabelled) : "; every image labelled") + ".");
+            var proposed = ProposeLabels(unlabelled);
+            if (proposed.Count > 0)
+                sb.AppendLine("Proposed labels from the file and folder names (" + proposed.Values.Sum(v => v.Count) + " of " + unlabelled.Count + " unlabelled image(s)); confirm them with the user, " +
+                              "then image_sets action='label' labels=" + Json.Write(ProposalJson(all, proposed)));
+            else if (unlabelled.Count > 0 && s.Labels.Count == 0)
+                sb.AppendLine("No labels yet: label every image with the user (image_sets action='label' labels={\"good\": [\"1-6\"], \"bad\": [\"7-12\"]}, numbers as in a contact sheet of 'all').");
             sb.AppendLine("Next: build on a training image (import_to_vision_suite image=<one of them>), run images='train' while improving, then images='test' once to measure.");
             var r = new ToolResult().Text(sb.ToString().TrimEnd());
-            r.Structured = Json.Obj("folder", s.Folder, "train", s.Train.Cast<object>().ToList(), "test", s.Test.Count);
+            r.Structured = Json.Obj("folder", s.Folder, "train", s.Train.Cast<object>().ToList(), "test", s.Test.Count,
+                                    "classes", s.Classes.Cast<object>().ToList(), "labels", LabelCountJson(s), "unlabelled", unlabelled.Count,
+                                    "proposed", proposed.Count > 0 ? ProposalJson(all, proposed) : null);
             return r;
+        }
+
+        // ------------------------------------------------------------------ labels
+
+        /// <summary>The labels argument: an object, or the same object sent as JSON text.</summary>
+        private static JsonObject LabelsArg(JsonObject args)
+        {
+            var v = args["labels"];
+            var s = v as string;
+            if (s != null && s.Trim().StartsWith("{"))
+            {
+                try { v = Json.Parse(s); } catch (Exception) { throw new ToolException("labels is not valid JSON: give an object like {\"good\": [\"1-6\"], \"bad\": [\"7-12\"]}."); }
+            }
+            if (v != null && !(v is JsonObject)) throw new ToolException("labels must be an object like {\"forward\": [\"1-12\", \"img_30.png\"], \"none\": [\"13\"]}.");
+            return v as JsonObject;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex ClassRx = new System.Text.RegularExpressions.Regex(@"^[a-z0-9][a-z0-9 _-]{0,39}$");
+
+        /// <summary>
+        /// Sets the class of the images named in <paramref name="labels"/> ({class: [names, numbers or ranges]}, numbered as
+        /// in <paramref name="numbering"/>). Classes are kept lower case, in the order first used; classes no image has any
+        /// more are dropped. Returns how many images got a label.
+        /// </summary>
+        private static int ApplyLabels(JobFolders.ImageSets s, JsonObject labels, List<string> numbering)
+        {
+            if (labels == null || labels.Count == 0) return 0;
+            var given = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+            foreach (var kv in labels)
+            {
+                var cls = (kv.Key ?? "").Trim().ToLowerInvariant();
+                if (!ClassRx.IsMatch(cls)) throw new ToolException("Label '" + kv.Key + "' is not a usable class name: letters, digits, space, _ or -, at most 40 characters.");
+                // the plan's checks speak good/bad/none and forward/backward: ok, ng, fwd ... are the same classes
+                string same;
+                if (LabelWords.TryGetValue(cls, out same)) cls = same;
+                var specs = kv.Value is string ? new List<string> { (string)kv.Value } : (kv.Value as List<object> ?? new List<object>()).Select(Json.AsString).ToList();
+                foreach (var f in Pick(numbering, specs))
+                {
+                    string other;
+                    if (given.TryGetValue(f, out other) && other != cls)
+                        throw new ToolException(Path.GetFileName(f) + " is labelled both '" + other + "' and '" + cls + "': give each image one class.");
+                    given[f] = cls;
+                }
+                if (!order.Contains(cls)) order.Add(cls);
+            }
+            foreach (var kv in given) s.Labels[s.Key(kv.Key)] = kv.Value;
+            var used = new HashSet<string>(s.All.Select(f => s.LabelOf(f)).Where(x => x != null), StringComparer.OrdinalIgnoreCase);
+            s.Classes = s.Classes.Concat(order).Distinct(StringComparer.OrdinalIgnoreCase).Where(used.Contains).ToList();
+            return given.Count;
+        }
+
+        /// <summary>"forward 6 (4 train), backward 5 (3 train), none 1 (1 train)".</summary>
+        private static string LabelCounts(JobFolders.ImageSets s)
+        {
+            return string.Join(", ", LabelClasses(s).Select(c => c + " " + s.All.Count(f => SameClass(s.LabelOf(f), c)) + " (" + s.Train.Count(f => SameClass(s.LabelOf(f), c)) + " train)").ToArray());
+        }
+
+        private static JsonObject LabelCountJson(JobFolders.ImageSets s)
+        {
+            var o = new JsonObject();
+            foreach (var c in LabelClasses(s)) o[c] = Json.Obj("train", s.Train.Count(f => SameClass(s.LabelOf(f), c)), "test", s.Test.Count(f => SameClass(s.LabelOf(f), c)));
+            return o;
+        }
+
+        private static bool SameClass(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+        private static List<string> LabelClasses(JobFolders.ImageSets s)
+        {
+            return s.Classes.Concat(s.Labels.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // words in file and folder names that name a class (whole words only: "background" is not "back")
+        private static readonly Dictionary<string, string> LabelWords = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ok", "good" }, { "good", "good" }, { "pass", "good" },
+            { "ng", "bad" }, { "nok", "bad" }, { "bad", "bad" }, { "fail", "bad" },
+            { "fwd", "forward" }, { "forward", "forward" }, { "bwd", "backward" }, { "backward", "backward" },
+            { "none", "none" }, { "empty", "none" }
+        };
+        private static readonly System.Text.RegularExpressions.Regex WordRx = new System.Text.RegularExpressions.Regex("[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+");
+
+        /// <summary>The class a name points to, or null when it names none or several.</summary>
+        private static string ClassOfName(string name)
+        {
+            var hits = WordRx.Matches(name ?? "").Cast<System.Text.RegularExpressions.Match>()
+                .Select(m => { string c; return LabelWords.TryGetValue(m.Value, out c) ? c : null; }).Where(c => c != null).Distinct().ToList();
+            return hits.Count == 1 ? hits[0] : null;
+        }
+
+        /// <summary>Labels proposed for the unlabelled images from their file name, else their folder's name; for Claude
+        /// to confirm with the user, never stored by themselves.</summary>
+        private static Dictionary<string, List<string>> ProposeLabels(List<string> unlabelled)
+        {
+            var d = new Dictionary<string, List<string>>();
+            foreach (var f in unlabelled)
+            {
+                var c = ClassOfName(Path.GetFileNameWithoutExtension(f)) ?? ClassOfName(Path.GetFileName(Path.GetDirectoryName(f) ?? ""));
+                if (c == null) continue;
+                List<string> list;
+                if (!d.TryGetValue(c, out list)) { list = new List<string>(); d[c] = list; }
+                list.Add(f);
+            }
+            return d;
+        }
+
+        private static JsonObject ProposalJson(List<string> all, Dictionary<string, List<string>> proposed)
+        {
+            var o = new JsonObject();
+            foreach (var kv in proposed) o[kv.Key] = Ranges(all, kv.Value).Cast<object>().ToList();
+            return o;
+        }
+
+        /// <summary>Contact-sheet numbers of <paramref name="some"/> within <paramref name="all"/>, runs joined: "1-6", "9".</summary>
+        private static List<string> Ranges(List<string> all, List<string> some)
+        {
+            var nums = some.Select(f => all.IndexOf(f) + 1).Where(n => n > 0).Distinct().OrderBy(n => n).ToList();
+            var list = new List<string>();
+            for (int i = 0; i < nums.Count; )
+            {
+                int j = i;
+                while (j + 1 < nums.Count && nums[j + 1] == nums[j] + 1) j++;
+                list.Add(j == i ? nums[i].ToString(CultureInfo.InvariantCulture) : nums[i] + "-" + nums[j]);
+                i = j + 1;
+            }
+            return list;
+        }
+
+        private static string Numbers(List<string> all, List<string> some)
+        {
+            var r = Ranges(all, some);
+            return string.Join(", ", r.Take(20).ToArray()) + (r.Count > 20 ? " ..." : "");
         }
 
         // ------------------------------------------------------------------ contact sheet

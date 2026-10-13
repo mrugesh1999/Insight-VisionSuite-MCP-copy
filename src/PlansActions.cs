@@ -233,31 +233,71 @@ namespace IsvsMcp
                             "nodes", order.Select(id => (object)Json.Obj("id", id, "title", p.Def(id).Str("title"), "kind", p.Def(id).Str("kind"), "state", p.State(id).Str("state"))).ToList());
         }
 
-        /// <summary>"Plan: Orientation and polarity 7/11, evaluate failed, refine 1/5 (job_plan for the brief)" for the
+        /// <summary>"Plan: Orientation and polarity 8/11, evaluate failed, refine 1/5 (job_plan for the brief)" for the
         /// quick_start check and workspace_setup status; null without a plan.</summary>
         public static string StatusLine()
         {
-            var p = LoadPlan(JobFolderOf(Cfg));
-            if (p == null) return null;
-            var order = p.Order;
-            var loop = p.Loop;
-            var ev = p.State("evaluate").Str("state");
-            return "Plan: " + p.Resolved.Str("title") + " " + (p.Node == "done" ? order.Count : order.IndexOf(p.Node) + 1) + "/" + order.Count + ", " + p.Node +
-                   (ev == "failed" ? ", evaluate failed" : "") + (Json.AsInt(loop["count"], 0) > 0 ? ", refine " + Json.AsInt(loop["count"], 0) + "/" + Json.AsInt(loop["cap"], 5) : "") +
-                   " (job_plan for the brief)";
+            var s = Summary();
+            if (s == null) return null;
+            var loop = s.Arr("loop") ?? new List<object>();
+            int n = loop.Count > 0 ? Json.AsInt(loop[0], 0) : 0, cap = loop.Count > 1 ? Json.AsInt(loop[1], 5) : 5;
+            var node = s.Str("node") ?? "";
+            string where;
+            if (node == "done") where = "complete";
+            else if (node == "refine")
+                where = (Objs(s["gates"]).Any(g => !g.Bool("ok")) ? "evaluate failed, " : "") + "refine " + n + "/" + cap + (s.Str("state") == "needs_user" ? " (needs you)" : "");
+            else
+                where = node.Replace('_', ' ') + StateWords(s.Str("state")) + (n > 0 ? ", refine " + n + "/" + cap : "");
+            return "Plan: " + s.Str("title") + " " + Json.AsInt(s["index"], 0) + "/" + Json.AsInt(s["count"], 0) + ", " + where + " (job_plan for the brief)";
         }
 
-        /// <summary>The plan for the Quick Start dashboard: {type, title, variant, node, index, count, state, loop, gates, waiting}.</summary>
+        static string StateWords(string state)
+        {
+            switch (state)
+            {
+                case "failed": return " failed";
+                case "waiting": return " waiting";
+                case "needs_user": return " (needs you)";
+                case "calibrated": return " calibrated";
+            }
+            return "";
+        }
+
+        // the dashboard polls: the summary is rebuilt only when plan.json changed on disk
+        static string _summaryKey;
+        static JsonObject _summary;
+
+        /// <summary>The plan for the Quick Start dashboard: {type, title, variant, node, index, count, state, loop, gates,
+        /// waiting}. At refine the gates are those of the failed evaluate step. Null without a plan.</summary>
         public static JsonObject Summary()
         {
-            var p = LoadPlan(JobFolderOf(Cfg));
-            if (p == null) return null;
-            var o = PlanJson(p);
-            o.Remove("nodes");
-            o["state"] = p.Node == "done" ? "done" : p.State(p.Node).Str("state");
-            o["gates"] = Objs(p.State(p.Node == "done" ? "document" : p.Node)["gates"]).Select(g => (object)Json.Obj("label", g.Str("kind"), "ok", g.Bool("ok"), "why", g.Str("why"))).ToList();
-            o["waiting"] = NextText(p);
-            return o;
+            var folder = JobFolderOf(Cfg);
+            if (folder == null) return null;
+            var path = Path.Combine(folder, PlanFileName);
+            string key;
+            try
+            {
+                var fi = new FileInfo(path);
+                if (!fi.Exists) return null;
+                key = path + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+            }
+            catch (Exception) { return null; }
+            lock (Gate)
+            {
+                if (key == _summaryKey && _summary != null) return (JsonObject)Clone(_summary);
+                var p = LoadPlan(folder);
+                if (p == null) return null;
+                var o = PlanJson(p);
+                o.Remove("nodes");
+                o.Remove("plan_id");
+                o["state"] = p.Node == "done" ? "done" : p.State(p.Node).Str("state");
+                var from = p.Node == "done" ? "document" : p.Node == "refine" ? "evaluate" : p.Node;
+                o["gates"] = Objs(p.State(from)["gates"]).Select(g => (object)Json.Obj("label", g.Str("kind"), "ok", g.Bool("ok"), "why", g.Str("why"))).ToList();
+                o["waiting"] = NextText(p);
+                _summaryKey = key;
+                _summary = o;
+                return (JsonObject)Clone(o);
+            }
         }
 
         // ================================================================= job_plan actions
@@ -577,7 +617,7 @@ namespace IsvsMcp
                 }
                 var st = Advance(p, e, null, project);
                 SavePlan(p);
-                if (st.From != st.To) SessionNote("Plan: " + st.From + " → " + st.To);
+                if (st.From != st.To) SessionNote(MoveNote(p, st));
                 return ActionResult(p, project, message, st);
             }
         }
@@ -623,7 +663,7 @@ namespace IsvsMcp
                 st.To = p.Node;
                 st.Waiting = st2.Waiting;
                 SavePlan(p);
-                SessionNote("Plan: " + node + " → " + p.Node);
+                SessionNote("Plan: " + node.Replace('_', ' ') + " done → " + (p.Node == "done" ? "complete" : p.Node.Replace('_', ' ')));
                 return ActionResult(p, project, "Completed '" + node + "'" + (open.Count > 0 ? " with open checks: " + string.Join("; ", open.Select(v => v.Why).ToArray()) : "") + ".", st);
             }
         }
@@ -651,6 +691,7 @@ namespace IsvsMcp
                 st.To = p.Node;
                 st.Waiting = st2.Waiting;
                 SavePlan(p);
+                if (st.From != st.To) SessionNote("Plan: " + node.Replace('_', ' ') + " skipped → " + (p.Node == "done" ? "complete" : p.Node.Replace('_', ' ')));
                 return ActionResult(p, project, "Skipped '" + node + "': " + Clip(note, 160), st);
             }
         }

@@ -93,6 +93,14 @@
 .dash-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3) var(--s4); }
 .dash-head h1 { font-size: 22px; line-height: 1.1; overflow-wrap: anywhere; }
 .dash-head .rule { margin-bottom: 0; }
+.dash-head > div:first-child { min-width: 0; max-width: 100%; }
+/* the application plan in one line under the eyebrow: type, step, state and the refine loop */
+.plan-line { margin: 3px 0 4px; font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-line b { color: var(--ink); }
+.plan-line .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.plan-line .bad { color: var(--fail); font-weight: 700; }
+.plan-line .good { color: var(--ok); font-weight: 700; }
+@media (max-width: 420px) { .plan-line { white-space: normal; } .plan-line span { white-space: nowrap; } }
 .meta { display: flex; flex-wrap: wrap; gap: 6px; }
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
 @media (max-width: 640px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -245,6 +245,7 @@ namespace IsvsMcp
                 {
                     var doc = Load(path);
                     var entries = Entries(doc);
+                    bool changed = false;
                     foreach (var s in specs)
                     {
                         var kind = s.Str("kind");
@@ -254,6 +255,7 @@ namespace IsvsMcp
                             var same = entries.FirstOrDefault(x => x.Str("kind") == "camera_check" && Status(x) == "open" && x.Str("key") == key);
                             if (same != null) { added.Add(same); continue; }
                         }
+                        changed = true;
                         var e = new JsonObject();
                         e["id"] = NextId(entries);
                         foreach (var kv in s) e[kv.Key] = kv.Value;
@@ -265,7 +267,8 @@ namespace IsvsMcp
                         entries.Add(e);
                         added.Add(e);
                     }
-                    Save(path, doc);
+                    // a camera check that is already open writes nothing
+                    if (changed) Save(path, doc);
                 }
             }
             catch (Exception ex) { Log.Write("Could not write project memory: " + ex.Message); }
@@ -408,6 +411,39 @@ namespace IsvsMcp
             var active = Entries(Load(path)).Where(IsActive).ToList();
             int q = active.Count(e => e.Str("kind") == "question"), c = active.Count(e => e.Str("kind") == "camera_check");
             return "Project memory: " + active.Count + " entries" + (q > 0 ? ", " + q + " open question(s)" : "") + (c > 0 ? ", " + c + " camera check(s)" : "") + " (job_memory read).";
+        }
+
+        /// <summary>{count, open, recent[2]} of a memory file: active entries, open questions and camera checks, and the
+        /// two newest active entries in a few words. job_memory read and the dashboard share it.</summary>
+        public static JsonObject Summary(JsonObject doc)
+        {
+            var active = Entries(doc).Where(IsActive).ToList();
+            return Json.Obj("count", active.Count, "open", active.Count(e => Status(e) == "open"),
+                            "recent", active.Skip(Math.Max(0, active.Count - 2)).Select(e => (object)Describe(e, 80)).ToList());
+        }
+
+        // the dashboard polls: the summary is rebuilt only when the file changed on disk
+        static string _summaryKey;
+        static JsonObject _summary;
+
+        /// <summary>The project's memory summary for the Quick Start dashboard; null when the project has no memory file.</summary>
+        public static JsonObject Summary(string project)
+        {
+            var path = PathFor(project);
+            if (path == null) return null;
+            string key;
+            try
+            {
+                var fi = new FileInfo(path);
+                if (!fi.Exists) return null;
+                key = path + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+            }
+            catch (Exception) { return null; }
+            lock (Gate)
+            {
+                if (key != _summaryKey || _summary == null) { _summary = Summary(Load(path)); _summaryKey = key; }
+                return (JsonObject)Json.Parse(Json.Write(_summary));
+            }
         }
 
         static JsonObject Latest(JsonObject doc, string kind, string key)

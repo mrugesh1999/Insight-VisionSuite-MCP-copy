@@ -230,6 +230,8 @@ namespace IsvsMcp
             var want = c.P.State("design").Str("design");
             var b = LastBuild(c, want);
             if (b == null) return Wait(g, "no live build of design " + (want ?? "?") + " yet");
+            if (b.Bool("error") && Json.AsInt(b["errors"], 0) > 0) return V(g, false, "the build was refused: " + Json.AsInt(b["errors"], 0) + " validation error(s)");
+            if (b.Bool("error") && b.Str("verify") == "passed") return V(g, false, "verified, but the build did not finish cleanly (see its result)");
             var v = b.Bool("error") ? "failed" : b.Str("verify") ?? "unknown";
             if (v == "passed") return V(g, true, "built and verified" + (b.Str("design") != null ? " (" + b.Str("design") + ")" : ""));
             return V(g, false, v == "none" ? "built without verify" : v == "unknown" ? "the build reported no verify result" : "verify failed on the build");

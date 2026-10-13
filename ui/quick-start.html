@@ -188,6 +188,14 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .dash-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3) var(--s4); }
 .dash-head h1 { font-size: 22px; line-height: 1.1; overflow-wrap: anywhere; }
 .dash-head .rule { margin-bottom: 0; }
+.dash-head > div:first-child { min-width: 0; max-width: 100%; }
+/* the application plan in one line under the eyebrow: type, step, state and the refine loop */
+.plan-line { margin: 3px 0 4px; font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-line b { color: var(--ink); }
+.plan-line .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.plan-line .bad { color: var(--fail); font-weight: 700; }
+.plan-line .good { color: var(--ok); font-weight: 700; }
+@media (max-width: 420px) { .plan-line { white-space: normal; } .plan-line span { white-space: nowrap; } }
 .meta { display: flex; flex-wrap: wrap; gap: 6px; }
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
 @media (max-width: 640px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -376,7 +384,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 
     <section class="page dash" id="p-dash" aria-labelledby="h-dash" hidden>
       <div class="dash-head">
-        <div><span class="eyebrow" id="dashEyebrow">Workspace ready</span><h1 id="h-dash">Ready to build</h1><div class="rule"></div></div>
+        <div><span class="eyebrow" id="dashEyebrow">Workspace ready</span><p class="plan-line" id="planLine" hidden></p><h1 id="h-dash">Ready to build</h1><div class="rule"></div></div>
         <div class="meta" id="dashMeta"></div>
       </div>
       <div class="dash-grid">
@@ -689,7 +697,37 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
      ["", (d.edgeAiKey || {}).present ? "Edge AI key" : ""]].forEach(function (x) {
       if (!x[1]) return; var ch = document.createElement("span"); ch.className = "chip " + x[0]; ch.textContent = x[1]; meta.appendChild(ch);
     });
-    renderStream(); renderResult(); renderFacts();
+    renderPlan(); renderStream(); renderResult(); renderFacts();
+  }
+
+  // the application plan in one line: "Plan · Orientation · 8/11 · evaluate failed · refine 1/5"
+  var STATE_WORDS = { waiting: "waiting", failed: "failed", needs_user: "needs you", calibrated: "calibrated" };
+  function planSegments(p) {
+    var loop = p.loop || [], n = loop[0] || 0, cap = loop[1] || 5, ask = p.state === "needs_user";
+    var bad = (p.gates || []).some(function (g) { return !g.ok; });
+    var segs = [["b", "Plan"], ["", String(p.title || p.type || "").split(/,| and /)[0]], ["mono", p.index + "/" + p.count]];
+    if (p.node === "done") segs.push(["good", "complete"]);
+    else if (p.node === "refine") {
+      if (bad) segs.push(["bad", "evaluate failed"]);
+      segs.push([ask ? "bad" : "mono", "refine " + n + "/" + cap + (ask ? ", needs you" : "")]);
+    } else {
+      segs.push([p.state === "failed" || ask ? "bad" : "", String(p.node || "").replace(/_/g, " ") + (STATE_WORDS[p.state] ? " " + STATE_WORDS[p.state] : "")]);
+      if (n > 0) segs.push(["mono", "refine " + n + "/" + cap]);
+    }
+    return segs;
+  }
+  function renderPlan() {
+    var p = (S.session || {}).plan, el = $("planLine");
+    el.hidden = !p;
+    if (!p) return;
+    el.innerHTML = "";
+    planSegments(p).forEach(function (s, i) {
+      if (i) el.appendChild(document.createTextNode(" · "));
+      var x = document.createElement(s[0] === "b" ? "b" : "span");
+      if (s[0] && s[0] !== "b") x.className = s[0];
+      x.textContent = s[1]; el.appendChild(x);
+    });
+    el.title = p.waiting ? "Next: " + p.waiting : "";
   }
 
   var BOX = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="1"/><path class="tick" pathLength="1" d="M3.5 7.5 6 10l4.5-5.5"/><path class="cross" pathLength="1" d="M5 5l4 4M9 5 5 9"/></svg>';

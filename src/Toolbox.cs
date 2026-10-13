@@ -29,7 +29,8 @@ namespace IsvsMcp
             Library = new JobLibrary(cfg);
         }
 
-        public const string RestartLine = "A newer connector is installed: quit the Claude desktop app from the tray and open it again";
+        // a reinstall or a downgrade needs the restart too, so not "newer"
+        public const string RestartLine = "A different connector version is installed: quit the Claude desktop app from the tray and open it again";
 
         /// <summary>Path, size and time of a file; null when it does not exist.</summary>
         private sealed class FileStamp
@@ -104,12 +105,15 @@ namespace IsvsMcp
         /// (so the help index misses them) - known even on a PC with no saved jobs to learn from.</summary>
         private static readonly HashSet<string> VerifiedFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "Choose", "FormatString", "If", "Sum", "Max", "Min", "Round", "ErrFree", "CountError"
+            "Choose", "FormatString", "If", "Sum", "Max", "Min", "Round", "ErrFree", "CountError",
+            // AutoFocus getters, named only in the AutoFocus page's text
+            "GetAutoFocusDistance", "GetAutoFocusPosition"
         };
 
+        /// <summary>A function the help, the verified list, the pre-26.1 Edge AI names or the user's own jobs know.</summary>
         public bool IsKnownFunction(string name)
         {
-            if (VerifiedFunctions.Contains(name) || Help.FunctionNames.Contains(name)) return true;
+            if (VerifiedFunctions.Contains(name) || Formula.LegacyNames.ContainsKey(name) || Help.FunctionNames.Contains(name)) return true;
             return Library.Stat(name) != null;
         }
 
@@ -120,7 +124,7 @@ namespace IsvsMcp
             {
                 Name = "get_environment",
                 Title = "Environment",
-                Description = "Shows the detected Cognex In-Sight installation (Vision Suite, spreadsheet editor/firmware versions, emulators, local help), the workspace folders this connector can read/write, whether a newer connector is installed than the one running, and important notes (e.g. job signing). quick_start gives the same plus what is running and what to do next.",
+                Description = "Shows the detected Cognex In-Sight installation (Vision Suite, spreadsheet editor/firmware versions, emulators, local help), the workspace folders this connector can read/write, whether a different connector version is installed than the one running, and important notes (e.g. job signing). quick_start gives the same plus what is running and what to do next.",
                 InputSchema = S.Object(S.Props()),
                 Handler = GetEnvironment
             });
@@ -173,7 +177,7 @@ namespace IsvsMcp
             {
                 Name = "search_jobs",
                 Title = "Search past jobs",
-                Description = "Searches every job and snippet in the workspace for formulas or cell names containing text (or matching a regex). Great for finding how a function or technique was used before (e.g. 'ExtractHistogram', 'WriteImageFTP', 'Job.Pass').",
+                Description = "Searches the user's own jobs and snippets in the workspace for formulas or cell names containing text (or matching a regex). Great for finding how a function or technique was used before (e.g. 'ExtractHistogram', 'WriteImageFTP', 'Job.Pass'). Jobs this connector made (Claude-* folders, *-Claude-<date> job folders, __check/__run copies) are left out.",
                 InputSchema = S.Object(S.Props(
                     "query", S.Str("Text (case-insensitive) or regular expression."),
                     "regex", S.Bool("Treat query as a regular expression (default false)."),
@@ -196,7 +200,9 @@ namespace IsvsMcp
             {
                 Name = "validate_job",
                 Title = "Validate job",
-                Description = "Static checks on an existing job's spreadsheet: syntax, references to empty cells, circular references, unknown functions and unusual argument counts. Also lists cells whose cached result is an error.",
+                Description = "Static checks on an existing job's spreadsheet: syntax, references to empty cells, circular references, unknown functions, argument counts, " +
+                              "communications settings (discrete lines for the job's camera, PLC buffers, WriteImage/WriteData codes) and the Job Pass/Fail cell " +
+                              "(not set, empty, text or not the pass cell). Also lists cells whose cached result is an error.",
                 InputSchema = S.Object(S.Props("path", S.Str("Path to the .jobx file.")), "path"),
                 Handler = ValidateJob
             });
@@ -632,7 +638,9 @@ namespace IsvsMcp
             catch (ArgumentException ex) { throw new ToolException("Invalid regular expression: " + ex.Message); }
             var all = hits.ToList();
             var sb = new StringBuilder();
-            sb.AppendLine(all.Count + " match(es) in " + all.Select(h => h.JobPath).Distinct().Count() + " file(s) (searched " + Library.FileCount + " jobs/snippets)");
+            int made = Library.SkippedCount;
+            sb.AppendLine(all.Count + " match(es) in " + all.Select(h => h.JobPath).Distinct().Count() + " file(s) (searched the user's " + Library.FileCount + " jobs/snippets" +
+                          (made > 0 ? "; " + made + " made by this connector are left out, as they are not proven use" : "") + ")");
             foreach (var g in all.Take(limit).GroupBy(h => h.JobPath))
             {
                 sb.AppendLine("## " + Cfg.Display(g.Key));
@@ -712,9 +720,21 @@ namespace IsvsMcp
         {
             var a = LoadArchive(args.Str("path"));
             var sb = new StringBuilder();
+            // the job's camera (per-camera discrete I/O checks) and the result queue's watch cell
+            var meta = a.Manifest == null ? null : a.Manifest.Obj("Metadata");
+            var model = meta == null ? null : meta.Str("CameraType");
+            var js = a.Manifest == null ? null : a.Manifest.Obj("JobSettings");
+            var rq = js == null ? null : js.Obj("sysResultQueueSettings");
+            var main = a.Sheets.Count == 0 ? null : PickSheet(a, null);
+            if (Formula.CameraFamily(model) != null) sb.AppendLine("Camera " + model + ": discrete I/O lines are checked against the In-Sight " + Formula.CameraFamily(model) + " help.");
             foreach (var kv in a.Sheets)
             {
-                var issues = Formula.ValidateSheet(kv.Value, IsKnownFunction, Library.ObservedArity, null, DocumentedSignature);
+                var issues = Formula.ValidateSheet(kv.Value, IsKnownFunction, Library.ObservedArity, null, DocumentedSignature, model);
+                if (!a.IsSnippet && kv.Value == main)
+                {
+                    bool watched = rq != null && string.Equals(rq.Str("watchCellSheet") ?? kv.Key, kv.Key, StringComparison.OrdinalIgnoreCase);
+                    issues.AddRange(Formula.PassFailIssues(kv.Value, watched ? rq.Str("watchCell") : null));
+                }
                 sb.AppendLine("## Sheet \"" + kv.Key + "\": " + issues.Count(i => i.Severity == "error") + " error(s), " + issues.Count(i => i.Severity == "warning") + " warning(s)");
                 foreach (var i in issues.OrderBy(i => i.Severity).Take(300)) sb.AppendLine(i.ToString());
                 var cached = kv.Value.Cells.Where(c => c.IsError).ToList();

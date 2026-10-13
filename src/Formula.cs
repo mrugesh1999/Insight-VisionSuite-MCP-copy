@@ -161,8 +161,14 @@ namespace IsvsMcp
         /// <summary>Cell references in an expression, with ranges (A0:B3) expanded.</summary>
         public static List<string> CellRefs(string expr)
         {
+            return RefGroups(expr).SelectMany(g => g.Value).ToList();
+        }
+
+        /// <summary>The references of an expression as written, e.g. ("B5", [B5]) and ("A3:H11", [A3 ... H11]).</summary>
+        public static List<KeyValuePair<string, List<string>>> RefGroups(string expr)
+        {
             var toks = Tokenize(Body(expr), null);
-            var refs = new List<string>();
+            var groups = new List<KeyValuePair<string, List<string>>>();
             for (int k = 0; k < toks.Count; k++)
             {
                 var t = toks[k];
@@ -170,14 +176,16 @@ namespace IsvsMcp
                 if (k + 1 < toks.Count && toks[k + 1].Kind == TokKind.LParen) continue;
                 if (k + 2 < toks.Count && toks[k + 1].Kind == TokKind.Colon && toks[k + 2].Kind == TokKind.Ident && IsCellRef(toks[k + 2].Text))
                 {
-                    try { refs.AddRange(CellAddr.Expand(t.Text.Replace("$", "") + ":" + toks[k + 2].Text.Replace("$", ""))); }
+                    var range = t.Text.Replace("$", "") + ":" + toks[k + 2].Text.Replace("$", "");
+                    try { groups.Add(new KeyValuePair<string, List<string>>(range.ToUpperInvariant(), CellAddr.Expand(range))); }
                     catch (ArgumentException) { }
                     k += 2;
                     continue;
                 }
-                refs.Add(CellAddr.Normalize(t.Text.Replace("$", "")));
+                var a = CellAddr.Normalize(t.Text.Replace("$", ""));
+                groups.Add(new KeyValuePair<string, List<string>>(a, new List<string> { a }));
             }
-            return refs;
+            return groups;
         }
 
         /// <summary>Shifts relative references the way a spreadsheet copy/fill does: A9 -> A10 for
@@ -265,16 +273,40 @@ namespace IsvsMcp
 
         // an example call such as Sum(C3:C6) or Blobs(default = 100), not a syntax line
         private static readonly Regex ExampleArgsRx = new Regex(@"\$?[A-Za-z]{1,2}\$?\d+\s*:\s*\$?[A-Za-z]{1,2}\$?\d+|=");
+        // arithmetic in an argument, as in GetScore(Circles3D, N-1)
+        private static readonly Regex ArithmeticArgRx = new Regex(@"[A-Za-z0-9)]\s*[-+*/]\s*[0-9]");
+        // "[Edge Index] or [Edge Pair Index]" is one argument
+        private static readonly Regex OrBracketsRx = new Regex(@"\]\s*or\s*\[");
         // glossary pop-ups the help prints inline, e.g. "Fixture A fixture is a coordinate location ... fixture."
         private static readonly Regex GlossaryRx = new Regex(@"(?<=[A-Za-z])\s+(?:An?|The)\s+[a-z][^,\[\]]*");
+
+        /// <summary>True when a parameter list is an example call or prose rather than a syntax line: a range
+        /// (Sum(C3:C6)), an assignment, arithmetic (GetScore(Circles3D, N-1)), a lower-case word first (Mean(average),
+        /// Blob(s)) or a phrase (Script(such as those in the default example script, ...)). A lower-case parameter
+        /// after others stays, as in the 3D help's GetFixture(FindPatMax3D, [Index], [relative]).</summary>
+        public static bool LooksLikeExample(string paramList)
+        {
+            if (paramList == null || ExampleArgsRx.IsMatch(paramList) || ArithmeticArgRx.IsMatch(paramList)) return true;
+            bool first = true;
+            foreach (var raw in paramList.Split(',', '[', ']'))
+            {
+                var p = raw.Replace("...", " ").Replace("…", " ").Trim();
+                if (p.Length == 0) continue;
+                int words = p.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                if ((first && char.IsLower(p[0])) || (words > 1 && char.IsLower(p[0])) || words > 6) return true;
+                first = false;
+            }
+            return false;
+        }
 
         /// <summary>Parses a documented parameter list: bracketed parameters are optional, "..." means repeatable.
         /// In a vision tool's syntax a Fixture is three arguments (X, Y, Theta), its Region five or six
         /// (X, Y, Width, Height, Angle[, Curve]) and External Region is left out by older jobs.</summary>
         public static Signature ParseSignature(string name, string paramList)
         {
-            if (paramList == null || ExampleArgsRx.IsMatch(paramList)) return null;
-            paramList = GlossaryRx.Replace(paramList, "");
+            if (paramList == null) return null;
+            paramList = GlossaryRx.Replace(OrBracketsRx.Replace(paramList, " or "), "");
+            if (LooksLikeExample(paramList)) return null;
             var parts = new List<KeyValuePair<string, bool>>(); // (text, optional)
             int depth = 0;
             var cur = new StringBuilder();
@@ -298,8 +330,12 @@ namespace IsvsMcp
             bool variadic = parts.Any(p => p.Key.Contains("..."));
             var real = parts.Where(p => !p.Key.Replace(".", "").Trim().Equals("")).ToList();
             bool fixtured = real.Any(p => Regex.IsMatch(p.Key, "^Fixture$", RegexOptions.IgnoreCase));
+            // a 3D structure after the first parameter (Fixture3D, Region3D, Point3D ...) stands for several arguments
+            bool struct3D = real.Skip(1).Any(p => Regex.IsMatch(p.Key, @"^[A-Za-z]+3D$"));
+            if (struct3D) variadic = true;
             int required = 0, max = 0;
             var notes = new List<string>();
+            if (struct3D) notes.Add("3D structures such as Fixture3D or Region3D take several arguments");
             foreach (var p in real)
             {
                 int lo = 1, hi = 1;
@@ -323,18 +359,25 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// Argument counts of vision tools whose help page has no syntax line, or one that disagrees with its own
-        /// Inputs table (plus SortBlobs, whose line is right): counted from the 26.2 help tables (Fixture = X, Y,
-        /// Theta; Region = X, Y, Width, Height, Angle[, Curve]) and checked against real jobs and the function list
-        /// Vision Suite's In-Sight adapter ships. More arguments than these is an error; over any other vision-tool
-        /// syntax line only a warning. The lower count leaves out an optional External Region, as older jobs do
-        /// (e.g. Filter with 19 arguments), or the Image the help leaves out of the Trans* tools.
+        /// Curated argument counts, used before the help's syntax line so the check is the same on every PC (with
+        /// or without the help and the user's jobs). Pairs of min, max (several pairs = several forms; max -1 = any
+        /// number). Vision tools: counted from the 26.2 help Inputs tables (Fixture = X, Y, Theta; Region = X, Y,
+        /// Width, Height, Angle[, Curve]); the lower count leaves out an optional External Region, as older jobs do
+        /// (e.g. Filter with 19 arguments), or the Image the help leaves out of the Trans* tools. The rest: the
+        /// forms the user's jobs (101 jobs, firmware 24.2-26.2) and Vision Suite's function list use where the help's
+        /// syntax line is short, long or prose. More arguments than the largest form is an error (a warning for
+        /// getters, which differ per result type); fewer, or a count between two forms, a warning.
         /// </summary>
-        private static readonly Dictionary<string, int[]> ToolArity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, int[]> Arity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
         {
+            // vision tools
             { "DetectBlobs", new[] { 19, 20 } },
             { "EdgeAIAnomalyDetect", new[] { 11, 12 } },
+            { "EdgeAIClassify", new[] { 13, 13 } },
+            { "EdgeAISegment", new[] { 12, 12 } },
+            { "EditCompositeRegion", new[] { 11, 11 } },
             { "EditMaskedRegion", new[] { 13, 13 } },
+            { "EditRegion", new[] { 10, 10 } },
             { "ExtractColorHistogram", new[] { 12, 12 } },
             { "ExtractHistogram", new[] { 11, 12 } },
             { "Filter", new[] { 19, 20 } },
@@ -349,24 +392,159 @@ namespace IsvsMcp
             { "InspectEdgePosition", new[] { 14, 14 } },
             { "SortBlobs", new[] { 7, 7 } },
             { "TrainPatMaxRedLine", new[] { 21, 22 } },
-            { "TransFixtureToPixel", new[] { 6, 7 } },
+            { "TransFixtureToPixel", new[] { 7, 7 } },
             { "TransFixtureToWorld", new[] { 5, 6 } },
             { "TransPixelToFixture", new[] { 6, 7 } },
-            { "WriteDiscrete", new[] { 4, 6 } }
+            // the same tools before firmware 26.1 (legacy jobs)
+            { "ViDiELAnomalyDetect", new[] { 11, 12 } },
+            { "ViDiELClassify", new[] { 13, 13 } },
+            { "ViDiELRead", new[] { 13, 13 } },
+            { "ViDiELSegment", new[] { 12, 12 } },
+            // graphics, controls and logic
+            { "Button", new[] { 1, 2 } },
+            { "ErrFree", new[] { 1, -1 } },
+            { "GetClock", new[] { 2, 3 } },
+            { "HistMean", new[] { 3, 4 } },
+            { "Mean", new[] { 1, -1 } },
+            { "Mod", new[] { 2, 2 } },
+            { "PlotLine", new[] { 10, 10 } },
+            { "PlotString", new[] { 8, 8 } },
+            { "Script", new[] { 1, -1 } },
+            { "Status", new[] { 7, 7 } },
+            { "Sum", new[] { 1, -1 } },
+            // getters (one name serves several result types)
+            { "GetAngle", new[] { 1, 2 } },
+            { "GetAnomalyScore", new[] { 1, 2 } },
+            { "GetChar", new[] { 1, 3 } },
+            { "GetEdgeX", new[] { 1, 4 } },
+            { "GetEdgeY", new[] { 1, 4 } },
+            { "GetOutputMask", new[] { 1, 2 } },
+            { "GetScore", new[] { 1, 3 } },
+            { "GetString", new[] { 1, 2 } },
+            { "GetX", new[] { 1, 3 } },
+            { "GetY", new[] { 1, 3 } },
+            // communications and files
+            { "ImportData", new[] { 5, 5, 7, 7 } },
+            { "ReadDiscrete", new[] { 3, 3 } },
+            { "ReadSerial", new[] { 1, 1 } },
+            { "ReadUserDataBuffer", new[] { 5, 5 } },
+            { "TCPClient", new[] { 6, 6 } },
+            { "TCPServer", new[] { 4, 4 } },
+            { "WriteData", new[] { 10, 10, 15, 15 } },
+            { "WriteDevice", new[] { 3, -1 } },
+            { "WriteDiscrete", new[] { 4, 6 } },
+            { "WriteImage", new[] { 12, 12, 18, 18 } },
+            { "WriteResultsBuffer", new[] { 6, 6 } },
+            { "WriteSerial", new[] { 3, 3 } }
         };
-        private const string ToolArityNote = "Fixture = X, Y, Theta; Region = X, Y, Width, Height, Angle[, Curve]";
-        // the arguments where the note above does not fit, e.g. help syntax lines that leave one out
+        private const string ToolArityNote = "help Inputs table: Fixture = X, Y, Theta; Region = X, Y, Width, Height, Angle[, Curve]";
+        // what the arguments are where the note above does not fit
         private static readonly Dictionary<string, string> ArityNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            { "EdgeAIClassify", "Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Collect Samples (a CheckBox cell, unticked), Unclassified Detection, Confidence Threshold, Show" },
+            { "ViDiELClassify", "the pre-26.1 name of EdgeAIClassify, same arguments; jobs for firmware 26.2 use EdgeAIClassify" },
+            { "ViDiELSegment", "the pre-26.1 name of EdgeAISegment, same arguments" },
+            { "ViDiELAnomalyDetect", "the pre-26.1 name of EdgeAIAnomalyDetect, same arguments" },
+            { "ViDiELRead", "the pre-26.1 name of EdgeAIRead; copy EdgeAIRead from a job saved by the target firmware" },
+            { "EditCompositeRegion", "Image, Fixture X, Y, Theta, Add Subregions, Remove Subregions, Edit Subregions, Move Entire Composite, Rotate, Name, Show" },
             { "EditMaskedRegion", "Image, Fixture X, Y, Theta, Add Masks, Remove Masks, Edit Masks, Move, Size, Rotate, Bend, Name, Show - the syntax line leaves Theta out" },
+            { "EditRegion", "Image, Fixture X, Y, Theta, Move, Size, Rotate, Bend, Name, Show" },
             { "SortBlobs", "Blobs, Number to Sort, Sort By, Fixture X, Y, Theta, Show" },
             { "TransFixtureToPixel", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
             { "TransFixtureToWorld", "Image, Calib, Fixture X, Y, Theta, Show - the syntax line leaves Image out" },
             { "TransPixelToFixture", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
-            { "WriteDiscrete", "Event, Start Bit, Number of Bits, Value[, Override Output Delay, Output Delay] - the syntax line leaves Value out" }
+            { "Button", "Name[, Event]" },
+            { "ErrFree", "Cell or range[, more cells]" },
+            { "GetClock", "Time, Format[, Local/GMT: 0 = local time, the default]" },
+            { "HistMean", "Hist, First Bin, Last Bin[, Channel 0-5 on an ExtractColorHistogram]" },
+            { "Mean", "Value1[, Value2, ...]" },
+            { "Mod", "Value1, Value2" },
+            { "PlotLine", "Image, X0, Y0, X1, Y1, Name, Color, Show, Start Adornment, End Adornment" },
+            { "PlotString", "Image, String, X, Y, Color, Font Size, Font, Show" },
+            { "Script", "Script[, inputs ...]" },
+            { "Status", "Value, Label Positive, Label Zero, Label Negative, Color Positive, Color Zero, Color Negative" },
+            { "Sum", "Value1[, Value2, ...]" },
+            { "GetAngle", "Result[, Index]" },
+            { "GetAnomalyScore", "EdgeAIAnomalyDetect[, Index]" },
+            { "GetChar", "Result[, Index1[, Index2]]" },
+            { "GetEdgeX", "Result[, Caliper Index[, Edge Pair Index, Edge Index]]" },
+            { "GetEdgeY", "Result[, Caliper Index[, Edge Pair Index, Edge Index]]" },
+            { "GetOutputMask", "Tool[, Class Name] - one argument on EdgeAIAnomalyDetect" },
+            { "GetScore", "Result[, Index[, Index]]" },
+            { "GetString", "Result[, Index]" },
+            { "GetX", "Result[, Index[, Point]]" },
+            { "GetY", "Result[, Index[, Point]]" },
+            { "ImportData", "Event, Storage, Host Name, User Name, Password, File Path, File Name (help table), or the 5-argument form of its syntax line without Storage and File Path" },
+            { "ReadDiscrete", "Event, Start Bit, Number of Bits" },
+            { "ReadSerial", "Event" },
+            { "ReadUserDataBuffer", "Event, FormatInputBuffer, Protocol, Validate Connection, Byte/Word Order" },
+            { "TCPClient", "Host Name, Port, Packet, Timeout, Terminator, Max Packet Size" },
+            { "TCPServer", "Port, Packet, Terminator, Max Packet Size" },
+            { "WriteData", "10 = Data, Event, Storage, Server, User, Password, File Path, File Name, Data Format, Append (the form Vision Suite stores); 15 = the help's syntax line, which puts Block Execution and Timeout before File Path - never mix the two orders" },
+            { "WriteDevice", "Event, Device, Data1[, Data2, ...]" },
+            { "WriteDiscrete", "Event, Start Bit, Number of Bits, Value[, Override Output Delay, Output Delay] - the syntax line leaves Value out" },
+            { "WriteImage", "12 = Image, Event, Storage, Server, User, Password, File Path, File Name, Format, Max Append, Reset, Overlay Graphics (the form Vision Suite stores); 18 = the help's syntax line, which puts Block Execution and Timeout before File Path - never mix the two orders" },
+            { "WriteResultsBuffer", "Event, Inspection ID, Buffer, Result Code, Protocol, Byte/Word Order" },
+            { "WriteSerial", "Event, Message, Send Raw Bytes" }
         };
+
+        /// <summary>The curated forms of a function (min, max pairs; max -1 = any number), or null.</summary>
+        public static int[] CuratedArity(string name)
+        {
+            int[] f;
+            return name != null && Arity.TryGetValue(name, out f) ? f : null;
+        }
+
+        /// <summary>The curated signature of a function (see Arity), or null: what HelpIndex.SignatureOf gives first.</summary>
+        public static Signature CuratedSignature(string name)
+        {
+            var f = CuratedArity(name);
+            if (f == null) return null;
+            string note;
+            if (!ArityNotes.TryGetValue(name, out note)) note = ToolArityNote;
+            int max = 0;
+            for (int i = 1; i < f.Length; i += 2) max = f[i] < 0 || max < 0 ? -1 : Math.Max(max, f[i]);
+            return new Signature { Text = name + "(" + note + ")", Required = f[0], Max = max, Note = "curated: " + FormsText(f) + " argument(s)" };
+        }
+
+        private static bool FitsForms(int[] f, int n)
+        {
+            for (int i = 0; i + 1 < f.Length; i += 2) if (n >= f[i] && (f[i + 1] < 0 || n <= f[i + 1])) return true;
+            return false;
+        }
+
+        /// <summary>"12 or 18", "19-20", "3 or more".</summary>
+        private static string FormsText(int[] f)
+        {
+            var parts = new List<string>();
+            for (int i = 0; i + 1 < f.Length; i += 2)
+                parts.Add(f[i + 1] < 0 ? f[i] + " or more" : f[i + 1] == f[i] ? f[i].ToString(CultureInfo.InvariantCulture) : f[i] + "-" + f[i + 1]);
+            return string.Join(" or ", parts.ToArray());
+        }
+
+        /// <summary>Edge AI names before firmware 26.1 and their 26.x names. New jobs target 26.2.</summary>
+        public static readonly Dictionary<string, string> LegacyNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ViDiELClassify", "EdgeAIClassify" }, { "ViDiELSegment", "EdgeAISegment" }, { "ViDiELRead", "EdgeAIRead" },
+            { "ViDiELAnomalyDetect", "EdgeAIAnomalyDetect" }, { "ViDiELClassify3D", "EdgeAIClassify3D" }, { "ViDiELSegment3D", "EdgeAISegment3D" }
+        };
+
+        /// <summary>Warnings for cells a build wrote that call a pre-26.1 Edge AI name (new jobs target firmware 26.2).</summary>
+        public static List<Issue> LegacyIssues(Sheet sheet, IEnumerable<string> touched)
+        {
+            var issues = new List<Issue>();
+            var set = new HashSet<string>(touched ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var c in sheet.Cells.Where(x => set.Contains(x.Address) && x.Expression.IndexOf("ViDiEL", StringComparison.OrdinalIgnoreCase) >= 0))
+                foreach (var n in FunctionNames(c.Expression))
+                {
+                    string now;
+                    if (LegacyNames.TryGetValue(n, out now))
+                        issues.Add(new Issue { Severity = "warning", Cell = c.Address, Message = n + " is the name before firmware 26.1; jobs for firmware 26.2 use " + now });
+                }
+            return issues;
+        }
         // vision-tool syntax lines in the help can leave an argument out that their Inputs table lists (Image, Theta),
-        // so going over their maximum is a warning; the counts above are errors
+        // so going over their maximum is a warning; over the curated counts (Arity) it is an error
         private static readonly Regex VisionSyntaxRx = new Regex("Fixture|Region|Structure|Pattern|Model|Calib", RegexOptions.IgnoreCase);
         // a whole argument that is a range such as C11:F42, which can stand for several values
         private static readonly Regex RangeArgRx = new Regex(@"^\$?[A-Za-z]{1,2}\$?\d+\s*:\s*\$?[A-Za-z]{1,2}\$?\d+$");
@@ -395,9 +573,10 @@ namespace IsvsMcp
         /// Forms Vision Suite 26.2 refuses when cells are pasted ("Unable to complete the requested action:
         /// WebException: NotFound"), found by testing even where the help suggests otherwise:
         /// GetJobTimeOutElapsed/GetJobTimeOutRemaining take single cells only (no A1:B9 ranges), and CountError
-        /// rejected a multi-column range. (severity, message) pairs.
+        /// rejected a multi-column range over empty cells (saved jobs use it over filled ones; isFilled tells, when
+        /// given). (severity, message) pairs.
         /// </summary>
-        public static List<KeyValuePair<string, string>> PasteCompatibility(string expr)
+        public static List<KeyValuePair<string, string>> PasteCompatibility(string expr, Func<string, bool> isFilled = null)
         {
             var list = new List<KeyValuePair<string, string>>();
             var body = Body(expr);
@@ -410,9 +589,16 @@ namespace IsvsMcp
                     list.Add(new KeyValuePair<string, string>("error", "GetJobTimeOut" + m.Groups[1].Value + "() does not accept ranges (Vision Suite rejects the paste): list single cells, e.g. point it at one cell that depends on the whole stage such as Sum(ErrFree(O22:O201))"));
             foreach (Match m in CountErrorRx.Matches(body))
                 foreach (Match r in RangeRx.Matches(m.Groups[1].Value))
-                    if (!string.Equals(r.Groups[1].Value, r.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
-                        list.Add(new KeyValuePair<string, string>("warning", "CountError() with a multi-column range (" + r.Value + ") was rejected by Vision Suite in testing; use single-column ranges or single cells"));
+                    if (!string.Equals(r.Groups[1].Value, r.Groups[2].Value, StringComparison.OrdinalIgnoreCase) && !AllFilled(r.Value, isFilled))
+                        list.Add(new KeyValuePair<string, string>("warning", "CountError() with a multi-column range (" + r.Value + ") over empty cells was rejected by Vision Suite in testing (ranges of filled cells work in saved jobs); use single-column ranges or single cells"));
             return list;
+        }
+
+        private static bool AllFilled(string range, Func<string, bool> isFilled)
+        {
+            if (isFilled == null) return false;
+            try { return CellAddr.Expand(range.Replace("$", "").Replace(" ", "")).All(isFilled); }
+            catch (ArgumentException) { return false; }
         }
 
         /// <summary>Each function call in an expression with its top-level argument texts, e.g. ("If", ["A1>2", "1", "0"]).</summary>
@@ -455,8 +641,21 @@ namespace IsvsMcp
             "WriteDiscrete", "ReadDiscrete", "WriteImage", "WriteData", "ReadFile", "ExportData", "ImportData", "Trigger", "Timer"
         };
 
-        /// <summary>Cells showing #ERR that are expected on the PC: communications cells (CommsFunctions) and cells
-        /// whose only #ERR inputs are such cells (e.g. GetBufferData on a ReadUserDataBuffer with no PLC).</summary>
+        // file functions and the argument that holds their Storage (0 = the camera's own storage, or the PC for the
+        // emulator, which works without a partner); ImportData's 5-argument form has the Host Name there instead
+        private static readonly Dictionary<string, int> StorageArg = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "WriteImage", 2 }, { "WriteData", 2 }, { "ReadFile", 1 }, { "ExportData", 1 }, { "ImportData", 1 }
+        };
+        // #ERR messages that mean a wrong argument, not a missing partner: they always count
+        private static readonly Regex ArgumentErrorRx = new Regex("input argument", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Cells showing #ERR that are expected on the PC: communications cells (CommsFunctions) whose error is not
+        /// about their arguments, and cells whose only #ERR inputs are such cells (e.g. GetBufferData on a
+        /// ReadUserDataBuffer with no PLC). Files on local storage (WriteImage / WriteData Storage 0, ReadFile,
+        /// ImportData and ExportData without a server) need no partner, so their #ERR counts.
+        /// </summary>
         public static HashSet<string> ExpectedErrors(Sheet sheet)
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -466,7 +665,11 @@ namespace IsvsMcp
             var badInputs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase); // other #ERR cells -> their #ERR inputs
             foreach (var c in errs)
             {
-                if (Calls(c.Expression).Any(k => CommsFunctions.Contains(k.Name))) { set.Add(c.Address); continue; }
+                if (!ArgumentErrorRx.IsMatch(c.ErrorMessage ?? "") && CallArguments(c.Expression).Any(k => CommsFunctions.Contains(k.Key) && !IsLocalFile(sheet, k.Key, k.Value)))
+                {
+                    set.Add(c.Address);
+                    continue;
+                }
                 var inputs = CellRefs(c.Expression);
                 var en = c.Enable as string;
                 if (!string.IsNullOrEmpty(en) && IsCellRef(en)) inputs.Add(CellAddr.Normalize(en.Replace("$", "")));
@@ -480,6 +683,30 @@ namespace IsvsMcp
                     if (!set.Contains(kv.Key) && kv.Value.All(set.Contains)) { set.Add(kv.Key); grew = true; }
             }
             return set;
+        }
+
+        /// <summary>True when a file function works on local storage: Storage 0 (a literal, or a cell such as a ListBox
+        /// whose value is 0), or ImportData's 5-argument form with an empty Host Name. Unknown storage is not local.</summary>
+        private static bool IsLocalFile(Sheet sheet, string fn, List<string> a)
+        {
+            int i;
+            if (!StorageArg.TryGetValue(fn, out i) || i >= a.Count) return false;
+            if (Is(fn, "ImportData") && a.Count < 7)
+            {
+                if (a[i] == "\"\"") return true;
+                var h = IsCellRef(a[i]) ? sheet.Get(a[i].Replace("$", "")) : null;
+                return IsCellRef(a[i]) && (h == null || h.Expression.Length == 0 || (h.Result as string) == "");
+            }
+            double v;
+            if (!NumArg(a, i, out v))
+            {
+                var c = IsCellRef(a[i]) ? sheet.Get(a[i].Replace("$", "")) : null;
+                if (c == null) return false;
+                var n = c.Result as JsonNumber;
+                if (n != null) v = n.Value;
+                else if (!double.TryParse(c.Expression, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return false;
+            }
+            return v == 0;
         }
 
         /// <summary>"2800", "3800", "3900", "6900" or "8900" for a camera model such as IS3812M or "In-Sight 6900 Controller", else null.</summary>
@@ -508,19 +735,39 @@ namespace IsvsMcp
         /// Communications checks on one cell (In-Sight 26.2 help): FormatOutputBuffer/FormatInputBuffer types, value
         /// count and size against the EtherNet/IP areas (484 bytes of Inspection Results, 488 of User Data); protocol
         /// and byte order codes of WriteResultsBuffer/ReadUserDataBuffer; WriteDiscrete/ReadDiscrete bits, against the
-        /// camera family's lines when the model is known. Only literal arguments are checked.
+        /// camera family's lines when the model is known; Storage, Format and the other codes of the WriteImage /
+        /// WriteData forms Vision Suite stores (12 and 10 arguments). Only literal arguments are checked.
         /// </summary>
         public static List<Issue> CommsIssues(string address, string expr, string cameraModel)
         {
             var issues = new List<Issue>();
             var body = Body(expr);
-            if (body.IndexOf("Buffer", StringComparison.OrdinalIgnoreCase) < 0 && body.IndexOf("Discrete", StringComparison.OrdinalIgnoreCase) < 0) return issues;
+            if (body.IndexOf("Buffer", StringComparison.OrdinalIgnoreCase) < 0 && body.IndexOf("Discrete", StringComparison.OrdinalIgnoreCase) < 0 &&
+                body.IndexOf("Write", StringComparison.OrdinalIgnoreCase) < 0) return issues;
             Action<string, string> add = (sev, msg) => issues.Add(new Issue { Severity = sev, Cell = address, Message = msg });
             foreach (var call in CallArguments(expr))
             {
                 var fn = call.Key;
                 var a = call.Value;
-                if (Is(fn, "FormatOutputBuffer") && a.Count >= 2) CheckBuffer(fn, StrArg(a, 1), a.Skip(2).ToList(), 484, "the 484 bytes of EtherNet/IP Inspection Results", add);
+                if (Is(fn, "WriteImage") && a.Count == 12)
+                {
+                    // the stored form: Image, Event, Storage, Server, User, Password, File Path, File Name, Format, Max Append, Reset, Overlay Graphics
+                    CheckCode(fn, a, 2, new[] { 0, 1, 2, 3 }, "Storage", "0 local, 1 FTP, 2 SFTP or 3 TCP", add);
+                    if (StrArg(a, 8) != null) add("warning", "WriteImage argument 9 is text, but in the 12-argument form it is the Format (0 BMP, 1 JPEG, 2 PNG): the order is Image, Event, Storage, Server, User, Password, File Path, File Name, Format, Max Append, Reset, Overlay Graphics");
+                    else CheckCode(fn, a, 8, new[] { 0, 1, 2 }, "Format", "0 BMP, 1 JPEG or 2 PNG", add);
+                    double m;
+                    if (NumArg(a, 9, out m) && m < -1) add("warning", "WriteImage Max Append " + N(m) + " is below -1 (-1 = no counter in the file name)");
+                    CheckCode(fn, a, 11, new[] { 0, 1, 2 }, "Overlay Graphics", "0 off, 1 SVG file or 2 drawn on the image", add);
+                }
+                else if (Is(fn, "WriteData") && a.Count == 10)
+                {
+                    // the stored form: Data, Event, Storage, Server, User, Password, File Path, File Name, Data Format, Append
+                    CheckCode(fn, a, 2, new[] { 0, 1, 2, 3 }, "Storage", "0 local, 1 FTP, 2 SFTP or 3 MQTT (Vision Suite's Write Data snippet)", add);
+                    if (StrArg(a, 8) != null) add("warning", "WriteData argument 9 is text, but in the 10-argument form it is the Data Format (0 TXT, 1 HTML, 2 XML, 3 CSV): the order is Data, Event, Storage, Server, User, Password, File Path, File Name, Data Format, Append");
+                    else CheckCode(fn, a, 8, new[] { 0, 1, 2, 3, 4, 5 }, "Data Format", "0 TXT, 1 HTML, 2 XML, 3 CSV (4 JSON and 5 no type in Vision Suite's snippet)", add);
+                    CheckCode(fn, a, 9, new[] { 0, 1 }, "Append", "0 overwrite or 1 append", add);
+                }
+                else if (Is(fn, "FormatOutputBuffer") && a.Count >= 2) CheckBuffer(fn, StrArg(a, 1), a.Skip(2).ToList(), 484, "the 484 bytes of EtherNet/IP Inspection Results", add);
                 else if (Is(fn, "FormatInputBuffer") && a.Count >= 1) CheckBuffer(fn, StrArg(a, 0), null, 488, "the 488 bytes of EtherNet/IP User Data", add);
                 else if (Is(fn, "WriteResultsBuffer")) { CheckCode(fn, a, 4, new[] { 1, 2, 3, 4, 100 }, "protocol", ProtocolCodes, add); CheckCode(fn, a, 5, new[] { 0, 1, 2, 3, 100 }, "byte/word order", OrderCodes, add); }
                 else if (Is(fn, "ReadUserDataBuffer")) { CheckCode(fn, a, 2, new[] { 1, 2, 3, 4, 100 }, "protocol", ProtocolCodes, add); CheckCode(fn, a, 4, new[] { 0, 1, 2, 3, 100 }, "byte/word order", OrderCodes, add); }
@@ -627,6 +874,57 @@ namespace IsvsMcp
             }
         }
 
+        // names of the cell that decides the job: the layout template's and the Cognex framework's
+        private static readonly string[] PassNames = { "Result_Pass", "Job.Pass", "Job_Pass" };
+
+        /// <summary>The cell named Result_Pass or Job.Pass (the job's pass/fail decision), or null.</summary>
+        public static Cell PassCell(Sheet sheet)
+        {
+            foreach (var n in PassNames)
+            {
+                var c = sheet.Cells.FirstOrDefault(x => string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (c != null) return c;
+            }
+            return null;
+        }
+
+        /// <summary>Where the Job Pass/Fail cell is set in Vision Suite 26.2 (help: Menu Bar - Sensor) and what it drives.</summary>
+        public const string PassFailWhere = "in Vision Suite: Sensor menu > Job Status Settings > Watch Cell, with 'Fail cell with #ERR', '< 0' and '= 0' ticked " +
+                                            "(it sets the Job Pass bit the factory protocols send; the result queue watches the same cell)";
+
+        /// <summary>
+        /// Checks the sheet's Job Pass/Fail cell (passFailCell): not set, an empty cell (rows inserted after it was
+        /// chosen), a text cell, or not the job's pass cell (Result_Pass / Job.Pass). The result queue's watch cell,
+        /// which Vision Suite links to it, gets the same check when it is set to another cell.
+        /// </summary>
+        public static List<Issue> PassFailIssues(Sheet sheet, string watchCell = null)
+        {
+            var issues = new List<Issue>();
+            var pass = PassCell(sheet);
+            var hint = (pass != null ? ": set it to " + pass.Address + " (" + pass.Name + ") " : ": choose the cell that decides the job ") + PassFailWhere;
+            var pf = sheet.Root.Has("passFailCell") ? Json.AsString(sheet.Root["passFailCell"]) : null;
+            var problem = CellProblem(sheet, pf, pass);
+            if (problem != null) issues.Add(new Issue { Severity = "warning", Cell = string.IsNullOrEmpty(pf) ? "settings" : pf, Message = "The Job Pass/Fail cell " + problem + hint });
+            if (!string.IsNullOrEmpty(watchCell) && !string.Equals(watchCell.Replace("$", ""), (pf ?? "").Replace("$", ""), StringComparison.OrdinalIgnoreCase))
+            {
+                var wp = CellProblem(sheet, watchCell, pass);
+                if (wp != null) issues.Add(new Issue { Severity = "warning", Cell = watchCell, Message = "The result queue's watch cell " + wp + hint });
+            }
+            return issues;
+        }
+
+        private static string CellProblem(Sheet sheet, string addr, Cell pass)
+        {
+            if (string.IsNullOrEmpty(addr)) return "is not set";
+            int c, r;
+            if (!CellAddr.TryParse(addr, out c, out r)) return addr + " is not a cell address";
+            var cell = sheet.Get(addr);
+            if (cell == null || cell.Expression.Length == 0) return addr + " is an empty cell (were rows inserted or deleted after it was chosen?)";
+            if (cell.IsText) return addr + " holds the text '" + Cell.Clip(cell.Expression.Substring(1), 30) + "', not a pass value";
+            if (pass != null && !string.Equals(pass.Address, cell.Address, StringComparison.OrdinalIgnoreCase)) return addr + " is not the job's pass cell";
+            return null;
+        }
+
         /// <summary>Name checks for the cells a build wrote (existing jobs may hold tool-generated names, which are left alone).</summary>
         public static List<Issue> ValidateNames(Sheet sheet, IEnumerable<string> touched)
         {
@@ -660,26 +958,33 @@ namespace IsvsMcp
             var filter = onlyCells == null ? null : new HashSet<string>(onlyCells, StringComparer.OrdinalIgnoreCase);
 
             var graph = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            Func<string, bool> filled = a => { Cell f; return byAddr.TryGetValue(a, out f) && f.Expression.Length > 0; };
             foreach (var cell in cells)
             {
-                var refs = CellRefs(cell.Expression);
+                var groups = RefGroups(cell.Expression);
                 var enableRef = cell.Enable as string;
-                if (!string.IsNullOrEmpty(enableRef) && IsCellRef(enableRef)) refs.Add(CellAddr.Normalize(enableRef.Replace("$", "")));
+                if (!string.IsNullOrEmpty(enableRef) && IsCellRef(enableRef))
+                {
+                    var en = CellAddr.Normalize(enableRef.Replace("$", ""));
+                    groups.Add(new KeyValuePair<string, List<string>>(en, new List<string> { en }));
+                }
+                var refs = groups.SelectMany(g => g.Value).ToList();
                 graph[cell.Address] = refs;
                 if (filter != null && !filter.Contains(cell.Address)) continue;
 
                 foreach (var e in CheckSyntax(cell.Expression))
                     issues.Add(new Issue { Severity = "error", Cell = cell.Address, Message = e });
 
-                foreach (var r in refs.Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    if (string.Equals(r, cell.Address, StringComparison.OrdinalIgnoreCase))
-                        issues.Add(new Issue { Severity = "error", Cell = cell.Address, Message = "Cell references itself" });
-                    else if (!byAddr.ContainsKey(r) || byAddr[r].Expression.Length == 0)
-                        issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = "References empty cell " + r });
-                }
+                if (refs.Contains(cell.Address, StringComparer.OrdinalIgnoreCase))
+                    issues.Add(new Issue { Severity = "error", Cell = cell.Address, Message = "Cell references itself" });
+                // an empty single cell is suspect; a range only when none of its cells is filled
+                // (Sum(B2:B9), ErrFree(C5:H20) or GetTime(A3:H11) skip the empty cells of a block)
+                var warned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var g in groups)
+                    if (!g.Value.Contains(cell.Address, StringComparer.OrdinalIgnoreCase) && !g.Value.Any(filled) && warned.Add(g.Key))
+                        issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = (g.Value.Count == 1 ? "References empty cell " : "References empty range ") + g.Key });
 
-                foreach (var issue in PasteCompatibility(cell.Expression))
+                foreach (var issue in PasteCompatibility(cell.Expression, filled))
                     issues.Add(new Issue { Severity = issue.Key, Cell = cell.Address, Message = issue.Value });
                 issues.AddRange(CommsIssues(cell.Address, cell.Expression, cameraModel));
 
@@ -689,15 +994,20 @@ namespace IsvsMcp
                         issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = "Function '" + call.Name + "' not found in the In-Sight help index or any scanned job (check spelling)" });
                     var ar = observedArity == null ? null : observedArity(call.Name);
                     bool seenInJobs = ar != null && call.ArgCount >= ar[0] && call.ArgCount <= ar[1];
-                    int[] known;
-                    if (ToolArity.TryGetValue(call.Name, out known))
+                    int[] forms;
+                    if (Arity.TryGetValue(call.Name, out forms))
                     {
-                        string note;
-                        if (!ArityNotes.TryGetValue(call.Name, out note)) note = ToolArityNote;
-                        if (!seenInJobs && (call.ArgCount < known[0] || call.ArgCount > known[1]))
-                            issues.Add(new Issue { Severity = call.ArgCount > known[1] ? "error" : "warning", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
-                                "{0}() called with {1} argument(s); In-Sight 26.2 takes {2}{3} (help Inputs table: {4})",
-                                call.Name, call.ArgCount, known[0], known[1] != known[0] ? "-" + known[1] : "", note) });
+                        if (!seenInJobs && !FitsForms(forms, call.ArgCount) && !(call.ArgCount < forms[0] && PassesRange(cell.Expression, call.Name)))
+                        {
+                            var cur = CuratedSignature(call.Name);
+                            bool over = cur.Max >= 0 && call.ArgCount > cur.Max;
+                            bool getter = call.Name.StartsWith("Get", StringComparison.OrdinalIgnoreCase);
+                            string note;
+                            if (!ArityNotes.TryGetValue(call.Name, out note)) note = ToolArityNote;
+                            issues.Add(new Issue { Severity = over && !getter ? "error" : "warning", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
+                                "{0}() called with {1} argument(s); In-Sight 26.2 takes {2} ({3}){4}", call.Name, call.ArgCount, FormsText(forms), note,
+                                getter ? " - getters differ per result type, check the help for this one" : "") });
+                        }
                         continue;
                     }
                     var sig = documented == null ? null : documented(call.Name);

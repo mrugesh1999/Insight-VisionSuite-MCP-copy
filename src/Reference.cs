@@ -302,8 +302,16 @@ namespace IsvsMcp
             "node_modules", ".git", "AI Tools", "Competitive Literature", "Competitive Pricing", "Customer Presentations", "Pre-visit Planning",
             "Power Point Templates", "Bulletin", "Brochures", "Feasibility Examples"
         };
-        // ... and neither are files named like sales material (prices, quotes, call sheets, contact lists, outreach, shipping labels).
-        private static readonly string[] SkipFileWords = { "pric", "quote", "sales", "cadence", "contact list", "shipping" };
+        // ... and neither are files named like sales material (prices, quotes, call sheets, contact lists, outreach, shipping labels):
+        // whole words (CamelCase split), so technical files such as "Quoted tolerances" or "Capricorn optics" stay in
+        private static readonly Regex SkipFileRx = new Regex(@"(?<![a-z])(price[sd]?|pricing|pricelists?|quotes?|quotations?|sales|cadences?|contact[ _-]?lists?|shipping)(?![a-z])", RegexOptions.IgnoreCase);
+        private static readonly Regex CamelRx = new Regex("(?<=[a-z])(?=[A-Z])");
+
+        /// <summary>True for a file name that looks like sales material (never indexed).</summary>
+        public static bool IsSalesFileName(string name)
+        {
+            return SkipFileRx.IsMatch(CamelRx.Replace(name ?? "", " "));
+        }
 
         /// <summary>Default library folders: "Helpful Resources" in Documents (OneDrive or local).</summary>
         public static List<string> DetectFolders(Config cfg)
@@ -332,13 +340,19 @@ namespace IsvsMcp
             return new LibrarySource { Label = "In-Sight " + install.ActiveEditor.Version, Path = dir, Installed = true };
         }
 
-        /// <summary>Starts (re)indexing in the background; returns at once. Cached text makes later runs quick.
-        /// Without <paramref name="install"/> the In-Sight installation is detected here.</summary>
+        // the built index stays in memory: what it was built from (files, sizes, dates, cloud-only state) and when that was last checked
+        private static string _fingerprint;
+        private static DateTime _lastCheck = DateTime.MinValue;
+
+        /// <summary>Starts (re)indexing in the background; returns at once. The index stays in memory and is only rebuilt
+        /// when a document was added, changed, removed or downloaded from OneDrive (checked at most once a minute);
+        /// cached text makes a rebuild quick. Without <paramref name="install"/> the In-Sight installation is detected here.</summary>
         public static void StartIndex(Config cfg, CognexInstall install = null)
         {
             lock (Gate)
             {
                 if (_building) return;
+                if (_docs != null && (DateTime.UtcNow - _lastCheck).TotalSeconds < 60) return;
                 _building = true;
             }
             var folders = DetectFolders(cfg);
@@ -358,7 +372,7 @@ namespace IsvsMcp
         public static void WaitForIndex(int ms)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            while (_building && sw.ElapsedMilliseconds < ms) Thread.Sleep(200);
+            while (_building && sw.ElapsedMilliseconds < ms) Thread.Sleep(25);
         }
 
         public static bool Building { get { return _building; } }
@@ -387,7 +401,8 @@ namespace IsvsMcp
         private static void BuildIndex(List<string> folders, LibrarySource manuals)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            _status = "indexing " + (manuals != null ? manuals.Path + "; " : "") + string.Join("; ", folders.ToArray());
+            bool initial = _docs == null;
+            if (initial) _status = "indexing " + (manuals != null ? manuals.Path + "; " : "") + string.Join("; ", folders.ToArray());
             var sources = new List<LibrarySource>();
             var files = new List<PendingFile>();
             if (manuals != null)
@@ -422,11 +437,21 @@ namespace IsvsMcp
                         var ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
                         if (ext != ".pdf" && ext != ".docx" && ext != ".txt" && ext != ".md") continue;
                         var name = System.IO.Path.GetFileName(f);
-                        if (name.StartsWith("~$") || SkipFileWords.Any(w => name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                        if (name.StartsWith("~$") || IsSalesFileName(System.IO.Path.GetFileNameWithoutExtension(f))) continue;
                         files.Add(new PendingFile { File = f, Source = src });
                     }
                 }
             }
+            // nothing changed since the index in memory was built: keep it
+            var fp = new StringBuilder(string.Join("|", folders.ToArray())).Append('\n');
+            foreach (var pf in files)
+            {
+                try { var fi = new FileInfo(pf.File); fp.Append(pf.File).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append('|').Append(IsCloudOnly(pf.File) ? 'c' : 'l').Append('\n'); }
+                catch (Exception) { fp.Append(pf.File).Append("|?\n"); }
+            }
+            var fingerprint = Hash(fp.ToString());
+            if (!initial && fingerprint == _fingerprint) { _lastCheck = DateTime.UtcNow; return; }
+            if (!initial) _status = "re-indexing: documents changed";
             Directory.CreateDirectory(CacheDir);
             var docs = new List<RefDoc>();
             var passages = new List<RefPassage>();
@@ -503,6 +528,7 @@ namespace IsvsMcp
             {
                 _docs = docs; _passages = passages; _folders = folders; _sources = sources;
                 _cloudOnly = cloudOnly; _unreadable = unreadable; _passageCount = passages.Count; _noText = noText;
+                _fingerprint = fingerprint; _lastCheck = DateTime.UtcNow;
             }
             _status = docs.Count + " documents indexed (" + (manuals != null ? manuals.Documents + " " + manuals.Label + " manuals; " : "") +
                       passages.Count + " passages; " + extracted + " read now, " + cached + " from cache" +

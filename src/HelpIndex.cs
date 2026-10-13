@@ -258,22 +258,26 @@ namespace IsvsMcp
 
         private readonly Dictionary<string, Formula.Signature> _signatures = new Dictionary<string, Formula.Signature>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The function's syntax as printed in its help page, e.g. "SetJobTimeOut(Image,Milliseconds)"
-        /// (null when the help shows none). Example calls with cell references or numbers are skipped.</summary>
+        /// <summary>The function's syntax, e.g. "SetJobTimeOut(Image,Milliseconds)" (null when the help shows none):
+        /// the curated count from real jobs when there is one (Formula.CuratedSignature, the same on every PC), else
+        /// the line in its own help page (a "has the following syntax:" line first), else the widest one in the group
+        /// pages that list it. Example calls (cell references, numbers, ranges, arithmetic) and prose are skipped.</summary>
         public Formula.Signature SignatureOf(string name)
         {
+            var curated = Formula.CuratedSignature(name);
+            if (curated != null) return curated;
             Formula.Signature s;
             lock (_signatures) if (_signatures.TryGetValue(name, out s)) return s;
             s = null;
             var rx = new Regex(CallPattern(name) + @"([^()]*)\)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
             var own = Find(name);
             if (own != null && string.Equals(own.Title, name, StringComparison.OrdinalIgnoreCase))
-                s = SignaturesIn(own, name, rx).FirstOrDefault();
+                s = SignaturesIn(own, name, rx).OrderBy(x => x.Value ? 0 : 1).Select(x => x.Key).FirstOrDefault();
             if (s == null)
             {
                 // Group and VDA functions: one getter can be listed for several structures (GetArea of Blobs, Hist,
                 // Image, ProfileArea3D...), so the widest of the listed syntaxes is kept.
-                foreach (var c in TopicsMentioningFunction(name, 8).SelectMany(t => SignaturesIn(t, name, rx)))
+                foreach (var c in TopicsMentioningFunction(name, 8).SelectMany(t => SignaturesIn(t, name, rx)).Select(x => x.Key))
                 {
                     if (s == null) { s = c; continue; }
                     bool wider = c.Max < 0 || (s.Max >= 0 && c.Max > s.Max);
@@ -289,16 +293,24 @@ namespace IsvsMcp
             return s;
         }
 
-        private static IEnumerable<Formula.Signature> SignaturesIn(HelpTopic t, string name, Regex rx)
+        // "The X function has the following syntax:" or "Syntax:" just before a syntax line
+        private static readonly Regex SyntaxIntroRx = new Regex(@"(?i)(following syntax|syntax)\s*:\s*$");
+
+        /// <summary>The parsed syntax lines for a function in a page, each with whether a "syntax:" introduction
+        /// precedes it. Example calls (cell references, numbers, quotes, ranges, arithmetic) and prose are skipped.</summary>
+        private static IEnumerable<KeyValuePair<Formula.Signature, bool>> SignaturesIn(HelpTopic t, string name, Regex rx)
         {
             foreach (Match m in rx.Matches(t.Text))
             {
                 var p = m.Groups[1].Value;
                 if (p.Trim().Length == 0 || p.Contains("\"") || !Regex.IsMatch(p, "[A-Za-z]")) continue;
-                if (char.IsLower(p.Trim()[0])) continue; // prose, as in "Blob(s)"
                 if (Regex.IsMatch(p, @"(^|,)\s*\$?[A-Za-z]{1,2}\$?[0-9]+\s*(?=,|$)") || Regex.IsMatch(p, @"(^|,)\s*-?[0-9]")) continue; // an example call
                 var s = Formula.ParseSignature(name, p);
-                if (s != null) yield return s;
+                if (s == null) continue;
+                int lineStart = m.Index == 0 ? 0 : t.Text.LastIndexOf('\n', m.Index - 1) + 1;
+                int prevStart = lineStart < 2 ? 0 : t.Text.LastIndexOf('\n', lineStart - 2) + 1;
+                bool intro = SyntaxIntroRx.IsMatch(t.Text.Substring(prevStart, m.Index - prevStart));
+                yield return new KeyValuePair<Formula.Signature, bool>(s, intro);
             }
         }
 

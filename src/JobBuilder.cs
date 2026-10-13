@@ -24,8 +24,10 @@ namespace IsvsMcp
     /// </summary>
     public static class JobBuilder
     {
+        /// <summary>cameraModel (e.g. "IS3812M", the emulator chosen in Quick Start) turns on the per-camera discrete I/O
+        /// checks; without it the template job's own camera is used.</summary>
         public static JobBuildResult Build(string templatePath, JsonObject spec, Func<string, bool> isKnown, Func<string, int[]> arity,
-            Func<string, Formula.Signature> documented = null)
+            Func<string, Formula.Signature> documented = null, string cameraModel = null)
         {
             var a = JobArchive.Load(templatePath);
             if (a.IsSnippet || a.Manifest == null) throw new ToolException("Template must be a .jobx job file (snippets are not supported as templates).");
@@ -100,8 +102,11 @@ namespace IsvsMcp
             }
 
             // 5. validate
-            res.Issues.AddRange(Formula.ValidateSheet(sheet, isKnown, arity, null, documented));
+            var meta = a.Manifest.Obj("Metadata");
+            var model = !string.IsNullOrEmpty(cameraModel) ? cameraModel : meta == null ? null : meta.Str("CameraType");
+            res.Issues.AddRange(Formula.ValidateSheet(sheet, isKnown, arity, null, documented, model));
             res.Issues.AddRange(Formula.ValidateNames(sheet, res.TouchedCells));
+            res.Issues.AddRange(Formula.LegacyIssues(sheet, res.TouchedCells));
             res.Sheet = sheet;
 
             // 6. rebuild archive: drop orphaned data files, re-encode sheet, update manifest
@@ -193,7 +198,8 @@ namespace IsvsMcp
         /// Builds a design onto a blank job — what File > New Job gives: only A0 = AcquireImage(). Used to validate
         /// jobs that are created from scratch (every tool, including trained patterns, placed by the design).
         /// </summary>
-        public static JobBuildResult BuildBlank(JsonObject spec, Func<string, bool> isKnown, Func<string, int[]> arity, Func<string, Formula.Signature> documented = null)
+        public static JobBuildResult BuildBlank(JsonObject spec, Func<string, bool> isKnown, Func<string, int[]> arity, Func<string, Formula.Signature> documented = null,
+            string cameraModel = null)
         {
             var res = new JobBuildResult { SheetName = spec.Str("sheet") ?? "Inspection" };
             var sheet = new Sheet(new JsonObject());
@@ -202,8 +208,10 @@ namespace IsvsMcp
             foreach (var step in (spec.Arr("then") ?? new List<object>()).OfType<JsonObject>())
                 ApplyCells(sheet, step.Arr("cells") ?? new List<object>(), res);
             sheet.SortRowMajor();
-            res.Issues.AddRange(Formula.ValidateSheet(sheet, isKnown, arity, null, documented));
-            res.Issues.AddRange(Formula.ValidateNames(sheet, res.TouchedCells.Distinct().ToList()));
+            res.Issues.AddRange(Formula.ValidateSheet(sheet, isKnown, arity, null, documented, cameraModel));
+            var touched = res.TouchedCells.Distinct().ToList();
+            res.Issues.AddRange(Formula.ValidateNames(sheet, touched));
+            res.Issues.AddRange(Formula.LegacyIssues(sheet, touched));
             res.Sheet = sheet;
             return res;
         }

@@ -57,7 +57,7 @@ namespace IsvsMcp
                     "frame", S.Str("Filmstrip frame to show before pasting, e.g. '0012' (less reliable than 'image')."),
                     "verify", S.FreeObject("Checks on the loaded image before saving (nothing is saved if one fails): {max_errors:0 (cells allowed to show #ERR; " +
                                            "communications cells with no PLC/FTP/TCP partner on the PC, e.g. WriteResultsBuffer, WriteDiscrete, TCPClient, WriteImage to FTP, " +
-                                           "and cells fed by them are reported separately and not counted), " +
+                                           "and cells fed by them are reported separately and not counted; files on local storage (Storage 0) and 'input argument' errors count), " +
                                            "trained_cell:'D22' (must be 1), expect:{'Result_PartsFound':[10,200], 'Model_Trained':1}}. Ring-shaped parts can also be compared with " +
                                            "locally detected rings: {x_cells:'D29:D208', y_cells:'E29:E208', ring_radius:87, region:[l,t,r,b], band:280, max_offset:20, min_precision:0.9, min_recall:0.8}."),
                     "range", S.Str("Paste block, e.g. 'B0:X385'. Every cell in it is replaced: listed cells are written, the rest cleared. Default: bounding box of 'cells'. Must not include A0."),
@@ -555,7 +555,7 @@ namespace IsvsMcp
             if (blank)
             {
                 spec["then"] = thenSteps.Cast<object>().ToList();
-                res = JobBuilder.BuildBlank(spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature);
+                res = JobBuilder.BuildBlank(spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature, Cfg.DefaultModel);
                 sheetName = res.SheetName;
                 baseSheet = new Sheet(new JsonObject());
             }
@@ -578,7 +578,7 @@ namespace IsvsMcp
                 var allCells = new List<object>(cells);
                 foreach (var st in thenSteps) allCells.AddRange(st.Arr("cells") ?? new List<object>());
                 spec["cells"] = allCells;
-                res = JobBuilder.Build(baseJob, spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature);
+                res = JobBuilder.Build(baseJob, spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature, Cfg.DefaultModel);
             }
             var sheet = res.Sheet;
             // What gets pasted first: the design's own cells (a 'then' step may later change some of them).
@@ -602,7 +602,7 @@ namespace IsvsMcp
             sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytes / 1000) + " KB each (" +
                           (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total).");
             sb.AppendLine("Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
-            sb.AppendLine("Validation: " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
+            sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
             if (errors.Count > 0 && !args.Bool("allow_errors"))
                 return ToolResult.Error(sb.AppendLine("Not imported because of validation errors (fix them or pass allow_errors=true).").ToString().TrimEnd());
@@ -708,6 +708,7 @@ namespace IsvsMcp
                               "check them on the camera): " + ErrorGroups(savedSheet.Cells.Where(c => expectedErrors.Contains(c.Address))));
             var kpis = NamedResults(savedSheet);
             if (kpis.Length > 0) sb.AppendLine("Named results on that image: " + kpis);
+            var passStep = problems.Any() ? null : PassFailStep(savedSheet, designArgs);
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
             try { using (var bmp = VisionSuiteUi.Capture("display")) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
             catch (Exception) { }
@@ -729,7 +730,29 @@ namespace IsvsMcp
                 result.Text("Next: run the job on the training images while improving it (vision_suite_run_images images='train'), then once on the held-back test images (images='test') to measure it - each run adds results, speed and screenshots to the report.");
             }
             catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
+            if (passStep != null) result.Text(passStep);
             return result;
+        }
+
+        /// <summary>
+        /// The step the user does by hand after a build: the Job Pass/Fail cell is a job setting a paste cannot set (a
+        /// build from a blank job leaves it empty). Points at the design's pass result (layout results, pass: true), else
+        /// a cell named Result_Pass or Job.Pass; null when it is already set to that cell.
+        /// </summary>
+        private static string PassFailStep(Sheet sheet, JsonObject design)
+        {
+            Cell pass = null;
+            var layout = design == null ? null : design.Obj("layout");
+            var pr = layout == null ? null : (layout.Arr("results") ?? new List<object>()).OfType<JsonObject>().FirstOrDefault(r => r.Bool("pass"));
+            if (pr != null && !string.IsNullOrEmpty(pr.Str("name")))
+                pass = sheet.Cells.FirstOrDefault(x => string.Equals(x.Name, "Result_" + pr.Str("name"), StringComparison.OrdinalIgnoreCase));
+            if (pass == null) pass = Formula.PassCell(sheet);
+            var pf = (sheet.Root.Has("passFailCell") ? Json.AsString(sheet.Root["passFailCell"]) : null) ?? "";
+            if (pass != null && string.Equals(pf.Replace("$", ""), pass.Address, StringComparison.OrdinalIgnoreCase)) return null;
+            return "Next step for the user, by hand (the connector does not set it): " +
+                   (pass != null ? "set the Job Pass/Fail cell to " + pass.Address + " (" + pass.Name + ")" : "choose the cell that decides the job as the Job Pass/Fail cell") +
+                   " " + Formula.PassFailWhere + ", then save the job." + (pf.Length > 0 ? " It is " + pf + " now." : "") +
+                   " A rebuild from a blank job clears it, so do this after the last build.";
         }
 
         /// <summary>

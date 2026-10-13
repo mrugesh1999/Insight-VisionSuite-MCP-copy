@@ -176,7 +176,7 @@ namespace IsvsMcp
             Reference.WaitForIndex(25000);
             List<RefPassage> next;
             var p = Reference.Passage(args.Str("id"), out next);
-            if (p == null) throw new ToolException("Unknown passage id '" + args.Str("id") + "' (ids come from search_reference; the index is rebuilt when the connector restarts).");
+            if (p == null) throw new ToolException("Unknown passage id '" + args.Str("id") + "' (ids come from search_reference; a document's ids change when the document changes).");
             var sb = new StringBuilder();
             sb.AppendLine("# " + p.Title + (p.Curated ? "" : "  (" + p.Source + ", " + p.Date.ToString("yyyy-MM-dd") + ")"));
             sb.AppendLine(Reference.Readable(p.Text));

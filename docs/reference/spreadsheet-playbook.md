@@ -817,7 +817,7 @@ jobs are in the `edge-ai` card.
 |---|---|---|---|
 | EdgeAIClassify | assigns the region to one of your classes; optional unclassified (outlier) detection | define classes, collect samples, label until Model Health is high; confidence threshold default 70 | GetClassLabel, GetScore, GetPassed, GetModelHealth, GetIsUnclassified |
 | EdgeAISegment | finds and outlines the pixels of each painted class (defects or features) | paint with pen or polygon, at least 5 images per class; feature size 16, 32, 64 (default) or 128 | GetOutputMask (image for blob tools), GetScoreMap, GetClassLabel |
-| EdgeAIAnomalyDetect | flags anything that differs from good parts | label at least 2 OK and 1 NG images; feature size and auto threshold (Prioritize OK, Balanced, Prioritize NG) | label, GetAnomalyScore, GetAnomalyThreshold, score map |
+| EdgeAIAnomalyDetect | flags anything that differs from good parts | label at least 2 OK and 1 NG images; feature size and auto threshold (Prioritize OK, Balanced, Prioritize NG) | label, GetAnomalyScore, GetAnomalyThreshold, score map, GetOutputMask(tool) (one argument: the anomaly mask image) |
 | EdgeAIRead | reads characters | Pre-Trained v2 Standard (default), v2 Complete, v1 Standard, or User-Trained by labelling | String, GetPassed (fielding), per-character score |
 | EdgeAIClassify3D, EdgeAISegment3D | the same on L38 height data | as above | as above |
 

@@ -6,12 +6,13 @@ sources: Communications/Cognex Rockwell Quick Start Guide ISVS 09012023.pdf (rev
 ---
 # In-Sight communications and PLC integration
 
-How an In-Sight Vision Suite spreadsheet job (IS2802, 3800, 3900, 6900 Controller, 8900, L38; the IS2800 and IS2801 only through EasyBuilder) exchanges
-triggers, results and recipe data with PLCs, robots and PCs: protocols, the spreadsheet functions, discrete I/O, image and data
-files, TCP and serial strings, the handshake bits, a Rockwell Studio 5000 recipe, network triggering, gotchas and Edge AI / ViDi
-licensing. Values are from the In-Sight 26.2 help unless marked "2023 guide" (Rockwell quick start for ISVS cameras) or "2017
-guide" (RSLogix integration, In-Sight Explorer firmware 4.x/5.x). Patterns marked "the user's jobs" come from a review of the
-user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2); new jobs target firmware 26.2 or newer.
+How an In-Sight Vision Suite spreadsheet job (IS2802, 3800, 3900, 6900 Controller, 8900, L38; the IS2800 and IS2801 only
+through EasyBuilder) exchanges triggers, results and recipe data with PLCs, robots and PCs: protocols, the spreadsheet
+functions, discrete I/O, image and data files, TCP and serial strings, the handshake bits, a Rockwell Studio 5000 recipe,
+network triggering, gotchas and Edge AI / ViDi licensing. Values are from the In-Sight 26.2 help unless marked "2023 guide"
+(Rockwell quick start for ISVS cameras) or "2017 guide" (RSLogix integration, In-Sight Explorer firmware 4.x/5.x). Patterns
+marked "the user's jobs" come from a review of the user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2); new jobs
+target firmware 26.2 or newer.
 
 ## Protocols at a glance
 | Protocol | Partner | In-Sight role | Notes |

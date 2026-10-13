@@ -1,0 +1,17 @@
+{"id":"spine","version":"1.0.0","approvals_default":["strategy","test_result"],
+ "nodes":[
+  {"id":"study","title":"Study the images and the request","kind":"judge","gates":[{"kind":"evidence","tools":["contact_sheet","view_image"],"min":2}]},
+  {"id":"measure","title":"Measure, split and label","kind":"auto","gates":[{"kind":"evidence","tools":["analyze_image"],"min":3},{"kind":"sets","min_train":5,"labelled":true}]},
+  {"id":"strategy","title":"Agree the strategy","kind":"user","gates":[{"kind":"user","approval":"strategy"}]},
+  {"id":"design","title":"Design, dry run, preview","kind":"auto","gates":[{"kind":"design_has"},{"kind":"timed"},{"kind":"dry_run","errors":0},{"kind":"evidence","tools":["preview_sheet"],"same_design":true},{"kind":"user","approval":"preview"}]},
+  {"id":"build","title":"Build with verify","kind":"auto","gates":[{"kind":"verified"}]},
+  {"id":"train_run","title":"Run the training images","kind":"auto","gates":[{"kind":"run","set":"train","max_errors":0}]},
+  {"id":"evaluate","title":"Evaluate against the labels","kind":"auto","gates":[{"kind":"labels_match","min_rate":1.0},{"kind":"speed","default_budget_ms":200}]},
+  {"id":"refine","title":"Refine the design","kind":"judge","loop":{"to":"design","cap":5}},
+  {"id":"test_run","title":"Run the held-back images once","kind":"auto","gates":[{"kind":"test_once"}]},
+  {"id":"accept","title":"User accepts the test result","kind":"user","gates":[{"kind":"user","approval":"test_result"}]},
+  {"id":"document","title":"Job and application report","kind":"auto","gates":[{"kind":"documented","application":true}]}],
+ "edges":[["study","measure"],["measure","strategy"],["strategy","design"],["design","build"],["build","train_run"],
+          ["train_run","evaluate"],["evaluate","test_run","pass"],["evaluate","refine","fail"],["refine","design"],
+          ["test_run","accept"],["accept","document"]],
+ "rules":{"test_failure":"to_user","loop_cap":"to_user","calibration_run_counts":false}}

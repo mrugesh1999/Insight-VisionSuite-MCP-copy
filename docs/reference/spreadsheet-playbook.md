@@ -300,6 +300,25 @@ The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most
 - Print defects: `CompareImage` against a golden label (fixtured), or `EdgeAIAnomalyDetect` when print varies.
 - Wrinkles and bubbles: low-angle light and a histogram or `EdgeAIAnomalyDetect` (inferred).
 
+### LED and indicator state
+
+- One small region per indicator, fixtured to a PatMax locator of the housing (or one `EditRegion` per LED on a fixed
+  nest).
+- Lit or not: `ExtractHistogram` and `HistCount(H,100,255)` as a percentage of the region, against a fixed level. Not
+  `HistThresh`, which means nothing on a dark region. Which colour a lit LED shows: `MatchColor` on a colour camera.
+- A pattern or sequence: combine the states into one number, `Sum(state_k*2^k)`, and compare it with the expected
+  step. A change of state and its time: `events-registers` P04 and P05; a flicker that must not flip the result: P15.
+- Pitfall: a short exposure on PWM-driven LEDs can catch the off phase (inferred). Check several triggers per state.
+
+### 3D (L38)
+
+- L38 jobs start from the point cloud in A0. Locate with `TrainPatMax3D` / `FindPatMax3D`, or fit a reference plane
+  with `ExtractPlane3D`, then measure relative to it so tilt and stand-off cancel (inferred).
+- Heights and profiles: cross sections and `ProfileExtractPoint3D`; volume, area and height per region with
+  `EdgeAISegment3D`; a class with `EdgeAIClassify3D` (licence).
+- The field 3D jobs are proofs of concept without a decision: add a `Result_Pass` and limits as for any job. Timing,
+  scan length and motion settings are in the `l38` card.
+
 ## Regions: draggable controls instead of hard-coded numbers
 
 ### Two ways to give a tool its region
@@ -749,6 +768,8 @@ How to measure and limit:
   exposure each, started from a discrete input (`Event(101)` = IN1 rising edge), or a cell state toggled by a button or
   a PLC External Event (`Event(200)`-`Event(207)`). The inspection itself stays on `$A$0`. The robot recipe (input edge,
   exposure, AutoFocus, `Event(3)`, `Trigger`, `Event(1)`, output) is in the `communications` card.
+- **Patterns with exact cells** (event codes, counters, statistics, timers, reject tracking, retakes, routing): the
+  `events-registers` card, sections P01-P15.
 
 ## Decisions and outputs
 

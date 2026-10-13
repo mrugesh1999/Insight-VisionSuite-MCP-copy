@@ -44,6 +44,8 @@ $resources += Get-ChildItem (Join-Path $here 'ui/assets') -File | Where-Object {
 # The reference library: curated cards and camera / lens / light data.
 $resources += Get-ChildItem (Join-Path $here 'docs/reference') -Filter *.md -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.reference.$($_.Name)" }
 $resources += Get-ChildItem (Join-Path $here 'docs/reference/data') -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.refdata.$($_.Name)" }
+# Application graphs: the spine, type overlays, the route index and add-on blocks (flat folder, unique names).
+$resources += Get-ChildItem (Join-Path $here 'docs/reference/graphs') -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.graphs.$($_.Name)" }
 
 $cscArgs = @(
     '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/utf8output',

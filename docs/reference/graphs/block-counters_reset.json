@@ -1,0 +1,11 @@
+{"id":"counters_reset","kind":"block","version":"1.0.0","pattern":"P06",
+ "title":"Pass/fail counters with one reset",
+ "card":"events-registers#P06 Counters with resets","seen":"35 field jobs (16 families)",
+ "summary":"Counts pass, fail and #ERR results from Result_Pass, shows the fail % and resets with one button.",
+ "fragment":{
+  "settings":[{"name":"ResetCounts","type":"button","caption":"Reset counters","label":"Reset the pass/fail counters"}],
+  "steps":[{"title":"COUNT THE RESULTS  (pass, fail and #ERR since the last reset)","rows":[
+   {"name":"Counts","label":"Pass/fail counter","formula":"CountPassFail($A$0,{Result_Pass},{ResetCounts})","note":"Resets at the next image after the button."},
+   {"name":"FailPct","label":"Fail %","decimals":1,"formula":"If(GetTotalCount({Counts})>0,100*GetFailCount({Counts})/GetTotalCount({Counts}),0)"}]}],
+  "results":[{"name":"Inspected","label":"Parts inspected since the reset","formula":"GetTotalCount({Counts})"}]},
+ "camera_checks":["Counts are saved with the job and probably come back after a reload (inferred): press Reset counters before the job is released."]}

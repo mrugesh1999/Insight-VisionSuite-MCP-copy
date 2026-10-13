@@ -35,6 +35,9 @@ namespace IsvsMcp
         private static readonly Regex ScriptRx = new Regex(@"(?is)<(script|style|head)\b.*?</\1>");
         private static readonly Regex PopupRx = new Regex(@"<span class=""MCTextPopupBody[^""]*""><span class=""MCTextPopupArrow"">[^<]*</span>[^<]*</span>");
         private static readonly Regex SourceSpaceRx = new Regex(@"\s+");
+        private static readonly Regex PreRx = new Regex(@"(?is)<pre\b.*?</pre>");
+        private static readonly Regex PreBreakRx = new Regex(@"(?i)\r\n?|\n|<br\s*/?>|<span class=""codeSnippetLineNumbers""[^>]*>[^<]*</span>");
+        private const char PreBreak = '\u0001';  // a line break in a code sample, kept through the steps below
         private static readonly Regex CellRx = new Regex(@"(?is)<t([dh])\b[^>]*>(.*?)</t\1>");
         private static readonly Regex InCellBreakRx = new Regex(@"(?i)<br\s*/?>|</p>|</div>|</h[1-6]>|</pre>|</dt>|</dd>|<li[^>]*>");
         private static readonly Regex BlockEndRx = new Regex(@"(?i)<br\s*/?>|</p>|</div>|</h[1-6]>|</li>|</tr>|</table>|</pre>|</dt>|</dd>");
@@ -49,9 +52,9 @@ namespace IsvsMcp
         // not a note such as "(default = 0)", "(degrees)" or "(PCM)" after a parameter name.
         private const string ParamList = @"\(\s*\[?(?:[A-Z][a-z][A-Za-z0-9]*\]?\s*[,)]|[A-Z][A-Za-z0-9-]*\]?\s*,)";
         // "Name(" anywhere, or "Name (Params" at the start of a line (a table cell, as in "GetMaxX (Blobs, [Index])")
-        // or after "Syntax:"
+        // or after "Syntax:"; not an option code such as "Rising(0)" or "Above(0)" (3D parameter lists)
         private const string SpacedStart = @"(?:^|(?<=Syntax:\s?))";
-        private static readonly Regex FuncInTextRx = new Regex(@"\b([A-Z][A-Za-z0-9]{1,40})\(|" + SpacedStart + "([A-Z][A-Za-z0-9]{1,40}) (?=" + ParamList + ")", RegexOptions.Multiline);
+        private static readonly Regex FuncInTextRx = new Regex(@"\b([A-Z][A-Za-z0-9]{1,40})\((?![0-9]+\))|" + SpacedStart + "([A-Z][A-Za-z0-9]{1,40}) (?=" + ParamList + ")", RegexOptions.Multiline);
         // first cell of a row in a Vision Data Access table, e.g. "GetAcqStepsPerSecond | Returns ..."
         private static readonly Regex VdaCellRx = new Regex(@"^((?:Get|Set|Is)[A-Z][A-Za-z0-9]{2,40}) \|", RegexOptions.Multiline);
         private static readonly Regex IdentTitleRx = new Regex(@"^[A-Za-z][A-Za-z0-9]+$");
@@ -99,13 +102,16 @@ namespace IsvsMcp
         {
             var rel = file.Substring(src.Dir.Length).TrimStart('\\', '/').Replace('\\', '/');
             if (src.Global && rel.StartsWith("BoilerPlate/", StringComparison.OrdinalIgnoreCase)) return null; // legal notices
-            string html;
-            try { html = File.ReadAllText(file, Encoding.UTF8); }
-            catch (Exception) { return null; }
-            var tm = TitleRx.Match(html);
-            var title = tm.Success ? WebUtility.HtmlDecode(tm.Groups[1].Value).Trim() : Path.GetFileNameWithoutExtension(file);
-            title = Regex.Replace(title, @"\s+", " ");
-            var text = HtmlToText(html);
+            string html, title, text;
+            try
+            {
+                html = File.ReadAllText(file, Encoding.UTF8);
+                var tm = TitleRx.Match(html);
+                title = tm.Success ? WebUtility.HtmlDecode(tm.Groups[1].Value).Trim() : Path.GetFileNameWithoutExtension(file);
+                title = Regex.Replace(title, @"\s+", " ");
+                text = HtmlToText(html);
+            }
+            catch (Exception) { return null; }  // one unreadable page must not stop the whole index (Parallel.For would rethrow)
             return new HelpTopic
             {
                 Title = title, RelPath = src.RelPrefix + rel, Tag = src.Tag,
@@ -121,12 +127,14 @@ namespace IsvsMcp
             int main = html.IndexOf("id=\"mc-main-content\"", StringComparison.Ordinal);
             if (main > 0)
             {
-                int start = html.LastIndexOf('<', main);
+                int start = Math.Max(0, html.LastIndexOf('<', main));
                 int foot = html.IndexOf("<hr class=\"footer\"", main, StringComparison.Ordinal);
                 html = html.Substring(start, (foot > 0 ? foot : html.Length) - start);
             }
             var s = ScriptRx.Replace(html, " ");
             s = PopupRx.Replace(s, "");                // glossary pop-ups
+            if (s.IndexOf("<pre", StringComparison.OrdinalIgnoreCase) >= 0)  // code samples keep their lines (a "//" comment must not swallow the next line)
+                s = PreRx.Replace(s, m => PreBreakRx.Replace(m.Value, b => b.Value.StartsWith("<s", StringComparison.OrdinalIgnoreCase) ? "" : PreBreak.ToString()));
             s = SourceSpaceRx.Replace(s, " ");         // line breaks in the HTML source are not line breaks
             s = CellRx.Replace(s, m => InCellBreakRx.Replace(m.Groups[2].Value, b => b.Value.StartsWith("<l", StringComparison.OrdinalIgnoreCase) ? " - " : " ") + " | ");  // one table row per line
             s = HeadingRx.Replace(s, m => "\n\n" + new string('#', int.Parse(m.Groups[1].Value)) + " ");
@@ -135,7 +143,7 @@ namespace IsvsMcp
             s = BlockEndRx.Replace(s, "\n");
             s = TagRx.Replace(s, "");
             s = WebUtility.HtmlDecode(s);
-            s = SpacesRx.Replace(s, " ");
+            s = SpacesRx.Replace(s, " ").Replace(PreBreak, '\n');
             s = string.Join("\n", s.Split('\n').Select(l => TrimCellEnd(l.Trim())));
             s = BlankLinesRx.Replace(s, "\n\n");
             return s.Trim();
@@ -305,7 +313,7 @@ namespace IsvsMcp
             var title = new Regex(@"(?<![a-z0-9_])" + Regex.Escape(lower) + @"(?![a-z0-9_])");
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             return Topics
-                .Where(t => t.Spreadsheet && t.TextLower.Contains(lower))
+                .Where(t => t.Spreadsheet && MayCall(t.TextLower, lower))
                 .Select(t => new { t, c = Math.Min(100, call.Matches(t.Text).Count), d = def.IsMatch(t.Text) })
                 .Where(x => x.c > 0 || x.d)
                 .OrderByDescending(x => (x.d ? 100 : 0) + x.c + (title.IsMatch(x.t.TitleLower) ? 50 : 0))
@@ -314,6 +322,19 @@ namespace IsvsMcp
                 .Take(limit)
                 .Select(x => x.t)
                 .ToList();
+        }
+
+        // A quick text test before the regexes: "name(", "name (" or a VDA row "name |" somewhere in the page.
+        // Short names such as If or Or are in nearly every page, and the regexes are slow on all of them.
+        private static bool MayCall(string lowerText, string lowerName)
+        {
+            for (int i = lowerText.IndexOf(lowerName, StringComparison.Ordinal); i >= 0; i = lowerText.IndexOf(lowerName, i + 1, StringComparison.Ordinal))
+            {
+                int j = i + lowerName.Length;
+                if (j < lowerText.Length && lowerText[j] == ' ') j++;
+                if (j < lowerText.Length && (lowerText[j] == '(' || lowerText[j] == '|')) return true;
+            }
+            return false;
         }
 
         /// <summary>The part of a help page about one function: from the row or syntax line that starts with
@@ -327,7 +348,7 @@ namespace IsvsMcp
             int s = i == 0 ? 0 : text.LastIndexOf('\n', i - 1) + 1;
             if (i - s > radius / 3) s = i - radius / 3;
             int e = Math.Min(text.Length, i + radius);
-            return (s > 0 ? "…" : "") + text.Substring(s, e - s) + (e < text.Length ? "…" : "");
+            return (s > 0 && text[s - 1] != '\n' ? "…" : "") + text.Substring(s, e - s) + (e < text.Length ? "…" : "");
         }
 
         // "Name(" as a whole word, or "Name (Params" at the start of a line or after "Syntax:"; the pattern ends after the "("

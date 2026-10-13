@@ -255,7 +255,7 @@ camera, set Discrete I/O Settings > Signal Type = Programmed for every line the 
 | `protocol` | 1 EtherNet/IP (default), 2 PROFINET, 3 SLMP, 4 Modbus TCP, 100 the enabled protocol |
 | `byte_order` | 100 the protocol default (default), 0 big endian, 1 little endian, 2 or 3 with 16-bit word swapping |
 | `fields` | in order: `value` (`{Name}` or a formula), `type` and an optional `name`. Types: `b` bit (1 byte), `i`/`u` 8-bit, `il`/`ul` 16-bit, `d` 32-bit integer, `f` 32-bit float, `uq` 64-bit, `sN` text of N bytes. Without a type the pass result is `b` and every other value `f`. |
-| `result_code` | the Result Code (default `{Result_Pass}`, 0 without a pass result) |
+| `result_code` | the Result Code (default `If(ErrFree({Result_Pass}),1,0)`: 1 PASS, 0 FAIL or #ERR, so an error still sends a result; 0 without a pass result) |
 
 The build summary gives the byte map for the PLC programmer, for example
 `byte 0 Pass b, byte 1 PartsFound d, byte 5 WidthMm f; 9 bytes in all` (fields packed in order). It warns when a value
@@ -272,7 +272,7 @@ when 16- or 32-bit fields are not aligned (put the 4-byte fields first).
 | `server`, `user` | starting values of the STEP 1 boxes `Setting_OutputServer` (host or IP, `:port` if needed) and `Setting_OutputUser`; leave them out of shared designs |
 | `password_setting` | an empty `text` setting of the design that holds the password. Without it the build adds an empty **File server password** box. A `password` field is refused: never put a password in a design. |
 | `path` | starting value of `Setting_ImageFolder` (empty = the default folder) |
-| `name` | `timestamp` (default) or a short prefix. The file name is `<prefix>_<yyyymmdd_hhmmss_mmm>_<PASS or FAIL>`, built with `GetClock(Now($A$0),"%Y%m%d_%H%M%S_%3N",0)` and `Concatenate` |
+| `name` | `timestamp` (default) or a short prefix. The file name is `<prefix>_<yyyymmdd_hhmmss_mmm>_<PASS or FAIL>` (FAIL also when the result is #ERR), built with `GetClock(Now($A$0),"%Y%m%d_%H%M%S_%3N",0)` and `Concatenate` |
 | `format` | `png` (default: lossless, so saved images can re-test the job), `jpeg` (smaller, as most of the user's jobs) or `bmp` |
 | `max_append` | -1 (default: no counter, the time stamp keeps names unique) or the counter's limit |
 | `graphics` | 0 (default) the image only, 1 also an SVG file with the graphics, 2 the graphics drawn into the image |
@@ -293,10 +293,11 @@ numbers keep the decimals of their result. `Output_WriteData` uses the 10-argume
   not count communications cells or the cells that only depend on them. Test the outputs on the camera.
 - After the build, select `Result_Pass` as the Job Pass/Fail cell in Vision Suite (see below), so the protocol Job
   Pass bit, the result queue and the HMI follow the result.
-- Not in the block yet, so add them as hand-placed `cells` (recipes in the `communications` card): TCP or serial
-  strings, PLC inputs (`ReadUserDataBuffer`), image sequences triggered by a discrete input with `Event` (for example
-  a different focus per image), and `ShiftRegister` to compare the previous result with the current one. The camera
-  keeps no run-time history: what must be kept goes by FTP or SFTP to the customer's own server (images, a log).
+- Other keys in `outputs` are refused. Not in the block yet, so add them as hand-placed `cells` (recipes in the
+  `communications` card): TCP or serial strings, PLC inputs (`ReadUserDataBuffer`), image sequences triggered by a
+  discrete input with `Event` (for example a different focus per image), and `ShiftRegister` to compare the previous
+  result with the current one. The camera keeps no run-time history: what must be kept goes by FTP or SFTP to the
+  customer's own server (images, a log).
 
 ### The application (for the report)
 

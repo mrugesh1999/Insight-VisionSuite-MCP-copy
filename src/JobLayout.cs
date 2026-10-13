@@ -233,7 +233,7 @@ namespace IsvsMcp
             cells.Add(Text(Rel(L, top), "RESULT FOR THIS IMAGE", SectionStyle));
             Band(cells, top, M, X, SectionStyle);
             row = top + 1;
-            string statusCell = null, totalCell = null, passName = null, statusAbs = null;
+            string statusCell = null, totalCell = null, passName = null;
             var resultCells = new List<string>();
             var resultNames = new List<string>();
             var pending = new List<KeyValuePair<JsonObject, string>>();    // formulas resolved after every name is known
@@ -255,7 +255,6 @@ namespace IsvsMcp
                 {
                     cells.Add(Formula(Rel(U, row), "If(" + Rel(T, row) + ",\"PASS\",\"FAIL\")", BigStyle));
                     statusCell = Rel(U, row);
-                    statusAbs = Abs(U, row);
                     passName = "Result_" + name;
                     row++;
                     if (speedOn)
@@ -391,7 +390,7 @@ namespace IsvsMcp
             // ---- send the result: discrete lines, PLC packet, images, CSV log (columns B..R)
             if (outputs != null)
             {
-                row = PlaceOutputs(res, cells, pending, stepMap, outputs, passName, statusAbs, decimalsOf, resultNames, stepNo, row);
+                row = PlaceOutputs(res, cells, pending, stepMap, outputs, passName, decimalsOf, resultNames, stepNo, row);
                 stepNo++;
             }
 
@@ -667,6 +666,7 @@ namespace IsvsMcp
         static readonly Regex OneName = new Regex(@"^\{[A-Za-z_][A-Za-z0-9_]*\}$");
         static readonly Regex FileWord = new Regex(@"^[A-Za-z0-9_-]{1,60}$");
         static readonly Regex BufferType = new Regex(@"^(?:b|i|u|il|ul|uq|d|f|~?s([0-9]{1,3}))$");
+        static readonly string[] OutputKeys = { "discrete", "plc", "images", "data", "enabled" };
 
         static int StorageCode(JsonObject o, string what)
         {
@@ -708,6 +708,11 @@ namespace IsvsMcp
         /// </summary>
         static void AddOutputSettings(JsonObject o, List<JsonObject> settings)
         {
+            // an unknown key would be silently ignored (e.g. "log" for data, or "tcp", which the block does not build yet)
+            foreach (var kv in o)
+                if (Array.IndexOf(OutputKeys, kv.Key) < 0)
+                    throw new ToolException("outputs." + kv.Key + " is not part of the outputs block: use " + string.Join(", ", OutputKeys) +
+                                            (kv.Key == "log" ? " (the CSV log is 'data')" : "") + ". TCP or serial strings, PLC inputs, Event sequences and ShiftRegister are hand-placed cells for now.");
             Func<string, JsonObject> find = n => settings.FirstOrDefault(s => string.Equals(s.Str("name"), n, StringComparison.OrdinalIgnoreCase));
             Action<JsonObject> add = s => { if (find(s.Str("name")) == null) settings.Add(s); };
             var img = o.Obj("images");
@@ -815,7 +820,7 @@ namespace IsvsMcp
         /// write is enabled by Setting_OutputsEnabled; the cells are named Output_*.
         /// </summary>
         static int PlaceOutputs(Result res, List<object> cells, List<KeyValuePair<JsonObject, string>> pending, List<string> map, JsonObject o,
-                                string pass, string status, Dictionary<string, int> decimalsOf, List<string> resultNames, int stepNo, int row)
+                                string pass, Dictionary<string, int> decimalsOf, List<string> resultNames, int stepNo, int row)
         {
             const int B = 1, C = 2, D = 3, E = 4, F = 5, R = 17;
             var dv = o["discrete"];
@@ -924,11 +929,13 @@ namespace IsvsMcp
                 if (format.Length > 256) throw new ToolException("outputs.plc: the format \"" + format + "\" is " + format.Length + " characters; FormatOutputBuffer takes at most 256. Send fewer fields.");
                 if (offset > 484) warn.Add("the PLC packet is " + offset + " bytes, more than the 484 bytes of EtherNet/IP Inspection Results: send fewer fields");
                 if (misaligned) warn.Add("some 16- or 32-bit PLC fields do not start on a multiple of their size: put the 4-byte fields (d, f) first if the PLC reads them as aligned tags");
-                var code = plc.Str("result_code") ?? (pass != null ? "{" + pass + "}" : "0");
+                // 1 PASS, 0 FAIL; an #ERR result code would stop the write, so the PLC would get no result for that part
+                var code = plc.Str("result_code") ?? (pass != null ? "If(ErrFree({" + pass + "}),1,0)" : "0");
                 label(row, "PLC packet  (" + (protocol == 100 ? "default" : ProtocolName(protocol)) + ")");
                 put(D, row, "FormatOutputBuffer(0,\"" + format + "\"," + string.Join(",", values.ToArray()) + ")", "Output_PlcBuffer");
                 put(E, row, "WriteResultsBuffer($A$0,$A$0," + Rel(D, row) + "," + code + "," + protocol + "," + order + ")", "Output_PlcWrite")["enable"] = enabled;
-                note(F, row, offset + " bytes of Inspection Results, result code " + code.Replace("{", "").Replace("}", "") + ". Without a PLC connection (the emulator) #ERR is expected.");
+                note(F, row, offset + " bytes of Inspection Results, result code " +
+                             (plc.Has("result_code") || pass == null ? code.Replace("{", "").Replace("}", "") : "1 = PASS, 0 = FAIL or #ERR") + ". Without a PLC connection (the emulator) #ERR is expected.");
                 row++;
                 foreach (var bm in byteMap)
                 {
@@ -971,10 +978,11 @@ namespace IsvsMcp
                 var parts = new List<string>();
                 if (prefix != "timestamp") parts.Add(Q(prefix + "_"));
                 parts.Add("{Output_Time}");
-                if (status != null) { parts.Add("\"_\""); parts.Add(status); }   // the PASS/FAIL text cell next to Result_Pass
+                // PASS or FAIL; not the status text cell, which is #ERR (and would spoil the name) exactly when an error fails the part
+                if (pass != null) { parts.Add("\"_\""); parts.Add("If(ErrFree({" + pass + "}),\"PASS\",\"FAIL\")"); }
                 label(row, "Image file name");
                 put(D, row, "Concatenate(" + string.Join(",", parts.ToArray()) + ")", "Output_ImageName");
-                note(F, row, "For example " + (prefix != "timestamp" ? prefix + "_" : "") + "20260101_120000_000" + (status != null ? "_FAIL" : "") +
+                note(F, row, "For example " + (prefix != "timestamp" ? prefix + "_" : "") + "20260101_120000_000" + (pass != null ? "_FAIL" : "") +
                              "; WriteImage adds ." + new[] { "bmp", "jpg", "png" }[fcode] + ".");
                 row++;
                 label(row, "Save this image?");

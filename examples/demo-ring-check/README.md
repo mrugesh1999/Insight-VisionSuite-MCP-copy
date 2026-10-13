@@ -28,5 +28,6 @@ before saving. It then runs all four images and writes the job report to `Claude
 | File | What it is |
 |---|---|
 | `demo-ring-check.design.json` | The design, written with the [layout template](../../docs/design-files.md). Read it to see how a job is described. |
+| `demo-ring-outputs.design.json` | A smaller design that counts the rings and shows the `outputs` block: OUT0 rejects, OUT1 passes, FAIL images go to an FTP server (fill in the server boxes on site). |
 | `make_design.py` | Writes the design. It's easier to read than the JSON because the 8 slice columns are generated. |
 | `make_images.py` | Draws the four images (Python with numpy and Pillow). |

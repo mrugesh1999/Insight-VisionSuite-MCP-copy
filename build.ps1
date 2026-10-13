@@ -46,6 +46,9 @@ $resources += Get-ChildItem (Join-Path $here 'docs/reference') -Filter *.md -Err
 $resources += Get-ChildItem (Join-Path $here 'docs/reference/data') -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.refdata.$($_.Name)" }
 # Application graphs: the spine, type overlays, the route index and add-on blocks (flat folder, unique names).
 $resources += Get-ChildItem (Join-Path $here 'docs/reference/graphs') -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.graphs.$($_.Name)" }
+# The plan self-test data (--selftest plans), so the exe can check itself outside the repo too.
+$resources += Get-ChildItem (Join-Path $here 'tests/plans') -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.json', '.txt' } | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.plantests.$($_.Name)" }
+$resources += Get-ChildItem (Join-Path $here 'tests/plans/replay') -Filter *.jsonl -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),IsvsMcp.plantests.replay.$($_.Name)" }
 
 $cscArgs = @(
     '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/utf8output',

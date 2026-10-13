@@ -53,7 +53,10 @@ elsewhere with `.\build.ps1 -OutDir <folder>`.
 
 ## Try your change
 
-1. **Format regression**: `bin\isvs-mcp.exe --selftest` must report `0 failed`.
+1. **Self-tests**: `bin\isvs-mcp.exe --selftest` (format regression on your jobs), `--selftest knowledge` (reference
+   cards, data, instructions length) and `--selftest plans` (application graphs, router, plan replays, project memory,
+   graph versions) must each report `0 failed`. CI runs the last two. A change to `docs/reference/graphs` needs a
+   version bump and its new line in `tests/plans/graph-hashes.txt`.
 2. **One tool**:
 
    ```powershell

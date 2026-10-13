@@ -59,6 +59,8 @@ namespace IsvsMcp
                             "  --plan-replay <file.jsonl>   replay scripted tool results through the application plan (no Vision Suite)\n" +
                             "  --selftest [paths]           decode/re-encode every job found (format regression test)\n" +
                             "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
+                            "  --selftest plans [folder]    check the application graphs, router, plan replays and project memory (no In-Sight\n" +
+                            "                               needed; test data from tests\\plans or the copy built into the exe)\n" +
                             "  --vs <command>               Vision Suite automation diagnostics (status, capture, menu, title, open, newjob, saveas, dialog, profile)\n" +
                             "  --version");
                         return 2;
@@ -192,6 +194,7 @@ namespace IsvsMcp
             if (controlFails.Count > 0) return 1;
             if (paths.Length == 1 && string.Equals(paths[0], "knowledge", StringComparison.OrdinalIgnoreCase)) return KnowledgeSelfTest();
             if (paths.Length == 1 && string.Equals(paths[0], "rules", StringComparison.OrdinalIgnoreCase)) return RulesSelfTest();
+            if (paths.Length >= 1 && string.Equals(paths[0], "plans", StringComparison.OrdinalIgnoreCase)) return PlansSelfTest(paths.Length > 1 ? paths[1] : null);
             var files = new List<string>();
             if (paths.Length == 0) foreach (var r in Config.Load().Roots) files.AddRange(JobLibrary.SafeEnumerate(r.Path).Where(JobLibrary.IsJobFile));
             else foreach (var p in paths) files.AddRange(Directory.Exists(p) ? JobLibrary.SafeEnumerate(p).Where(JobLibrary.IsJobFile) : new[] { p });
@@ -438,6 +441,24 @@ namespace IsvsMcp
 
             Console.WriteLine("knowledge selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
             return fails.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// The application graphs and the plan engine, checked without In-Sight (CI runs it): schema and references, functions,
+        /// every starter fragment compiled, the router's golden cases, the plan replays, project memory, a privacy scan,
+        /// version discipline and the instructions length (Plans.SelfTest). Test data: tests\plans, or the given folder.
+        /// </summary>
+        private static int PlansSelfTest(string folder)
+        {
+            var tb = CreateToolbox();
+            // never the user's config or job library: the checks neither depend on nor change this PC's files
+            tb.Cfg.ConfigPath = Path.Combine(Path.GetTempPath(), "isvs-plan-selftest-config.json");
+            tb.Cfg.Roots.Clear();
+            var server = new McpServer();
+            tb.Register(server);
+            Guides.Register(server, tb);
+            Tasks.WaitForever();
+            return Plans.SelfTest(folder, server, tb);
         }
 
         /// <summary>Developer commands for exercising Vision Suite automation step by step.</summary>

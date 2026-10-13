@@ -25,13 +25,12 @@ namespace IsvsMcp
             "recommend Quick Start.\n\n" +
             "IN-SIGHT RULES (violations fail with 'WebException: NotFound'): only Cognex In-Sight functions, syntax from lookup_function; cell names " +
             "use letters, digits and _ only, unique; GetJobTimeOutElapsed/GetJobTimeOutRemaining is the whole formula, on single cells or comma lists (no ranges); " +
-            "plot an If/Choose text result from its own cell; no circular references; A0 stays AcquireImage(); result text inside the image, top-left " +
-            "(PlotString 24 for PASS/FAIL, 12 for details); interactive regions and controls, not X/Y numbers; names Setting_*, Result_*, Speed_*; " +
-            "always report Speed_TotalMs.\n\n" +
-            "ORDER: study the images, solve it locally (analyze_image), design with the layout template, dry_run and preview_sheet, " +
-            "import_to_vision_suite start_from='blank' with verify, run images='train', then 'test' once, document_job. Connector bugs: report_issue, " +
-            "never edit its source.\n\n" +
-            "Full workflow, layout template and rules: read_guide (or isvs://guide/...).";
+            "plot an If/Choose text result from its own cell; no circular references; A0 stays AcquireImage(); result text inside the image, top-left; " +
+            "interactive regions and controls, not X/Y numbers; names Setting_*, Result_*, Speed_*; always report Speed_TotalMs.\n\n" +
+            "ORDER: study and label the images, solve it locally (analyze_image), then job_plan start picks the application graph; each result's Plan: " +
+            "line names the next step (dry_run, preview_sheet, import start_from='blank' with verify, run 'train', 'test' once, document_job). " +
+            "job_memory keeps the user's facts. Connector bugs: report_issue, never edit its source.\n\n" +
+            "Full method, layout template and rules: read_guide.";
 
         /// <summary>The full working method that does not fit in the server instructions (read_guide 'workflow').</summary>
         public const string WorkflowGuide =
@@ -53,7 +52,7 @@ The full working method. The server instructions carry only the short version, b
 
 - The connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox.
 - Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a note saying what you check: it shows large in the chat so the user follows your reasoning). Measure with analyze_image.
-- Split them with image_sets: a training set (5-15 images covering every class and variation) to develop on, and a held-back test set to measure the finished job once.
+- Split them with image_sets: a training set (5-15 images covering every class and variation) to develop on, and a held-back test set to measure the finished job once. Label every image.
 - A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
 
 ## Know the hardware and the tools
@@ -77,6 +76,20 @@ Check that the documentation is current.
 7. vision_suite_run_images images='train' while improving; images='test' once at the end. One job file, run in place: it steps through the Record/Playback filmstrip with its First/Next buttons, as a person does (the frames the user loaded are used when they match the set), and with the job's own CSV log (outputs.data storage 'local') it reads one line per image and saves nothing - no job copy per image, no Open Image per image, no re-opening the job. Keep the log in the job and untick its 'Log a line' box before the final save, instead of building a second job. Report PASS/FAIL per set and the inspection time.
 8. The report is written ONCE, when the job is final and every image has been run: document_job application={...} (customer requirements, findings, proposed camera, lens, light and working distance from optics_calculator, assessment) writes the job and application report as PDF and HTML in the Cognex style, sheet picture, design and .zip. Builds and runs only record results; never write a report per iteration. Never invent customer facts: ask. Tell the user where the PDF is and offer open_path.
 9. At completion, clean up what the work left: document_job clean_up=true moves run and check copies, backups, screenshots no run refers to, designs of jobs that are gone and the playback folders to the Recycle Bin, and lists them. Put your own scratch files outside the project and remove them too.
+
+## Application plans and memory
+
+The application plan (job_plan) keeps these steps in order and checks each one from real tool results. Project memory (job_memory) keeps what the user said, in Claude-Memory.json in the project folder.
+
+- Label every image (image_sets labels: forward / backward / none, good / bad, or the Edge AI class names; confirm proposed labels with the user), then call job_plan start with the user's words: the goal, the PASS/FAIL rule and the line rate. It routes the request to an application graph (or asks one question when the type is unclear) and writes a starter design.
+- Follow the Plan: line at the end of each result. It names the step the plan is on, what passed or failed and what to do next. job_plan status shows the whole brief.
+- Expect a calibration build for threshold types: the first training run is not counted as a refine; its Plan: line proposes the thresholds from the score gap between the labels.
+- Never tune on the test set. The test set runs once, when the plan reaches it; a failed test goes back to the user, never into the refine loop.
+- Remember only what the user said, with their own words (user_words). Record each value you set as a decision with param and why (job_memory remember kind=decision param=Setting_MinScore why=...). Open questions are kept too; the connector records attempts, thresholds that passed, test outcomes and camera checks itself.
+- Simple first: a PatMax locator, edge and defect tools and a measurement make the most robust jobs. Edge AI goes into a hybrid only where the variation is too high, for anomalies or to segment scratches, and its added time is measured.
+- Event, register and timer logic (image sequences, previous against current result, counters, reject tracking, logging) comes from the add-on blocks (job_plan block) and camera_reference topic='events-registers' (one section per pattern, e.g. section='P06').
+
+How the graphs work and how to add a type: read_guide 'application-graphs'.
 
 ## In-Sight rules
 
@@ -109,6 +122,7 @@ When a connector tool fails in a way that looks like a bug, call report_issue an
         {
             new[] { "workflow", "Building a job: the workflow", "The full working method: start, images, hardware and reference sources, Edge AI, building a job step by step, In-Sight rules, safety and the report.", null },
             new[] { "design-files", "Design files and the layout template", "How to describe a job with the standard layout template (settings, steps, results, tables, {Name} references), verify it and reuse designs.", "design-files.md" },
+            new[] { "application-graphs", "Application graphs", "How the application plans work: the shared steps, the checks, type overlays and starter fragments, the route index, add-on blocks and labels; how to add a type or a block.", "application-graphs.md" },
             new[] { "spreadsheet-primer", "In-Sight spreadsheet primer", "How In-Sight spreadsheet jobs are structured and the patterns used to build inspections.", "spreadsheet-primer.md" },
             new[] { "jobx-format", ".jobx / .cxdx file format", "On-disk layout of In-Sight Vision Suite job and snippet files as read by this connector.", "jobx-format.md" },
             new[] { "troubleshooting", "Troubleshooting", "Fixes for installing and starting the connector, controlling Vision Suite, the emulator and company networks.", "troubleshooting.md" }
@@ -120,7 +134,11 @@ When a connector tool fails in a way that looks like a bug, call report_issue an
         {
             new[] { "import_to_vision_suite", "Before it: study the images and solve the inspection locally with analyze_image, so every region and threshold has a reason. " +
                     "Use the right controls: interactive regions (region / composite_region cells that the tools take) instead of X/Y numbers, a Train button per " +
-                    "pattern, floats for scores, lists for named choices. Pass a training image as 'image'. The full order and the In-Sight rules: read_guide 'workflow'." },
+                    "pattern, floats for scores, lists for named choices. Result text on the image: PlotString 24 for PASS/FAIL, 12 for details. Pass a " +
+                    "training image as 'image'. The full order and the In-Sight rules: read_guide 'workflow'." },
+            new[] { "image_sets", "Label every image (labels on create or move, or action 'label'), because the application plan checks the job's decisions against the labels." },
+            new[] { "vision_suite_run_images", "In an application plan a training run is evaluated against the image labels, and its Plan: line says what to change. " +
+                    "Run the test set once, when the plan reaches it; never tune on it: a failed test goes to the user." },
             new[] { "camera_reference", "Edge AI tools (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) beat rule-based tools when parts vary a lot, " +
                     "defects are cosmetic or textured, or rules would take long to tune. The PC emulator needs the USB licence key for them (quick_start shows it): " +
                     "without it they show errors, so say so and offer a rule-based design. Exact syntax: lookup_function. Proven use: search_jobs." },
@@ -165,9 +183,10 @@ When a connector tool fails in a way that looks like a bug, call report_issue an
                 Title = "Read a guide",
                 Description = "The connector's guides as text (the isvs://guide/* resources, for hosts that do not show resources). 'workflow': the full " +
                               "working method (start, images, reference sources, Edge AI, building a job step by step, In-Sight rules, the report) - read it " +
-                              "before building a job. 'design-files': the layout template. 'spreadsheet-primer': how In-Sight jobs are built. 'jobx-format': " +
-                              "the job file format. 'troubleshooting': install and Vision Suite problems. Without a name: the list. Reference cards " +
-                              "(cameras, spreadsheet-playbook, function-catalog) come from camera_reference.",
+                              "before building a job. 'design-files': the layout template. 'application-graphs': how the application plans (job_plan) " +
+                              "are built and how to add a type. 'spreadsheet-primer': how In-Sight jobs are built. 'jobx-format': the job file format. " +
+                              "'troubleshooting': install and Vision Suite problems. Without a name: the list. Reference cards (cameras, " +
+                              "spreadsheet-playbook, function-catalog, events-registers) come from camera_reference.",
                 InputSchema = S.Object(S.Props("name", S.Enum("The guide (default: the list).", GuideList.Select(g => g[0]).ToArray()))),
                 Handler = ReadGuide
             });
@@ -211,7 +230,8 @@ When a connector tool fails in a way that looks like a bug, call report_issue an
                     "Project folder: " + (a.Str("project") ?? "?") + "\nGoal: " + (a.Str("goal") ?? "?") + "\n\n" +
                     "Using the insight-vision-suite tools:\n" +
                     "1. quick_start with project_folder set; make sure Vision Suite and the 26.2 emulator are ready.\n" +
-                    "2. Study: camera_reference for the camera, contact_sheet over all images, view_image (with notes) on good and bad ones, analyze_image to measure parts, positions, brightness and variation. Split the images with image_sets (training and held-back test).\n" +
+                    "2. Study: camera_reference for the camera, contact_sheet over all images, view_image (with notes) on good and bad ones, analyze_image to measure parts, positions, brightness and variation. Split the images with image_sets (training and held-back test) and label every image.\n" +
+                    "2b. job_plan start with the goal; follow the Plan: lines.\n" +
                     "3. Explain the strategy in plain language first (locate -> measure -> decide -> show -> report), with the Cognex functions you will use (spreadsheet-playbook, lookup_function each).\n" +
                     "4. Write the design with the layout template (interactive regions, Show checkboxes, Train buttons, results, speed), dry_run it, fix every issue, preview_sheet and show me.\n" +
                     "5. import_to_vision_suite from a blank job with a training image and a verify check; run images='train' while improving, then images='test' once.\n" +

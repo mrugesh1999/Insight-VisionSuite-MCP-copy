@@ -1,0 +1,13 @@
+{"comment": "A long task: the build outlives the tool call; its result is recorded once and comes back with one Plan line"}
+{"setup": {"project": "{temp}/Proj3", "job_folder": "{temp}/Proj3/Seal-Check-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/Proj3/images", "size": [2048, 1536], "train": ["g01.png", "g02.png", "g03.png", "x04.png", "x05.png", "x06.png"], "test": ["g07.png", "x08.png"], "labels": {"g01.png": "good", "g02.png": "good", "g03.png": "good", "x04.png": "bad", "x05.png": "bad", "x06.png": "bad", "g07.png": "good", "x08.png": "bad"}, "classes": ["good", "bad"]}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "g01.png"}}
+{"call": "job_plan", "args": {"action": "start", "type": "presence", "request": "the seal must be present; reject the part when it is missing"}, "expect": {"node": "measure", "contains": ["Route: chosen - presence"]}}
+{"tool": "analyze_image", "args": {"path": "g01.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "x04.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "g02.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "approve", "user_words": "yes, a brightness check in the seal window"}, "expect": {"node": "design"}}
+{"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "s1"}, "expect": {"node": "design"}}
+{"tool": "preview_sheet", "args": {}, "evidence": {"design": "s1"}, "expect": {"node": "build"}}
+{"long_task": "import_to_vision_suite", "args": {"spec_file": "Claude-Designs/Seal-Check.design.json"}, "evidence": {"kind": "build", "design": "s1", "verify": "passed"}, "text": "Built Seal-Check.jobx (52 cells); verify passed.", "work_ms": 500, "wait_ms": 50, "expect": {"node": "train_run", "plan_lines": 1, "ledger_added": 1, "contains": ["Built Seal-Check.jobx", "Plan (presence, build → train_run)"], "case": "long_task_observed_once"}}
+{"call": "wait_for_task", "args": {}, "expect": {"node": "train_run", "plan_lines": 1, "ledger_added": 0, "case": "long_task_observed_once"}}

@@ -375,6 +375,43 @@ A row or column may name a style instead of raw CSS: `title`, `section`, `label`
 `machine` (small grey working cells), `value`, `edit`, `bold`, `grey`, `number`, `text`. Raw CSS starting with `.cell`
 is used as is.
 
+## In an application plan
+
+With an application plan (`job_plan`; how the graphs work: `read_guide application-graphs`), the plan writes a
+starter design to `Claude-Designs/<Job>.design.json` and checks every run against the image labels. Designs in a plan
+follow these conventions.
+
+**Labels.** Every image in `images.json` has a class, set with `image_sets` (`labels` on create or move, or the action
+`label`; numbers and ranges from the contact sheet work, e.g. `{"forward": ["1-12"], "none": ["13"]}`):
+
+| Application | Classes |
+|---|---|
+| Orientation | `forward`, `backward`, `none` (no part, or a part the job must not decide) |
+| Presence and most rule-based checks | `good`, `bad`, and `none` for an empty station |
+| Edge AI | the tool's class names |
+
+`ok`, `ng`, `fwd`, `bwd` and `empty` are stored as `good`, `bad`, `forward`, `backward` and `none`. The connector
+proposes labels from file and folder names; they count once the user has confirmed them and Claude has passed them.
+
+**Results the plan reads.** The checks read only `Result_*` and `Speed_*` cells:
+
+| Result | Meaning |
+|---|---|
+| `Result_Pass` | The job's decision (`"pass": true`): 1 PASS, 0 FAIL. Without a `map`, a run is checked as good = 1, bad = 0. |
+| `Result_Code` | The class the job decided, when there is one, e.g. 0 no decision, 1 forward, 2 backward. The type's `labels_match` check maps each label to its code. |
+| `Result_Margin` (or `Result_Margin_<check>`) | The signed distance from the decision line, in the check's own units: positive = clearly decided, negative = undecided. The check multiplies it by the sign of the image's label (orientation: forward and backward +1, none -1), so a clear NO DECISION on an image labelled `none` counts as robust. Where several conditions must all hold, the margin is the lowest of them, and only its sign compares across units. |
+| other `Result_*` | Measured values for the calibration run, e.g. `Result_FwdScore` or `Result_LowestDimPct`: it proposes thresholds from the gap between the classes. |
+| `Speed_TotalMs` | Checked against the time budget: project memory `processing_budget_ms`, else the type's default (emulator time). |
+
+The orientation margin, for example, is
+`Max({FwdRaw}-Max({MinScore},{BackRaw}+{WinBy}),{BackRaw}-Max({MinScore},{FwdRaw}+{WinBy}))`: how far the winner is
+past both its minimum score and the other score plus the required lead.
+
+**Region sizes as fractions of the image.** In a graph's fragment a region's `x`, `y`, `w` and `h` may be
+`{"img": "w", "f": 0.30}` (30 % of the image width; `"h"` for the height). The plan turns them into pixels from the
+image size in `images.json` (or the camera's sensor) when it writes the starter design, so a design file always holds
+pixels: the layout template itself takes numbers only. Move the regions to the measured positions before the dry run.
+
 ## Checks before saving (`verify`)
 
 | Check | Meaning |

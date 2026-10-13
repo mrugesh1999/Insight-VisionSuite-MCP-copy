@@ -27,9 +27,8 @@ namespace IsvsMcp
                     "yet) and writes images.json there; the images themselves are never copied. Pick 'train' yourself after looking at a contact_sheet " +
                     "(file names or numbers), or give train_count for an even spread. 'move' moves images between the sets, 'show' lists them, " +
                     "'filmstrip' loads a set into Vision Suite's Record/Playback filmstrip. Then use images='train' / 'test' in vision_suite_run_images, " +
-                    "contact_sheet and view_image. Label every image (labels on create or move, or action 'label'): the application plan checks the " +
-                    "job's decisions against the labels. Unlabelled images get labels proposed from their file and folder names (ok, ng, good, bad, fwd, " +
-                    "bwd, none, empty); confirm them with the user before you pass them.",
+                    "contact_sheet and view_image. Images without a label get one proposed from their file and folder names (ok, ng, good, bad, " +
+                    "fwd, bwd, none, empty): confirm the proposals with the user before you pass them as labels.",
                 InputSchema = S.Object(S.Props(
                     "action", S.Enum("What to do (default show).", "create", "show", "move", "label", "filmstrip"),
                     "name", S.Str("create: the application / job name for the new job folder, e.g. 'Cap-Orientation'."),

@@ -51,6 +51,8 @@ namespace IsvsMcp
         }
         private static int? _waitOverride;
         public static void WaitForever() { _waitOverride = int.MaxValue; }
+        /// <summary>Plan replay: a short wait, so a long task hands back its task id first.</summary>
+        public static void WaitAtMost(int ms) { _waitOverride = Math.Max(1, ms); }
 
         public static LongTask Current { get { lock (Gate) return _running != null && !_running.Finished ? _running : null; } }
 
@@ -120,7 +122,7 @@ namespace IsvsMcp
             var handles = cancelled == null ? new WaitHandle[] { t.Done } : new WaitHandle[] { t.Done, cancelled };
             while (true)
             {
-                int hit = WaitHandle.WaitAny(handles, 1500);
+                int hit = WaitHandle.WaitAny(handles, (int)Math.Min(1500L, Math.Max(1L, (long)waitMs - sw.ElapsedMilliseconds)));
                 if (hit == 0) break;
                 if (hit == 1) return StillWorking(t);
                 var step = t.Step;

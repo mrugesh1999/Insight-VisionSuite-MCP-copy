@@ -1,7 +1,8 @@
 name: build
 
 # Every push to main and every pull request: build the program with the C# compiler that ships with Windows,
-# check the knowledge built into it (reference cards, data, resources, optics), check the demo design against the
+# check the knowledge built into it (reference cards, data, resources, optics) and the application plans (graphs, router,
+# replays, project memory), check the demo design against the
 # layout template and the In-Sight rules (no Vision Suite needed), render a picture of its sheet, and package the
 # release files. Download them from the run's "Artifacts" to test a change.
 
@@ -35,6 +36,14 @@ jobs:
         run: |
           .\bin\isvs-mcp.exe --selftest knowledge
           if ($LASTEXITCODE -ne 0) { throw 'The knowledge self-test failed (see the FAIL lines above).' }
+
+      - name: Plans self-test (application graphs, router, plan replays, project memory, privacy, graph versions)
+        shell: powershell
+        env:
+          ISVS_MCP_CONFIG: ${{ runner.temp }}\isvs-mcp-config.json
+        run: |
+          .\bin\isvs-mcp.exe --selftest plans
+          if ($LASTEXITCODE -ne 0) { throw 'The plans self-test failed (see the FAIL lines above).' }
 
       - name: Check the demo design (layout template + In-Sight rules)
         shell: powershell

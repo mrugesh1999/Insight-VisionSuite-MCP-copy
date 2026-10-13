@@ -82,7 +82,8 @@ This walkthrough uses the included demo (synthetic images of 24 rings, so it can
 **1. Claude studies the images, locally.** A contact sheet shows all of them at once; single images open large in
 the chat with Claude's notes, so you can follow its reasoning. It measures the parts (positions, sizes, brightness,
 lighting fall-off) so every region and threshold has a reason, splits the images into a **training set** and a
-held-back **test set**, and explains the plan in plain language first. Nothing is uploaded.
+held-back **test set**, labels each image with you, and explains the plan in plain language first. Nothing is
+uploaded.
 
 <p align="center"><img src="docs/images/image-walkthrough.png" width="560" alt="Image walkthrough panel with Claude's note"></p>
 
@@ -134,14 +135,38 @@ Reports use the Cognex wordmark and design system (Arial Black titles, yellow ru
 Then iterate: *"make it stricter"*, *"why did image 3 fail?"*, *"speed it up"*. Each change is rebuilt and re-tested
 the same way.
 
+## Application plans and project memory
+
+**A plan keeps Claude on the proven path.** Once the images are labelled (good / bad, forward / backward, or your
+Edge AI classes; Claude proposes labels from the file names and you confirm them), Claude starts a plan with what you
+asked for. The connector picks the kind of application (orientation, presence, counting, gauging and 10 more) and
+the Cognex way to solve it: locate with PatMax, measure with edge and defect tools, decide with a margin. Edge AI
+only comes in where the parts vary too much, and its time is measured. When it can't tell which kind you mean, Claude
+asks you one question.
+
+The plan has eleven steps, from studying the images to the report. The connector checks each one from real results,
+not from what Claude says: the dry run, the build, and the training images decided as you labelled them, in time.
+Every result ends with a short **Plan:** line, so you always see where the job stands and what comes next. If the
+training images still fail after 5 rounds of changes, Claude stops and asks you. The test images run once at the end;
+if they fail, Claude brings it to you rather than tuning on them. Claude checks with you on the strategy and the
+final test result.
+
+**Project memory** keeps what you said, in your own words: the line rate, the time budget, which checks need your
+approval. It also keeps the values Claude chose and why, the thresholds that passed, open questions and things to
+check on the real camera. It lives in **`Claude-Memory.json` in your project folder**, so a new chat on the same
+project picks up where you left off. It's plain text: open it, change it or delete it. It never leaves the folder.
+Say *"remember that the PLC needs the result within 80 ms"* and it is kept.
+
 ## What gets saved next to the job
 
 ```
 <project folder>/
   (the customer's own files, untouched)
+  Claude-Memory.json                      project memory: your requirements, Claude's decisions, open questions
   Cap-Check-Claude-1013-1031/            one folder per new job
     Cap-Check.jobx                        the job, saved and signed by Vision Suite
-    images.json                           which original images are the training set and which the test set (no copies)
+    images.json                           the training and test sets and the image labels (no copies)
+    plan.json                             the job's plan: the step it is on and what the connector checked
     Claude-Docs/Cap-Check/                report (.pdf and .html), sheet picture, screenshots, Cap-Check-package.zip
     Claude-Designs/Cap-Check.design.json  the design: reuse it for the next job, or rebuild this one from it
     Claude-Backups/                       the open job, only when it had unsaved changes (newest 5 kept)
@@ -163,6 +188,7 @@ including the signed job, so it's easy to e-mail.
 - *Which lens and working distance for a 70 mm field of view on the IS3905M?*
 - *What is the pinout of the 3900 breakout cable?* / *How do I set up EtherNet/IP with a ControlLogix?*
 - *These scratches vary a lot. Would Edge AI be better here?*
+- *Where are we in the plan?* / *Remember that we run 600 parts a minute.*
 
 ## The tools (for reference)
 
@@ -171,7 +197,8 @@ including the signed job, so it's easy to e-mail.
 | `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, follow Claude's work. |
 | `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator). |
 | `browse_folders`, `choose_path` | Pick a project folder in the chat, or with the Windows picker. |
-| `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets (no copies), many images at once, loading the Record/Playback filmstrip. |
+| `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets with a label per image (no copies), many images at once, loading the Record/Playback filmstrip. |
+| `job_plan`, `job_memory` | The job's application plan (steps checked from real results) and the project memory in the project folder. |
 | `camera_reference`, `search_reference`, `read_reference` | Cognex cameras, lenses, lighting, wiring, protocols, validation, the spreadsheet playbook, every In-Sight function, and your own manuals. |
 | `optics_calculator` | Lens, working distance, field of view, mm per pixel and pixels per feature for a camera. |
 | `report_issue` | Logs a connector problem for the developers instead of guessing. |

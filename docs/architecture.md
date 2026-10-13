@@ -26,10 +26,54 @@ stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io)
       +-- Tasks.cs              long Vision Suite work in the background (task ids, progress)
       +-- Session.cs            what happened this session (events, current task) for the Quick Start panel's live view
       +-- ControlStates.cs      saved state of CheckBox, Button, ListBox, EditRegion, EditCompositeRegion (byte layout)
-      +-- JobFolders.cs         <Name>-Claude-<MMdd-HHmm> job folders, images.json train/test sets, playback folders
+      +-- JobFolders.cs         <Name>-Claude-<MMdd-HHmm> job folders, images.json train/test sets and labels, playback folders
       +-- Reference.cs          reference cards + camera/lens/light data (docs/reference) and the user's indexed manuals
       +-- PdfText.cs            PDF text via the Windows PDF filter (no PDF library)
+      +-- Plans*.cs             application graphs (docs/reference/graphs), router, plan.json, gates, the Plan: line
+      +-- Memory.cs             project memory (Claude-Memory.json in the project folder)
+      +-- ToolboxPlan.cs        job_plan and job_memory
 ```
+
+## Application plans and project memory
+
+The working method is data, not prose: `docs/reference/graphs` holds the spine (11 steps with one bounded loop),
+a type overlay per application type with its starter fragments, the route index for all 14 types and the event blocks,
+and add-on blocks (schema: [application-graphs.md](application-graphs.md)). They are embedded in the exe and parsed
+once.
+
+```
+Claude --job_plan / job_memory--> ToolboxPlan.cs --> Plans.cs (router, plan.json), Memory.cs (Claude-Memory.json)
+   |
+   +-- any other tool --> handler --> ToolResult (+ Evidence, never sent to the client)
+                             |
+          McpServer.CallTool, or the long task's thread before Done.Set()
+                             |
+                             v
+                    Plans.AfterTool(tool, args, result)
+                      ledger entry -> gates of the current step -> move on while they pass
+                      -> one "Plan:" line appended to the result -> Session.Note for the dashboard
+```
+
+- **Routing** is deterministic: keywords (capped), image labels, signals (a number with a unit, a tolerance, an L38,
+  many blobs) and project memory score each type. Confident, composite (two types that combine) or ambiguous, which
+  writes nothing and returns the types' questions. Event blocks are only suggested.
+- **plan.json** in the job folder holds the resolved graph (spine + overlay + variant + blocks + approvals, frozen
+  with versions and a hash), the step, the loop count and a ledger of evidence. Evidence recorded before a plan
+  exists waits in a buffer per project (200 entries) and is adopted at `job_plan start`. Writes are atomic
+  (`MoveFileEx`); a writer that is behind merges the other chat's ledger entries.
+- **Evidence** comes only from the connector's own code paths: the dry run's and build's design hash and facts, the
+  verify result, per-image `Result_*` and `Speed_*` values of a run with each image's label, the preview's hash, the
+  report's application block. Gates read nothing else. Long tasks are observed once, in the task thread; the
+  "still working" reply and `wait_for_task` set `PlanObserved`, so nothing is counted twice.
+- **Gates** (14 kinds, `Plans.GateKinds`) are advisory in 1.2: a failed gate is reported in the `Plan:` line,
+  nothing is refused. The calibration run of a threshold type is reported but not counted; the loop cap and a
+  failed test go to the user.
+- **Project memory** is plain JSON the user owns. Claude writes requirements and preferences only with the user's
+  words; the connector adds attempts, thresholds that passed, test outcomes and camera checks. Pruning is
+  deterministic on every write (caps per kind, 300 entries, 64 KB); a file that does not parse is renamed `.bad`.
+- **Speed**: an update reads and writes a few KB, evaluates a handful of gates and starts no threads (median about
+  4 ms). The connector keeps the text of its own writes, so it never reads them back through the virus scanner.
+- `session_status` carries `plan` and `memory` for the Quick Start dashboard, rebuilt only when their files change.
 
 ## The rules it lives by
 
@@ -82,6 +126,9 @@ panels:
 | Command | What it does |
 |---|---|
 | `isvs-mcp.exe --selftest` | Decodes and re-encodes every job in the workspace; the bytes must round-trip exactly. |
+| `isvs-mcp.exe --selftest knowledge` | The knowledge built into the exe: reference cards, data, resources, instructions length, optics (CI). |
+| `isvs-mcp.exe --selftest plans [folder]` | The application plans (CI): graph schema and references, functions against the catalogue, every starter fragment compiled at 2448x2048 and 1920x1200, the router's golden cases (`tests/plans/routing.json`, 95 % and every ambiguous case flagged), the plan replays (`tests/plans/replay`, each design scenario tagged `case`), project memory cases (`tests/plans/memory.json`), a privacy scan of the embedded content (`ISVS_MCP_PRIVACY_TERMS` may name a local list of names to keep out) and graph version discipline (`tests/plans/graph-hashes.txt`: change a graph only with a version bump). It never uses the user's config or job library. Outside the repo it uses the copy of the test data built into the exe. |
+| `isvs-mcp.exe --plan-replay <file.jsonl>` | One replay script with its full output (see `tests/plans/replay/README.md`). |
 | `isvs-mcp.exe --doctor` | The quick-start checklist. |
 | `isvs-mcp.exe --install [--no-register] [--no-check] [--claude-code-cli]` / `--uninstall` | Per-user install / removal (what `install.cmd` and `uninstall.cmd` run). Adds it to the Claude desktop app; `--claude-code-cli` also to Claude Code in a terminal. |
 | `isvs-mcp.exe --setup` | Asks, then installs. A double-click on `insight-vision-suite-setup.exe` (no arguments, a console window instead of Claude's pipes) does the same. |

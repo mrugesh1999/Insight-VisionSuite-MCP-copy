@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.2.0 – 2026-10-13
+
+### Application plans
+- **A plan per job (`job_plan`).** After studying and labelling the images, Claude starts a plan with your words (the
+  goal, the PASS/FAIL rule, the line rate). The connector routes the request to one of 14 application types
+  (orientation, presence, counting, gauging, surface defects, Edge AI, colour, ID, OCR, LED, label, assembly, robot
+  pick, 3D) by keywords, image labels, the camera and project memory, the same way on every PC. When the type is
+  unclear it asks one question instead of guessing.
+- **Eleven steps, one bounded loop**: study, measure and label, agree the strategy, design (dry run and preview),
+  build with verify, run the training images, evaluate against the labels, refine (at most 5 times, then Claude stops
+  and asks you), run the test images once, your acceptance, the report. A failed test comes back to you; it never
+  goes into tuning.
+- **Checked from real results.** Every tool result ends with one `Plan:` line: the step, what passed or failed and
+  what comes next. The checks read only what the connector's own tools recorded (dry runs, builds, image runs with
+  the labels), never Claude's words. In 1.2 they advise; nothing is refused.
+- **Starter designs** for orientation (two PatMax RedLine models with a margin) and presence (one station, per region,
+  or many parts in a tray), sized to your images, plus a **calibration build** for threshold types: the first
+  training run proposes the thresholds from the score gap between good and bad images.
+- **Add-on blocks** for counters with a reset, and recipes for 14 more event patterns (image sequences, previous
+  against current result, PLC commands, reject tracking, logging, timers) in the new **events and registers** card
+  (`camera_reference topic='events-registers'`). They are suggested when your words match, never added silently.
+- **Rules-based first.** The graphs follow the Cognex way: locate with PatMax, measure with edge and defect tools,
+  decide with a margin. Edge AI comes in as a hybrid where the variation is too high, and its time is measured.
+
+### Project memory
+- **`job_memory`** keeps your requirements and preferences in your own words, Claude's decisions with the setting and
+  why, open questions and camera checks in `Claude-Memory.json` in the project folder. Plain JSON: read, edit or
+  delete it. It never leaves the folder.
+- The connector adds what it measured by itself: refine attempts, the thresholds that passed, test outcomes and
+  camera checks for Online-only functions (Timer, Trigger, WriteDiscrete, SetEvent, GetOnline). The file prunes
+  itself and stays small.
+- The report pre-fills your stated requirements and lists open questions and camera checks under next steps.
+
+### Labels and the dashboard
+- **`image_sets` labels** every image (forward / backward / none, good / bad, or Edge AI class names), on create, on
+  move or with the new `label` action, with numbers and ranges from the contact sheet. Labels are proposed from file
+  and folder names for you to confirm.
+- The Quick Start dashboard shows the plan in one line ("Plan · Orientation · 8/11 · evaluate failed · refine 1/5")
+  and every step change as a row; `quick_start` and `workspace_setup` show the plan and the project memory.
+- Every dry run, build and preview prints the **design hash** with what the design contains, so a run is always
+  tied to the design it ran.
+
+### For contributors
+- `docs/reference/graphs` (embedded) and `read_guide application-graphs`: the graph schema and how to add a type or a
+  block. The server instructions, the workflow guide and the `design_inspection_job` prompt follow the plan.
+- `isvs-mcp.exe --selftest plans` (also in CI): graph schema and references, functions against the catalogue, every
+  starter fragment compiled at two image sizes, 33 router golden cases, plan replays of the nine key scenarios,
+  project memory cases, a privacy scan of the embedded content and graph version discipline
+  (`tests/plans/graph-hashes.txt`). `--plan-replay` runs one replay script.
+
 ## 1.1.1 – 2026-10-13
 
 Found while building a real cap orientation job (rules-based and Edge AI) with 1.1.0:

@@ -807,10 +807,19 @@ namespace IsvsMcp
         /// Replays a script of plan steps, one JSON object per line, without Vision Suite: {"setup": {project, job_folder,
         /// model, images_json, memory}} prepares folders under a fresh temp folder ({temp} in any string); {"call": tool,
         /// "args": {...}} calls a real tool; {"tool": name, "args": {...}, "evidence": {...}, "text": "...", "error": false}
-        /// feeds a synthetic tool result to AfterTool. "expect": {node, state, loop, line, contains, flag} checks the
-        /// plan afterwards. Returns the number of failed expectations; prints AfterTool times.
+        /// feeds a synthetic tool result to AfterTool; {"long_task": tool, "args", "evidence", "work_ms", "wait_ms"} runs it as
+        /// a long Vision Suite task collected with wait_for_task. "expect": {node, state, loop, line, contains, flag,
+        /// plan_lines, ledger_added, ...} checks the plan afterwards; "case" names the scenario it proves. Returns the
+        /// number of failed expectations; prints AfterTool times.
         /// </summary>
         public static int Replay(string file, McpServer server, Toolbox tb)
+        {
+            return Replay(file, server, tb, null, false);
+        }
+
+        /// <summary>Replay, with each "case" tag's result (true when all its expectations were met) and, when everything
+        /// passed and cleanup is set, the temp folder deleted.</summary>
+        public static int Replay(string file, McpServer server, Toolbox tb, Dictionary<string, bool> cases, bool cleanup)
         {
             Tb = tb;
             try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception) { }
@@ -870,7 +879,20 @@ namespace IsvsMcp
                     continue;
                 }
                 string text;
-                if (o.Has("call"))
+                var expect = o.Obj("expect");
+                var problems = new List<string>();
+                int ledgerBefore = 0;
+                if (expect != null && expect["ledger_added"] != null)
+                {
+                    var before = LoadPlan(JobFolderOf(tb.Cfg));
+                    ledgerBefore = before == null ? 0 : before.Ledger.Count;
+                }
+                if (o.Has("long_task"))
+                {
+                    text = ReplayLongTask(o, server, step, problems);
+                    Console.WriteLine("[" + step + "] long task " + o.Str("long_task") + " " + Json.Write(o.Obj("args") ?? new JsonObject()) + ", collected with wait_for_task");
+                }
+                else if (o.Has("call"))
                 {
                     var resp = server.Handle(Json.Obj("jsonrpc", "2.0", "id", step, "method", "tools/call", "params", Json.Obj("name", o.Str("call"), "arguments", o.Obj("args") ?? new JsonObject())));
                     var res = resp.Obj("result");
@@ -904,11 +926,14 @@ namespace IsvsMcp
                         Console.WriteLine("    FAIL the Plan line has " + last.Length + " characters on " + last.Split('\n').Length + " lines");
                     }
                 }
-                foreach (var l in text.Split('\n').Take(o.Has("call") ? 60 : 6)) Console.WriteLine("    " + l);
-                var expect = o.Obj("expect");
-                if (expect == null) continue;
+                foreach (var l in text.Split('\n').Take(o.Has("tool") ? 6 : 60)) Console.WriteLine("    " + l);
+                if (expect == null)
+                {
+                    foreach (var pr in problems) Console.WriteLine("    FAIL " + pr);
+                    fails += problems.Count;
+                    continue;
+                }
                 var p = LoadPlan(JobFolderOf(tb.Cfg));
-                var problems = new List<string>();
                 if (expect.Str("node") != null && (p == null || p.Node != expect.Str("node"))) problems.Add("node " + (p == null ? "(no plan)" : p.Node) + ", expected " + expect.Str("node"));
                 if (expect.Str("state") != null && p != null)
                 {
@@ -928,18 +953,85 @@ namespace IsvsMcp
                     problems.Add("the ledger lacks '" + expect.Str("ledger_has") + "'");
                 if (expect["ledger_unique"] != null && p != null && p.Ledger.OfType<JsonObject>().Select(N).Distinct().Count() != p.Ledger.Count)
                     problems.Add("ledger numbers repeat");
+                if (expect["ledger_added"] != null && (p == null ? 0 : p.Ledger.Count) - ledgerBefore != Json.AsInt(expect["ledger_added"]))
+                    problems.Add("the ledger grew by " + ((p == null ? 0 : p.Ledger.Count) - ledgerBefore) + ", expected " + Json.AsInt(expect["ledger_added"]));
+                if (expect["plan_lines"] != null && PlanLines(text) != Json.AsInt(expect["plan_lines"]))
+                    problems.Add(PlanLines(text) + " Plan line(s), expected " + Json.AsInt(expect["plan_lines"]));
                 var planWants = expect.Obj("plan");
                 if (planWants != null)
                     foreach (var kv in planWants)
                         if (p == null || Json.Write(p.O[kv.Key]) != Json.Write(kv.Value)) problems.Add("plan " + kv.Key + " is " + (p == null ? "(no plan)" : Json.Write(p.O[kv.Key])) + ", expected " + Json.Write(kv.Value));
-                if (problems.Count == 0) Console.WriteLine("    ok");
+                var tag = expect.Str("case");
+                if (tag != null && cases != null)
+                {
+                    bool met;
+                    cases[tag] = (cases.TryGetValue(tag, out met) ? met : true) && problems.Count == 0;
+                }
+                if (problems.Count == 0) Console.WriteLine("    ok" + (tag != null ? " (" + tag + ")" : ""));
                 else { fails += problems.Count; foreach (var pr in problems) Console.WriteLine("    FAIL " + pr); }
             }
             if (times.Count > 0)
                 Console.WriteLine("AfterTool: " + times.Count + " calls, max " + times.Max().ToString("0.0", Inv) + " ms, average " + times.Average().ToString("0.0", Inv) +
                                   " ms; graphs parsed once in " + GraphLoadMs.ToString("0.0", Inv) + " ms");
             Console.WriteLine("replay: " + (fails == 0 ? "all expectations met" : fails + " failed") + " (" + temp + ")");
+            if (fails == 0 && cleanup)
+                try { Directory.Delete(temp, true); } catch (Exception) { }
             return fails;
+        }
+
+        /// <summary>Lines of a result that are Plan lines.</summary>
+        static int PlanLines(string text)
+        {
+            return (text ?? "").Split('\n').Count(l => l.StartsWith("Plan (", StringComparison.Ordinal) || l.StartsWith("Plan:", StringComparison.Ordinal));
+        }
+
+        static string CallText(McpServer server, int id, string tool, JsonObject args)
+        {
+            var resp = server.Handle(Json.Obj("jsonrpc", "2.0", "id", id, "method", "tools/call", "params", Json.Obj("name", tool, "arguments", args)));
+            var res = resp.Obj("result");
+            if (res == null) return Json.Write(resp);
+            var text = string.Join("\n", res.Arr("content").OfType<JsonObject>().Select(c => c.Str("text") ?? "").ToArray());
+            return res.Bool("isError") ? "ERROR " + text : text;
+        }
+
+        const string ReplayTaskTool = "replay_long_task";
+        static JsonObject _replayTask;
+
+        /// <summary>
+        /// Replay: a tool result that outlives the tool call, as a long build or run does. The call hands back a task id
+        /// (no Plan line, nothing recorded); the task's thread records the result once, and wait_for_task returns it with
+        /// its one Plan line. The test-only tool is added to this replay's server, never to the real one.
+        /// </summary>
+        static string ReplayLongTask(JsonObject o, McpServer server, int step, List<string> problems)
+        {
+            _replayTask = o;
+            if (!server.Tools.Any(t => t.Name == ReplayTaskTool))
+                server.Tools.Add(new ToolDef
+                {
+                    Name = ReplayTaskTool,
+                    Title = "Replay a long task",
+                    Description = "Plan replay only: a made-up tool result delivered as a long task.",
+                    InputSchema = S.Object(S.Props()),
+                    Handler = a =>
+                    {
+                        var spec = _replayTask;
+                        return Tasks.Run(spec.Str("long_task"), report =>
+                        {
+                            report("replaying");
+                            System.Threading.Thread.Sleep(Json.AsInt(spec["work_ms"] ?? 600, 600));
+                            var r = new ToolResult().Text(spec.Str("text") ?? spec.Str("long_task") + " result");
+                            r.Evidence = (JsonObject)Clone(spec.Obj("evidence"));
+                            return r;
+                        });
+                    }
+                });
+            string first;
+            Tasks.WaitAtMost(Json.AsInt(o["wait_ms"] ?? 100, 100));
+            try { first = CallText(server, step, ReplayTaskTool, o.Obj("args") ?? new JsonObject()); }
+            finally { Tasks.WaitForever(); }
+            if (first.IndexOf("Still working", StringComparison.Ordinal) < 0) problems.Add("the call did not hand back a task id (raise work_ms)");
+            if (PlanLines(first) > 0) problems.Add("the task id reply has a Plan line");
+            return CallText(server, step, "wait_for_task", new JsonObject());
         }
 
         /// <summary>Replay: "facts": "starter" takes the facts, hash and validation counts of the plan's starter design,
@@ -949,23 +1041,37 @@ namespace IsvsMcp
         {
             var p = LoadPlan(JobFolderOf(tb.Cfg));
             if (p == null || p.O.Str("starter_design") == null) { ev.Remove("facts"); return; }
-            var d = Json.Parse(File.ReadAllText(Path.Combine(p.Folder, p.O.Str("starter_design").Replace('/', '\\')), Encoding.UTF8)) as JsonObject;
-            var layout = d.Obj("layout");
+            var text = File.ReadAllText(Path.Combine(p.Folder, p.O.Str("starter_design").Replace('/', '\\')), Encoding.UTF8);
             var size = p.O.Arr("starter_size");
-            var lay = JobLayout.Expand(layout, Json.AsInt(size[0]), Json.AsInt(size[1]));
-            var res = JobBuilder.BuildBlank(Json.Obj("cells", lay.Cells, "then", lay.Then), tb.IsKnownFunction, null, tb.DocumentedSignature, tb.Cfg.DefaultModel);
-            var facts = DesignFacts(res.Sheet, layout);
+            var model = tb.Cfg.DefaultModel;
+            // a script dry-runs the same starter many times: compile each one once (a large design takes about a second)
+            var key = Sha1(text + "|" + Json.Write(size) + "|" + model, 16);
+            JsonObject done;
+            lock (StarterCompiled)
+                if (!StarterCompiled.TryGetValue(key, out done))
+                {
+                    var layout = (Json.Parse(text) as JsonObject).Obj("layout");
+                    var lay = JobLayout.Expand(layout, Json.AsInt(size[0]), Json.AsInt(size[1]));
+                    var res = JobBuilder.BuildBlank(Json.Obj("cells", lay.Cells, "then", lay.Then), tb.IsKnownFunction, null, tb.DocumentedSignature, model);
+                    done = Json.Obj("facts", DesignFacts(res.Sheet, layout), "design", DesignHash(res.Sheet.Cells.Where(c => c.Address != "A0")),
+                                    "errors", res.Issues.Count(i => i.Severity == "error"), "warnings", res.Issues.Count(i => i.Severity == "warning"),
+                                    "shown", res.Issues.Where(x => x.Severity == "error").Take(5).Select(i => (object)i.ToString()).ToList());
+                    StarterCompiled[key] = done;
+                }
+            var facts = (JsonObject)Clone(done["facts"]);
             foreach (var name in Strs(ev["drop"]))
             {
-                foreach (var key in new[] { "results", "settings" }) facts[key] = Strs(facts[key]).Where(x => x != name).Cast<object>().ToList();
+                foreach (var k in new[] { "results", "settings" }) facts[k] = Strs(facts[k]).Where(x => x != name).Cast<object>().ToList();
                 facts.Obj("functions").Remove(name);
             }
             ev.Remove("drop");
             ev["facts"] = facts;
-            if (ev["design"] == null) ev["design"] = DesignHash(res.Sheet.Cells.Where(c => c.Address != "A0"));
-            if (ev["errors"] == null) ev["errors"] = res.Issues.Count(i => i.Severity == "error");
-            if (ev["warnings"] == null) ev["warnings"] = res.Issues.Count(i => i.Severity == "warning");
-            foreach (var i in res.Issues.Where(x => x.Severity == "error").Take(5)) Console.WriteLine("    starter dry run: " + i);
+            if (ev["design"] == null) ev["design"] = done["design"];
+            if (ev["errors"] == null) ev["errors"] = done["errors"];
+            if (ev["warnings"] == null) ev["warnings"] = done["warnings"];
+            foreach (var s in Strs(done["shown"])) Console.WriteLine("    starter dry run: " + s);
         }
+
+        static readonly Dictionary<string, JsonObject> StarterCompiled = new Dictionary<string, JsonObject>();
     }
 }

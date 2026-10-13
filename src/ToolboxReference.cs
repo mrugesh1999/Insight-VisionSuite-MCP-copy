@@ -22,7 +22,8 @@ namespace IsvsMcp
                     "frame rate, lens options and FOV tables, integrated lights, I/O and wiring pin-outs, power, protocols, Edge AI licensing, accessories " +
                     "and job-design notes - with the source documents and their dates. Also topics: lighting, lenses-optics, accessories, communications, " +
                     "validation, vision-suite-tools, product-guide, spreadsheet-playbook (how an expert solves each application type: tools, regions, " +
-                    "filters, fixturing, speed), function-catalog (every In-Sight 26.2 function by category). topic='list' lists them; topic='library' " +
+                    "filters, fixturing, speed), function-catalog (every In-Sight 26.2 function by category), events-registers (events, registers, " +
+                    "timers and counters: patterns P01-P15, one section each). topic='list' lists them; topic='library' " +
                     "shows the document library (manuals installed with In-Sight, the user's folders, cloud-only and unreadable files). Read the card for " +
                     "the chosen camera before designing a job; check online (cognex.com, support.cognex.com) when a newer document may exist.",
                 InputSchema = S.Object(S.Props(

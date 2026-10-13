@@ -246,5 +246,6 @@ it with the user before it counts.
 
 - No customer, company, person or site names, job file names, paths, hosts, IP addresses, credentials, part codes or
   job ids. Evidence is counted: "seen in N field jobs", "from the help", "(inferred)".
-- Change a graph only with a version bump: the self-test compares content hashes with `tests/plans/graph-hashes.txt`.
+- Change a graph only with a version bump: `--selftest plans` compares each file's content hash and version with
+  `tests/plans/graph-hashes.txt` and fails on a change without a bump. After the bump, put the line it prints there.
 - Keep graphs lightweight: one simple, proven approach per variant. Simplicity over complexity, if it does the job.

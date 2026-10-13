@@ -14,7 +14,7 @@ namespace IsvsMcp
             {
                 Name = "lookup_function",
                 Title = "Look up spreadsheet function",
-                Description = "Reference for one In-Sight spreadsheet function: the official help page from the locally installed In-Sight documentation (syntax, parameters, results, getters) plus real examples of how it is used in the user's own jobs (argument counts, typical values). Use before writing any formula you are not certain about.",
+                Description = "Reference for one In-Sight spreadsheet function (2D or 3D): the official help page from the locally installed In-Sight documentation (syntax, parameters, results, getters) with its docs.cognex.com link, plus real examples of how it is used in the user's own jobs (argument counts, typical values). Use before writing any formula you are not certain about.",
                 InputSchema = S.Object(S.Props(
                     "name", S.Str("Function name, e.g. 'ExtractHistogram', 'FindPatMaxRedLine', 'HistThresh', 'PlotCircle'."),
                     "max_chars", S.Int("Maximum help text characters (default 9000).", 500, 60000),
@@ -25,7 +25,7 @@ namespace IsvsMcp
             {
                 Name = "search_help",
                 Title = "Search In-Sight help",
-                Description = "Full-text search over the installed In-Sight Vision Suite spreadsheet help (functions, vision tools, communications, how-tos). Returns ranked topics with snippets; read one with read_help.",
+                Description = "Full-text search over the installed In-Sight Vision Suite spreadsheet help, 2D and 3D (functions, vision tools, communications, how-tos). Returns ranked topics with snippets and docs.cognex.com links; read one with read_help.",
                 InputSchema = S.Object(S.Props(
                     "query", S.Str("Words or phrase, e.g. 'histogram contrast region', 'write image ftp', 'composite region subtract'."),
                     "limit", S.Int("Maximum results (default 10).", 1, 50)), "query"),
@@ -35,7 +35,7 @@ namespace IsvsMcp
             {
                 Name = "read_help",
                 Title = "Read help topic",
-                Description = "Returns the plain text of one In-Sight help topic by title (e.g. 'ExtractHistogram', 'Math', 'Vision Data Access Functions') or by path from search_help. Long topics can be paged with offset.",
+                Description = "Returns the plain text of one In-Sight help topic (2D or 3D help) by title (e.g. 'ExtractHistogram', 'Math', 'Vision Data Access Functions') or by path from search_help, with its docs.cognex.com link. Long topics can be paged with offset.",
                 InputSchema = S.Object(S.Props(
                     "topic", S.Str("Topic title or relative path."),
                     "offset", S.Int("Character offset for paging (default 0).", 0),
@@ -73,9 +73,12 @@ namespace IsvsMcp
             if (Help.Topics.Count > 0)
             {
                 var topic = Help.Find(name);
-                if (topic != null && topic.RelPath.StartsWith("Spreadsheet/", StringComparison.OrdinalIgnoreCase))
+                if (topic != null && topic.Spreadsheet)
                 {
-                    sb.AppendLine("# " + topic.Title + "   (help: " + topic.RelPath + ", In-Sight " + (Install.ActiveEditor == null ? "?" : Install.ActiveEditor.Version) + ")");
+                    sb.AppendLine("# " + topic.Title + "   (help: " + topic.RelPath + ", In-Sight " + (Install.ActiveEditor == null ? "?" : Install.ActiveEditor.Version) + ", " + topic.HelpLabel + " help)");
+                    if (topic.Url != null) sb.AppendLine("Online: " + topic.Url);
+                    if (topic.Tag == "2D" && !topic.In3D && Help.Find("3D/" + topic.RelPath) != null)
+                        sb.AppendLine("The 3D help has its own version of this page: read_help topic='3D/" + topic.RelPath + "'.");
                     sb.AppendLine(topic.Text.Length <= maxChars ? topic.Text
                         : topic.Text.Substring(0, maxChars) + "\n… (truncated; read_help topic='" + topic.RelPath + "' offset=" + maxChars + " for more)");
                 }
@@ -88,9 +91,9 @@ namespace IsvsMcp
                         int budget = maxChars;
                         foreach (var t in group)
                         {
-                            var ex = HelpIndex.ExcerptAround(t.Text, name + "(", Math.Min(budget, 3500));
+                            var ex = HelpIndex.ExcerptAround(t.Text, name, Math.Min(budget, 3500));
                             if (ex == null) continue;
-                            sb.AppendLine("## " + t.Title + "  (" + t.RelPath + ")");
+                            sb.AppendLine("## " + t.Title + "  (" + t.RelPath + ", " + t.HelpLabel + ")" + (t.Url != null ? "  " + t.Url : ""));
                             sb.AppendLine(ex);
                             budget -= ex.Length;
                             if (budget < 500) break;
@@ -126,7 +129,8 @@ namespace IsvsMcp
             if (hits.Count == 0) return new ToolResult().Text("No help topics matched.");
             var sb = new StringBuilder();
             foreach (var h in hits)
-                sb.AppendLine("- " + h.Topic.Title + "  [" + h.Topic.RelPath + "]\n  " + h.Snippet);
+                sb.AppendLine("- " + h.Topic.Title + "  [" + h.Topic.RelPath + "]  (" + h.Topic.HelpLabel + ")\n  " + h.Snippet +
+                    (h.Topic.Url != null ? "\n  " + h.Topic.Url : ""));
             return new ToolResult().Text(sb.ToString().TrimEnd());
         }
 
@@ -144,7 +148,7 @@ namespace IsvsMcp
             if (offset >= text.Length) return new ToolResult().Text("(offset beyond end; topic length " + text.Length + ")");
             var chunk = text.Substring(offset, Math.Min(max, text.Length - offset));
             var more = offset + chunk.Length < text.Length ? "\n\n… " + (text.Length - offset - chunk.Length) + " more characters (offset=" + (offset + chunk.Length) + ")" : "";
-            return new ToolResult().Text("# " + t.Title + "  [" + t.RelPath + "]\n\n" + chunk + more);
+            return new ToolResult().Text("# " + t.Title + "  [" + t.RelPath + "]  (" + t.HelpLabel + ")" + (t.Url != null ? "\nOnline: " + t.Url : "") + "\n\n" + chunk + more);
         }
 
         private ToolResult ListFunctions(JsonObject args)

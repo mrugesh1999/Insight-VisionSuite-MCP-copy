@@ -20,6 +20,16 @@ namespace IsvsMcp
         }
     }
 
+    /// <summary>One folder of installed help pages that the help index reads.</summary>
+    public sealed class HelpSource
+    {
+        public string Tag;        // "2D" or "3D"
+        public string Dir;        // folder searched for *.htm
+        public string RelPrefix;  // added to the page paths, e.g. "Global_Topics/" or "3D/"
+        public bool Global;       // Content\Global_Topics (shared pages; IS\ holds spreadsheet functions)
+        public string UrlBase;    // the same folder on docs.cognex.com, or null
+    }
+
     /// <summary>Discovers the local Cognex In-Sight installation (nothing is hard-coded to one PC).</summary>
     public sealed class CognexInstall
     {
@@ -83,6 +93,51 @@ namespace IsvsMcp
             return Directory.Exists(Path.Combine(editorDir, "Docs", "Help_InSight", "Content", "Topics"));
         }
 
+        /// <summary>The help folders to index for an editor, found from its 2D topics folder
+        /// (...\In-Sight 26.2.0\Docs\Help_InSight\Content\Topics): the 2D help and the 3D help next to it
+        /// (Help_InSight3D), each with Topics and Global_Topics. 2D comes first.</summary>
+        public static List<HelpSource> HelpSources(string topicsDir)
+        {
+            var list = new List<HelpSource>();
+            if (string.IsNullOrEmpty(topicsDir) || !Directory.Exists(topicsDir)) return list;
+            var content = Path.GetDirectoryName(topicsDir.TrimEnd('\\', '/'));
+            var docs = Path.GetDirectoryName(Path.GetDirectoryName(content));
+            var online = OnlineHelpBase(Path.GetFileName(Path.GetDirectoryName(docs)));
+            AddHelp(list, "2D", content, "", online == null ? null : online + "InSight_Sheet/Content/");
+            AddHelp(list, "3D", Path.Combine(docs, "Help_InSight3D", "Content"), "3D/", online == null ? null : online + "InSight_Sheet3D/Content/");
+            return list;
+        }
+
+        private static void AddHelp(List<HelpSource> list, string tag, string content, string prefix, string url)
+        {
+            foreach (var sub in new[] { "Topics", "Global_Topics" })
+            {
+                var dir = Path.Combine(content, sub);
+                if (!Directory.Exists(dir)) continue;
+                bool global = sub == "Global_Topics";
+                list.Add(new HelpSource
+                {
+                    Tag = tag, Dir = dir, Global = global,
+                    RelPrefix = prefix + (global ? "Global_Topics/" : ""),
+                    // the 3D help's Global_Topics are not confirmed online (they repeat the 2D ones): no link
+                    UrlBase = url == null || (global && tag == "3D") ? null : url + sub + "/"
+                });
+            }
+        }
+
+        /// <summary>The online help of an editor version on docs.cognex.com: 'In-Sight 26.2.0' gives
+        /// https://docs.cognex.com/isvs_2620/web/EN/ (null for versions before 25.2, published elsewhere).</summary>
+        public static string OnlineHelpBase(string editorFolder)
+        {
+            var name = editorFolder ?? "";
+            if (name.StartsWith("In-Sight ", StringComparison.OrdinalIgnoreCase)) name = name.Substring("In-Sight ".Length);
+            System.Version v;
+            if (!System.Version.TryParse(name, out v) || v < new System.Version(25, 2)) return null;
+            int patch = Math.Max(0, v.Build);
+            if (v.Minor > 9 || patch > 9) return null;
+            return "https://docs.cognex.com/isvs_" + v.Major + v.Minor + patch + "/web/EN/";
+        }
+
         private static IEnumerable<string> SafeDirs(string dir, string pattern)
         {
             try { return Directory.GetDirectories(dir, pattern); }
@@ -97,6 +152,11 @@ namespace IsvsMcp
             o["spreadsheetEditors"] = Editors.Select(e => (object)e.Version).ToList();
             o["activeEditor"] = ActiveEditor == null ? null : ActiveEditor.Version;
             o["helpTopics"] = HelpTopicsDir;
+            if (HelpTopicsDir != null)
+            {
+                o["helpSets"] = HelpSources(HelpTopicsDir).Select(h => (object)(h.Tag + " " + h.Dir)).ToList();
+                o["onlineHelp"] = OnlineHelpBase("In-Sight " + ActiveEditor.Version);
+            }
             o["emulators"] = Emulators.Select(e => (object)e.Version).ToList();
             if (LegacyExplorers.Count > 0) o["legacyInSightExplorer"] = LegacyExplorers.Cast<object>().ToList();
             return o;

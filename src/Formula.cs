@@ -259,11 +259,22 @@ namespace IsvsMcp
             public string Text;
             public int Required;
             public int Max;
+            /// <summary>How grouped parameters were counted (e.g. "Fixture = X, Y, Theta"), or null.</summary>
+            public string Note;
         }
 
-        /// <summary>Parses a documented parameter list: bracketed parameters are optional, "..." means repeatable.</summary>
+        // an example call such as Sum(C3:C6) or Blobs(default = 100), not a syntax line
+        private static readonly Regex ExampleArgsRx = new Regex(@"\$?[A-Za-z]{1,2}\$?\d+\s*:\s*\$?[A-Za-z]{1,2}\$?\d+|=");
+        // glossary pop-ups the help prints inline, e.g. "Fixture A fixture is a coordinate location ... fixture."
+        private static readonly Regex GlossaryRx = new Regex(@"(?<=[A-Za-z])\s+(?:An?|The)\s+[a-z][^,\[\]]*");
+
+        /// <summary>Parses a documented parameter list: bracketed parameters are optional, "..." means repeatable.
+        /// In a vision tool's syntax a Fixture is three arguments (X, Y, Theta), its Region five or six
+        /// (X, Y, Width, Height, Angle[, Curve]) and External Region is left out by older jobs.</summary>
         public static Signature ParseSignature(string name, string paramList)
         {
+            if (paramList == null || ExampleArgsRx.IsMatch(paramList)) return null;
+            paramList = GlossaryRx.Replace(paramList, "");
             var parts = new List<KeyValuePair<string, bool>>(); // (text, optional)
             int depth = 0;
             var cur = new StringBuilder();
@@ -286,13 +297,63 @@ namespace IsvsMcp
             if (parts.Count == 0) return null;
             bool variadic = parts.Any(p => p.Key.Contains("..."));
             var real = parts.Where(p => !p.Key.Replace(".", "").Trim().Equals("")).ToList();
+            bool fixtured = real.Any(p => Regex.IsMatch(p.Key, "^Fixture$", RegexOptions.IgnoreCase));
+            int required = 0, max = 0;
+            var notes = new List<string>();
+            foreach (var p in real)
+            {
+                int lo = 1, hi = 1;
+                string note = null;
+                if (Regex.IsMatch(p.Key, "^Fixture$", RegexOptions.IgnoreCase)) { lo = hi = 3; note = "Fixture = X, Y, Theta"; }
+                else if (Regex.IsMatch(p.Key, "^External Region", RegexOptions.IgnoreCase)) { lo = 0; note = "External Region optional"; }
+                else if (fixtured && Regex.IsMatch(p.Key, @"^(\w+ )?Region$", RegexOptions.IgnoreCase)) { lo = 5; hi = 6; note = "Region = X, Y, Width, Height, Angle[, Curve]"; }
+                if (p.Value || p.Key.Contains("...")) lo = 0;
+                required += lo;
+                max += hi;
+                if (note != null && !notes.Contains(note)) notes.Add(note);
+            }
             return new Signature
             {
                 Text = name + "(" + paramList.Trim() + ")",
-                Required = real.Count(p => !p.Value && !p.Key.Contains("...")),
-                Max = variadic ? -1 : real.Count
+                Required = required,
+                Max = variadic ? -1 : max,
+                Note = notes.Count > 0 ? string.Join("; ", notes.ToArray()) : null
             };
         }
+
+        /// <summary>
+        /// Argument counts of vision tools whose help page has no syntax line, or one that disagrees with its own
+        /// Inputs table: counted from the 26.2 help tables (Fixture = X, Y, Theta; Region = X, Y, Width, Height,
+        /// Angle[, Curve]) and checked against real jobs. The lower count leaves out an optional External Region,
+        /// as older jobs do (e.g. Filter with 19 arguments).
+        /// </summary>
+        private static readonly Dictionary<string, int[]> ToolArity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "DetectBlobs", new[] { 19, 20 } },
+            { "EdgeAIAnomalyDetect", new[] { 11, 12 } },
+            { "ExtractColorHistogram", new[] { 12, 12 } },
+            { "ExtractHistogram", new[] { 11, 12 } },
+            { "Filter", new[] { 19, 20 } },
+            { "FindCircle", new[] { 14, 14 } },
+            { "FindCurve", new[] { 17, 17 } },
+            { "FindLine", new[] { 17, 17 } },
+            { "FindMultiLine", new[] { 18, 18 } },
+            { "FindPatMaxRedLine", new[] { 26, 27 } },
+            { "FindSegment", new[] { 17, 17 } },
+            { "InspectEdge", new[] { 19, 20 } },
+            { "InspectEdgeForDefect", new[] { 34, 34 } },
+            { "InspectEdgePosition", new[] { 14, 14 } },
+            { "TrainPatMaxRedLine", new[] { 21, 22 } },
+            { "TransFixtureToPixel", new[] { 6, 7 } },
+            { "WriteDiscrete", new[] { 4, 6 } }
+        };
+        private const string ToolArityNote = "Fixture = X, Y, Theta; Region = X, Y, Width, Height, Angle[, Curve]";
+        // help syntax lines that leave an argument out
+        private static readonly Dictionary<string, string> ArityNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "TransFixtureToPixel", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
+            { "WriteDiscrete", "Event, Start Bit, Number of Bits, Value[, Override Output Delay, Output Delay] - the syntax line leaves Value out" }
+        };
 
         /// <summary>
         /// In-Sight cell-name rules (Spreadsheet help, "Cell Name"): letters A-Z/a-z, digits and "_" only, must not
@@ -338,6 +399,211 @@ namespace IsvsMcp
             return list;
         }
 
+        /// <summary>Each function call in an expression with its top-level argument texts, e.g. ("If", ["A1>2", "1", "0"]).</summary>
+        public static List<KeyValuePair<string, List<string>>> CallArguments(string expr)
+        {
+            var body = Body(expr);
+            var toks = Tokenize(body, null);
+            var list = new List<KeyValuePair<string, List<string>>>();
+            for (int k = 0; k + 1 < toks.Count; k++)
+            {
+                if (toks[k].Kind != TokKind.Ident || toks[k + 1].Kind != TokKind.LParen) continue;
+                var args = new List<string>();
+                int depth = 0, start = toks[k + 1].Pos + 1;
+                for (int j = k + 1; j < toks.Count; j++)
+                {
+                    var t = toks[j];
+                    if (t.Kind == TokKind.LParen || t.Kind == TokKind.LBrace) { depth++; continue; }
+                    if (t.Kind == TokKind.RParen || t.Kind == TokKind.RBrace)
+                    {
+                        if (--depth > 0) continue;
+                        var last = body.Substring(start, t.Pos - start).Trim();
+                        if (last.Length > 0 || args.Count > 0) args.Add(last);
+                        break;
+                    }
+                    if (depth == 1 && t.Kind == TokKind.Comma) { args.Add(body.Substring(start, t.Pos - start).Trim()); start = t.Pos + 1; }
+                }
+                list.Add(new KeyValuePair<string, List<string>>(toks[k].Text, args));
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Functions that return #ERR on the PC emulator for want of a partner or because builds run Offline: PLC
+        /// buffers, TCP/serial/Native Mode devices, discrete I/O, (S)FTP files and Online-only triggers (26.2 names).
+        /// </summary>
+        public static readonly HashSet<string> CommsFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "WriteResultsBuffer", "ReadUserDataBuffer", "ReadLatchedUserDataBuffer", "ClearResultsBuffer", "GetConnectionStatus",
+            "TCPClient", "TCPServer", "ReadDevice", "WriteDevice", "ReadSerial", "WriteSerial", "WriteImageSerial", "ReadMessage", "WriteMessage",
+            "WriteDiscrete", "ReadDiscrete", "WriteImage", "WriteData", "ReadFile", "ExportData", "ImportData", "Trigger", "Timer"
+        };
+
+        /// <summary>Cells showing #ERR that are expected on the PC: communications cells (CommsFunctions) and cells
+        /// whose only #ERR inputs are such cells (e.g. GetBufferData on a ReadUserDataBuffer with no PLC).</summary>
+        public static HashSet<string> ExpectedErrors(Sheet sheet)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var errs = sheet.Cells.Where(c => c.IsError).ToList();
+            if (errs.Count == 0) return set;
+            var isErr = new HashSet<string>(errs.Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            foreach (var c in errs)
+                if (Calls(c.Expression).Any(k => CommsFunctions.Contains(k.Name))) set.Add(c.Address);
+            for (bool grew = set.Count > 0; grew; )
+            {
+                grew = false;
+                foreach (var c in errs)
+                {
+                    if (set.Contains(c.Address)) continue;
+                    var inputs = CellRefs(c.Expression);
+                    var en = c.Enable as string;
+                    if (!string.IsNullOrEmpty(en) && IsCellRef(en)) inputs.Add(CellAddr.Normalize(en.Replace("$", "")));
+                    var bad = inputs.Where(isErr.Contains).ToList();
+                    if (bad.Count > 0 && bad.All(set.Contains)) { set.Add(c.Address); grew = true; }
+                }
+            }
+            return set;
+        }
+
+        /// <summary>"2800", "3800", "3900", "6900" or "8900" for a camera model such as IS3812M or "In-Sight 6900 Controller", else null.</summary>
+        public static string CameraFamily(string model)
+        {
+            var m = Regex.Match(model ?? "", @"(?<![0-9])(28|38|39|69|89)[0-9]{2}(?![0-9])");
+            return m.Success ? m.Groups[1].Value + "00" : null;
+        }
+
+        // Discrete lines per camera family (In-Sight 26.2 help, WriteDiscrete and ReadDiscrete): highest output line
+        // (outputs start at 0), and lowest/highest input line. The help gives no input range for the 8900.
+        private static readonly Dictionary<string, int> OutputLines = new Dictionary<string, int>
+        {
+            { "2800", 6 }, { "3800", 5 }, { "3900", 5 }, { "8900", 3 }, { "6900", 15 }
+        };
+        private static readonly Dictionary<string, int[]> InputLines = new Dictionary<string, int[]>
+        {
+            { "2800", new[] { 1, 3 } }, { "3800", new[] { 1, 3 } }, { "3900", new[] { 1, 3 } }, { "6900", new[] { 2, 5 } }
+        };
+        // FormatOutputBuffer / FormatInputBuffer types: offset prefix (optional), type, string size
+        private static readonly Regex BufferTypeRx = new Regex(@"^([0-9]+)?(b|i|u|il|ul|uq|d|f|~?s([0-9]{1,6}))$", RegexOptions.IgnoreCase);
+        private const string ProtocolCodes = "1 EtherNet/IP, 2 PROFINET, 3 SLMP, 4 Modbus TCP or 100 the enabled protocol";
+        private const string OrderCodes = "0 big endian, 1 little endian, 2 or 3 with 16-bit word swapping, or 100 default";
+
+        /// <summary>
+        /// Communications checks on one cell (In-Sight 26.2 help): FormatOutputBuffer/FormatInputBuffer types, value
+        /// count and size against the EtherNet/IP areas (484 bytes of Inspection Results, 488 of User Data); protocol
+        /// and byte order codes of WriteResultsBuffer/ReadUserDataBuffer; WriteDiscrete/ReadDiscrete bits, against the
+        /// camera family's lines when the model is known. Only literal arguments are checked.
+        /// </summary>
+        public static List<Issue> CommsIssues(string address, string expr, string cameraModel)
+        {
+            var issues = new List<Issue>();
+            var body = Body(expr);
+            if (body.IndexOf("Buffer", StringComparison.OrdinalIgnoreCase) < 0 && body.IndexOf("Discrete", StringComparison.OrdinalIgnoreCase) < 0) return issues;
+            Action<string, string> add = (sev, msg) => issues.Add(new Issue { Severity = sev, Cell = address, Message = msg });
+            foreach (var call in CallArguments(expr))
+            {
+                var fn = call.Key;
+                var a = call.Value;
+                if (Is(fn, "FormatOutputBuffer") && a.Count >= 2) CheckBuffer(fn, StrArg(a, 1), a.Skip(2).ToList(), 484, "the 484 bytes of EtherNet/IP Inspection Results", add);
+                else if (Is(fn, "FormatInputBuffer") && a.Count >= 1) CheckBuffer(fn, StrArg(a, 0), null, 488, "the 488 bytes of EtherNet/IP User Data", add);
+                else if (Is(fn, "WriteResultsBuffer")) { CheckCode(fn, a, 4, new[] { 1, 2, 3, 4, 100 }, "protocol", ProtocolCodes, add); CheckCode(fn, a, 5, new[] { 0, 1, 2, 3, 100 }, "byte/word order", OrderCodes, add); }
+                else if (Is(fn, "ReadUserDataBuffer")) { CheckCode(fn, a, 2, new[] { 1, 2, 3, 4, 100 }, "protocol", ProtocolCodes, add); CheckCode(fn, a, 4, new[] { 0, 1, 2, 3, 100 }, "byte/word order", OrderCodes, add); }
+                else if (Is(fn, "WriteDiscrete") || Is(fn, "ReadDiscrete")) CheckDiscrete(fn, a, CameraFamily(cameraModel), add);
+            }
+            return issues;
+        }
+
+        private static bool Is(string fn, string name) { return string.Equals(fn, name, StringComparison.OrdinalIgnoreCase); }
+
+        private static bool NumArg(List<string> a, int i, out double v)
+        {
+            v = 0;
+            return i < a.Count && double.TryParse(a[i], NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+        }
+
+        private static string StrArg(List<string> a, int i)
+        {
+            if (i >= a.Count) return null;
+            var s = a[i];
+            return s.Length >= 2 && s[0] == '"' && s[s.Length - 1] == '"' ? s.Substring(1, s.Length - 2).Replace("\"\"", "\"") : null;
+        }
+
+        private static string N(double v) { return v.ToString(CultureInfo.InvariantCulture); }
+
+        private static void CheckBuffer(string fn, string format, List<string> values, int budget, string area, Action<string, string> add)
+        {
+            if (string.IsNullOrEmpty(format)) return;   // a cell reference, or not configured yet ("")
+            var types = format.Split(':');
+            int bytes = 0;
+            bool offsets = false;
+            foreach (var t in types)
+            {
+                var m = BufferTypeRx.Match(t.Trim());
+                if (!m.Success)
+                {
+                    add("warning", fn + " format type '" + t.Trim() + "' is not one of b, i, u, il, ul, uq, d, f, sN or ~sN (N = bytes)");
+                    return;
+                }
+                if (m.Groups[1].Success) offsets = true;
+                var ty = m.Groups[2].Value.ToLowerInvariant();
+                bytes += m.Groups[3].Success ? int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture)
+                       : ty == "il" || ty == "ul" ? 2 : ty == "d" || ty == "f" ? 4 : ty == "uq" ? 8 : 1;
+            }
+            if (format.Length > 256)
+                add("warning", fn + " format is " + format.Length + " characters; the function takes at most 256 (split it over two buffers with the offset form, e.g. \"0il:2il\")");
+            if (values != null)
+            {
+                int n = values.Sum(v => ValueCount(v));
+                if (n != types.Length)
+                    add("warning", fn + " format lists " + types.Length + " type(s) for " + n + " value(s): give one type per value, in order");
+            }
+            if (!offsets && bytes > budget)
+                add("warning", fn + " format is " + bytes + " bytes, more than " + area + " (other protocols have other sizes): split the data or check the PLC side");
+        }
+
+        /// <summary>Values one argument passes: a range such as B5:B8 is one per cell.</summary>
+        private static int ValueCount(string arg)
+        {
+            if (!Regex.IsMatch(arg, @"^\$?[A-Za-z]{1,2}\$?[0-9]{1,3}\s*:\s*\$?[A-Za-z]{1,2}\$?[0-9]{1,3}$")) return 1;
+            try { return CellAddr.Expand(arg.Replace("$", "").Replace(" ", "")).Count; }
+            catch (ArgumentException) { return 1; }
+        }
+
+        private static void CheckCode(string fn, List<string> a, int i, int[] allowed, string what, string codes, Action<string, string> add)
+        {
+            double v;
+            if (NumArg(a, i, out v) && (v != Math.Floor(v) || !allowed.Contains((int)v)))
+                add("warning", fn + " " + what + " " + N(v) + " is not one of " + codes);
+        }
+
+        private static void CheckDiscrete(string fn, List<string> a, string family, Action<string, string> add)
+        {
+            bool write = Is(fn, "WriteDiscrete");
+            double s, n, v;
+            bool hasS = NumArg(a, 1, out s), hasN = NumArg(a, 2, out n);
+            if (hasS && s < 0) { add("error", fn + " start bit " + N(s) + " is negative"); return; }
+            if (hasN && n < 1) { add("error", fn + " number of bits is " + N(n) + "; it must be at least 1"); return; }
+            if (write && hasS && hasN && s + n > 16) { add("error", fn + " writes bits " + N(s) + "-" + N(s + n - 1) + ", beyond line 15 (no In-Sight camera has more than 16 outputs)"); return; }
+            if (write && hasN && n <= 30 && NumArg(a, 3, out v) && (v < 0 || v > Math.Pow(2, n) - 1))
+                add("warning", fn + " value " + N(v) + " does not fit in " + N(n) + " bit(s) (0-" + N(Math.Pow(2, n) - 1) + ")");
+            if (family == null || !hasS) return;
+            var cam = " for an In-Sight " + family;
+            const string check = "; check the camera's I/O lines";
+            if (write)
+            {
+                int hi;
+                if (!OutputLines.TryGetValue(family, out hi)) return;
+                if (s > hi) add("warning", fn + " start bit " + N(s) + " is beyond output lines 0-" + hi + ", which the In-Sight help gives" + cam + check);
+                else if (hasN && s + n - 1 > hi) add("warning", fn + " writes bits " + N(s) + "-" + N(s + n - 1) + ", but the In-Sight help gives output lines 0-" + hi + cam + " (fewer when lines are set as inputs)" + check);
+            }
+            else
+            {
+                int[] r;
+                if (!InputLines.TryGetValue(family, out r)) return;
+                if (s < r[0] || s > r[1]) add("warning", fn + " start bit " + N(s) + " is outside input lines " + r[0] + "-" + r[1] + ", which the In-Sight help gives" + cam + check);
+                else if (hasN && s + n - 1 > r[1]) add("warning", fn + " reads bits " + N(s) + "-" + N(s + n - 1) + ", but the In-Sight help gives input lines " + r[0] + "-" + r[1] + cam + check);
+            }
+        }
+
         /// <summary>Name checks for the cells a build wrote (existing jobs may hold tool-generated names, which are left alone).</summary>
         public static List<Issue> ValidateNames(Sheet sheet, IEnumerable<string> touched)
         {
@@ -357,10 +623,12 @@ namespace IsvsMcp
             return issues;
         }
 
-        /// <summary>Whole-sheet checks: syntax, references to empty cells, self/circular references,
-        /// unknown functions and argument counts (against the In-Sight help signature and the user's own jobs).</summary>
+        /// <summary>Whole-sheet checks: syntax, references to empty cells, self/circular references, unknown functions,
+        /// argument counts (against the In-Sight help and the user's own jobs) and communications settings
+        /// (CommsIssues; discrete lines are checked per camera family when cameraModel, e.g. "IS3812M", is given).</summary>
         public static List<Issue> ValidateSheet(Sheet sheet, Func<string, bool> isKnownFunction,
-            Func<string, int[]> observedArity, IEnumerable<string> onlyCells = null, Func<string, Signature> documented = null)
+            Func<string, int[]> observedArity, IEnumerable<string> onlyCells = null, Func<string, Signature> documented = null,
+            string cameraModel = null)
         {
             var issues = new List<Issue>();
             var cells = sheet.Cells.ToList();
@@ -390,23 +658,38 @@ namespace IsvsMcp
 
                 foreach (var issue in PasteCompatibility(cell.Expression))
                     issues.Add(new Issue { Severity = issue.Key, Cell = cell.Address, Message = issue.Value });
+                issues.AddRange(CommsIssues(cell.Address, cell.Expression, cameraModel));
 
                 foreach (var call in Calls(cell.Expression))
                 {
                     if (isKnownFunction != null && !isKnownFunction(call.Name))
                         issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = "Function '" + call.Name + "' not found in the In-Sight help index or any scanned job (check spelling)" });
                     var ar = observedArity == null ? null : observedArity(call.Name);
+                    bool seenInJobs = ar != null && call.ArgCount >= ar[0] && call.ArgCount <= ar[1];
+                    int[] known;
+                    if (ToolArity.TryGetValue(call.Name, out known))
+                    {
+                        string note;
+                        if (!ArityNotes.TryGetValue(call.Name, out note)) note = ToolArityNote;
+                        if (!seenInJobs && (call.ArgCount < known[0] || call.ArgCount > known[1]))
+                            issues.Add(new Issue { Severity = call.ArgCount > known[1] ? "error" : "warning", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
+                                "{0}() called with {1} argument(s); In-Sight 26.2 takes {2}{3} (help Inputs table: {4})",
+                                call.Name, call.ArgCount, known[0], known[1] != known[0] ? "-" + known[1] : "", note) });
+                        continue;
+                    }
                     var sig = documented == null ? null : documented(call.Name);
-                    if (sig != null && Regex.IsMatch(sig.Text, "Fixture|Region|Structure|Pattern|Model|Calib", RegexOptions.IgnoreCase)) sig = null;
                     if (sig != null)
                     {
-                        bool seenInJobs = ar != null && call.ArgCount >= ar[0] && call.ArgCount <= ar[1];
+                        var how = sig.Note != null ? " (" + sig.Note + ")" : "";
+                        // a getter name is documented for several result types with different arguments
+                        bool overloaded = call.Name.StartsWith("Get", StringComparison.OrdinalIgnoreCase);
                         if (sig.Max >= 0 && call.ArgCount > sig.Max && !seenInJobs)
-                            issues.Add(new Issue { Severity = "error", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
-                                "{0}() called with {1} argument(s) but the In-Sight help syntax takes at most {2}: {3}", call.Name, call.ArgCount, sig.Max, sig.Text) });
+                            issues.Add(new Issue { Severity = overloaded ? "warning" : "error", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
+                                "{0}() called with {1} argument(s) but the In-Sight help syntax takes at most {2}: {3}{4}{5}", call.Name, call.ArgCount, sig.Max, sig.Text, how,
+                                overloaded ? " - check the help for this result type, getters differ" : "") });
                         else if (call.ArgCount < sig.Required && !seenInJobs)
                             issues.Add(new Issue { Severity = "warning", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
-                                "{0}() called with {1} argument(s); the In-Sight help syntax lists {2} required: {3}", call.Name, call.ArgCount, sig.Required, sig.Text) });
+                                "{0}() called with {1} argument(s); the In-Sight help syntax lists {2} required: {3}{4}", call.Name, call.ArgCount, sig.Required, sig.Text, how) });
                         continue;
                     }
                     if (ar != null && (call.ArgCount < ar[0] || call.ArgCount > ar[1]))

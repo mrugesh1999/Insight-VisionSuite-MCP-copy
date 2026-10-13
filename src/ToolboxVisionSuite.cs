@@ -55,7 +55,9 @@ namespace IsvsMcp
                     "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true."),
                     "image", S.Str("Image file to load (Vision Suite Open Image) before pasting - the image a pattern is trained on. Preferred over 'frame'."),
                     "frame", S.Str("Filmstrip frame to show before pasting, e.g. '0012' (less reliable than 'image')."),
-                    "verify", S.FreeObject("Checks on the loaded image before saving (nothing is saved if one fails): {max_errors:0 (cells allowed to show #ERR), " +
+                    "verify", S.FreeObject("Checks on the loaded image before saving (nothing is saved if one fails): {max_errors:0 (cells allowed to show #ERR; " +
+                                           "communications cells with no PLC/FTP/TCP partner on the PC, e.g. WriteResultsBuffer, WriteDiscrete, TCPClient, WriteImage to FTP, " +
+                                           "and cells fed by them are reported separately and not counted), " +
                                            "trained_cell:'D22' (must be 1), expect:{'Result_PartsFound':[10,200], 'Model_Trained':1}}. Ring-shaped parts can also be compared with " +
                                            "locally detected rings: {x_cells:'D29:D208', y_cells:'E29:E208', ring_radius:87, region:[l,t,r,b], band:280, max_offset:20, min_precision:0.9, min_recall:0.8}."),
                     "range", S.Str("Paste block, e.g. 'B0:X385'. Every cell in it is replaced: listed cells are written, the rest cleared. Default: bounding box of 'cells'. Must not include A0."),
@@ -686,7 +688,8 @@ namespace IsvsMcp
             }
             var stray = savedSheet.Cells.Where(c => CellAddr.InRange(c.Address, range) && c.Expression.Length > 0 && finalCells.All(b => b.Address != c.Address)).Select(c => c.Address).ToList();
             if (stray.Count > 0) problems.Add("not cleared: " + string.Join(", ", stray.Take(20).ToArray()));
-            var cachedErrors = savedSheet.Cells.Where(c => c.IsError).ToList();
+            var expectedErrors = Formula.ExpectedErrors(savedSheet);
+            var cachedErrors = savedSheet.Cells.Where(c => c.IsError && !expectedErrors.Contains(c.Address)).ToList();
             sb.AppendLine();
             sb.AppendLine("Verification of the saved file: signature " + (saved.HasSignature ? "present (written by Vision Suite)" : "MISSING") +
                           "; " + ok + "/" + finalCells.Count + " cells match the design" + (problems.Count > 0 ? "; PROBLEMS: " + string.Join("; ", problems.Take(20).ToArray()) : "") + ".");
@@ -696,7 +699,10 @@ namespace IsvsMcp
                 foreach (var g in cachedErrors.GroupBy(c => c.ErrorMessage ?? "error").Take(8))
                     sb.AppendLine("  " + g.Key + ": " + string.Join(", ", g.Select(c => c.Address).Take(15).ToArray()) + (g.Count() > 15 ? " …" : ""));
             }
-            else sb.AppendLine("No cell shows #ERR on the image Vision Suite had loaded.");
+            else sb.AppendLine("No " + (expectedErrors.Count > 0 ? "other " : "") + "cell shows #ERR on the image Vision Suite had loaded.");
+            if (expectedErrors.Count > 0)
+                sb.AppendLine("#ERR expected without a PLC/FTP/TCP partner on the PC (" + expectedErrors.Count + ": communications, Online-only and cells fed by them; " +
+                              "check them on the camera): " + ErrorGroups(savedSheet.Cells.Where(c => expectedErrors.Contains(c.Address))));
             var kpis = NamedResults(savedSheet);
             if (kpis.Length > 0) sb.AppendLine("Named results on that image: " + kpis);
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
@@ -706,7 +712,7 @@ namespace IsvsMcp
             // the design and the job package travel with the job; quick start now points at it
             try { if (!problems.Any()) { Cfg.DefaultJob = output; Cfg.Save(); } } catch (Exception) { }
             Session.Note(problems.Any() ? "error" : "built", (problems.Any() ? "Built with problems: " : "Built ") + Path.GetFileName(output) + " (" + ok + " cells" +
-                         (cachedErrors.Count > 0 ? ", " + cachedErrors.Count + " #ERR" : "") + ")");
+                         (cachedErrors.Count > 0 ? ", " + cachedErrors.Count + " #ERR" : "") + (expectedErrors.Count > 0 ? ", " + expectedErrors.Count + " comms #ERR expected on the PC" : "") + ")");
             // the verification copy has done its job
             try { var chk = Path.Combine(Path.GetDirectoryName(output), "Claude-Runs", Path.GetFileNameWithoutExtension(output) + "__check.jobx"); if (!problems.Any() && File.Exists(chk)) File.Delete(chk); } catch (Exception) { }
             // scratch and diagnostic copies in Claude-Runs get no design or package of their own
@@ -750,7 +756,11 @@ namespace IsvsMcp
             }
             if (v.Has("max_errors"))
             {
-                var errs = sh.Cells.Where(c => c.IsError).ToList();
+                // communications cells cannot reach a PLC/FTP/TCP partner (or run Online) on the PC: not counted
+                var comms = Formula.ExpectedErrors(sh);
+                if (comms.Count > 0) log("Not counted: " + comms.Count + " cell(s) with #ERR expected without a PLC/FTP/TCP partner on the PC - " +
+                                         ErrorGroups(sh.Cells.Where(c => comms.Contains(c.Address))));
+                var errs = sh.Cells.Where(c => c.IsError && !comms.Contains(c.Address)).ToList();
                 if (errs.Count > Json.AsInt(v["max_errors"]))
                     return errs.Count + " cell(s) show #ERR on " + Path.GetFileName(img) + " (allowed " + Json.AsInt(v["max_errors"]) + "): " +
                            string.Join(", ", errs.Take(12).Select(c => c.Address + (c.ErrorMessage != null ? " (" + c.ErrorMessage + ")" : "")).ToArray()) + ".";
@@ -805,6 +815,13 @@ namespace IsvsMcp
                     precision, v.Num("min_precision", 0.9), recall, v.Num("min_recall", 0.8), string.Join(" ", off));
             }
             return null;
+        }
+
+        /// <summary>#ERR cells grouped by message, e.g. "Discrete output functions cannot run offline.: Y67, Y68; Error.: B39".</summary>
+        private static string ErrorGroups(IEnumerable<Cell> cells)
+        {
+            return string.Join("; ", cells.OrderBy(c => c.Row).ThenBy(c => c.Col).GroupBy(c => c.ErrorMessage ?? "error").Take(8)
+                .Select(g => g.Key + ": " + string.Join(", ", g.Select(c => c.Address).Take(15).ToArray()) + (g.Count() > 15 ? " …" : "")).ToArray());
         }
 
         /// <summary>"Name=value" for every named, non-control cell — by convention Claude-built jobs name their

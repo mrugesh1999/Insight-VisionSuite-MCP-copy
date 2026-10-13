@@ -19,8 +19,8 @@ namespace IsvsMcp
             "SAFETY: never write, edit or sign a .jobx file: only Vision Suite saves jobs. Never upload or copy the customer's images anywhere: " +
             "contact_sheet, view_image and analyze_image read them on this PC. Keep backups: never pass backup_current=false unless the user said so. " +
             "Ask the user not to touch Vision Suite while a tool drives it.\n\n" +
-            "START: quick_start only for a fresh session or a new project. In its panel the user picks camera, project folder, job and images: do not " +
-            "ask in the chat; point to the panel in one sentence and end your turn. Then the panel becomes a live dashboard. Within the same project, " +
+            "START: call quick_start first in a fresh session or for a new project, never otherwise. In its panel the user picks camera, project folder, " +
+            "job and images: do not ask in the chat; point to the panel in one sentence and end your turn. It then becomes a live dashboard. Within the same project, " +
             "or without a panel, use workspace_setup (choose, ready, switch_emulator), never a new quick_start. When the user moves to a new project, " +
             "recommend Quick Start.\n\n" +
             "IN-SIGHT RULES (violations fail with 'WebException: NotFound'): only Cognex In-Sight functions, syntax from lookup_function; cell names " +

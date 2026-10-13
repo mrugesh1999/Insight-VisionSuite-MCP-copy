@@ -71,7 +71,11 @@ namespace IsvsMcp
             // Claude runs another copy (e.g. a build folder) and a newer one was installed since
             bool newer = !replaced && !isInstalled && running != null && installed != null && !running.SameAs(installed) && installed.Modified > running.Modified;
             bool restart = replaced || newer;
-            restartNote = restart ? RestartLine + " (this chat runs the copy from " + running.Local + ", the installed one is from " + installed.Local + ")." : null;
+            restartNote = !restart ? null : replaced
+                ? RestartLine + " (this chat runs the copy from " + running.Local + ", the installed one is from " + installed.Local + ")."
+                // another copy: a restart only helps when Claude is set up to start the installed one
+                : RestartLine + " (this chat runs " + running.Path + " from " + running.Local + ", the installed " + installed.Path + " is from " +
+                  installed.Local + "). If this stays after the restart, Claude starts the other copy: run \"" + installed.Path + "\" --install.";
             var r = new JsonObject();
             var rj = running == null ? new JsonObject() : running.ToJson();
             rj["version"] = ServerVersion;

@@ -581,6 +581,8 @@ namespace IsvsMcp
             {
                 bool fileDialog = d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, fileButton) != null && VisionSuiteUi.FindButton(d, "Cancel") != null;
                 if (!fileDialog) return d;
+                // Windows' "... already exists. Do you want to replace it?" shows inside the file dialog
+                if (VisionSuiteUi.FindButton(d, "Yes") != null) return d;
             }
             return null;
         }

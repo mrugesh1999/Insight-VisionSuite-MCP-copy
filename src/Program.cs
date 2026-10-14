@@ -499,6 +499,118 @@ namespace IsvsMcp
                             }
                         break;
                     }
+                case "clickcell":
+                    {
+                        // one click on a grid cell sent as mouse messages (a CheckBox control cell toggles): --vs clickcell I7
+                        var main = VisionSuiteUi.MainWindow();
+                        var display = VisionSuiteUi.Display(main);
+                        var cell = VisionSuiteUi.Cell(display, args[2]);
+                        object vp;
+                        Func<string> val = () => VisionSuiteUi.Cell(display, args[2]).TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vp) ? ((System.Windows.Automation.ValuePattern)vp).Current.Value : "?";
+                        Console.WriteLine("before: " + val());
+                        VisionSuiteUi.ClickByMessage(display, cell.Current.BoundingRectangle, false);
+                        System.Threading.Thread.Sleep(900);
+                        Console.WriteLine("after: " + val());
+                        break;
+                    }
+                case "setcell":
+                    {
+                        // sets a grid cell's value through UI Automation (a control cell: number box, checkbox): --vs setcell I7 1
+                        var main = VisionSuiteUi.MainWindow();
+                        var cell = VisionSuiteUi.Cell(VisionSuiteUi.Display(main), args[2]);
+                        object vp;
+                        if (!cell.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out vp)) { Console.WriteLine("no value pattern"); break; }
+                        var v = (System.Windows.Automation.ValuePattern)vp;
+                        Console.WriteLine("before: '" + v.Current.Value + "' read-only " + v.Current.IsReadOnly);
+                        try { v.SetValue(args[3]); } catch (Exception ex) { Console.WriteLine("SetValue failed: " + ex.GetType().Name + " " + ex.Message); }
+                        System.Threading.Thread.Sleep(700);
+                        Console.WriteLine("after: '" + VisionSuiteUi.Cell(VisionSuiteUi.Display(main), args[2]).Current.HelpText + "' value '" +
+                                          ((System.Windows.Automation.ValuePattern)VisionSuiteUi.Cell(VisionSuiteUi.Display(main), args[2]).GetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern)).Current.Value + "'");
+                        break;
+                    }
+                case "cell":
+                    {
+                        // read-only: what a grid cell exposes (patterns, text, where it is on the screen)
+                        var main = VisionSuiteUi.MainWindow();
+                        var cell = VisionSuiteUi.Cell(VisionSuiteUi.Display(main), args[2]);
+                        foreach (var line in VisionSuiteUi.DumpRich(cell, 0)) Console.WriteLine(line);
+                        Console.WriteLine("help: " + cell.Current.HelpText + "  rect: " + cell.Current.BoundingRectangle);
+                        break;
+                    }
+                case "sheet":
+                    {
+                        // opens a cell's property sheet (double-click) unless one is open, picks a tab, prints its controls
+                        // and leaves it open: --vs sheet D18 [Train] [depth]
+                        var main = VisionSuiteUi.MainWindow();
+                        var w = VisionSuiteUi.OpenPropertySheet(main, args[2]);
+                        if (args.Length > 3 && args[3] != "-")
+                        {
+                            var tab = w.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.AndCondition(
+                                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.TabItem),
+                                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, args[3])));
+                            object tp;
+                            if (tab != null && tab.TryGetCurrentPattern(System.Windows.Automation.SelectionItemPattern.Pattern, out tp)) { ((System.Windows.Automation.SelectionItemPattern)tp).Select(); System.Threading.Thread.Sleep(600); }
+                            else Console.WriteLine("(no tab '" + args[3] + "')");
+                        }
+                        foreach (var line in VisionSuiteUi.DumpRich(w, args.Length > 4 ? int.Parse(args[4]) : 14)) Console.WriteLine(line);
+                        break;
+                    }
+                case "dlgset":
+                case "dlgpress":
+                    {
+                        // sets the value of / presses a control (automation id) in any open Vision Suite window
+                        System.Windows.Automation.AutomationElement target = null;
+                        foreach (var d in VisionSuiteUi.Dialogs())
+                        {
+                            target = d.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.AutomationIdProperty, args[2]));
+                            if (target != null) break;
+                        }
+                        if (target == null) { Console.WriteLine("not found: " + args[2]); break; }
+                        object pp;
+                        if (cmd == "dlgset")
+                        {
+                            if (!target.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out pp)) { Console.WriteLine("no value pattern"); break; }
+                            ((System.Windows.Automation.ValuePattern)pp).SetValue(args[3]);
+                            System.Threading.Thread.Sleep(300);
+                            Console.WriteLine("set " + args[2] + " = '" + ((System.Windows.Automation.ValuePattern)pp).Current.Value + "'");
+                        }
+                        else
+                        {
+                            if (!target.Current.IsEnabled) { Console.WriteLine("disabled: " + args[2]); break; }
+                            if (!target.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out pp)) { Console.WriteLine("no invoke pattern"); break; }
+                            ((System.Windows.Automation.InvokePattern)pp).Invoke();
+                            System.Threading.Thread.Sleep(800);
+                            Console.WriteLine("pressed " + args[2]);
+                        }
+                        break;
+                    }
+                case "sheetpress":
+                    {
+                        // presses a control of the open property sheet (automation id or name), then prints the sheet and any new
+                        // window: --vs sheetpress ClassifyControl_AddClass [depth]
+                        var w = VisionSuiteUi.OpenPropertySheetWindow();
+                        if (w == null) { Console.WriteLine("no property sheet is open"); break; }
+                        var before = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
+                        var target = w.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.AutomationIdProperty, args[2])) ??
+                                     w.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, args[2]));
+                        if (target == null) { Console.WriteLine("not found: " + args[2]); break; }
+                        object pp;
+                        if (target.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out pp)) ((System.Windows.Automation.InvokePattern)pp).Invoke();
+                        else if (target.TryGetCurrentPattern(System.Windows.Automation.SelectionItemPattern.Pattern, out pp)) ((System.Windows.Automation.SelectionItemPattern)pp).Select();
+                        else if (target.TryGetCurrentPattern(System.Windows.Automation.TogglePattern.Pattern, out pp)) ((System.Windows.Automation.TogglePattern)pp).Toggle();
+                        else if (target.TryGetCurrentPattern(System.Windows.Automation.ExpandCollapsePattern.Pattern, out pp)) ((System.Windows.Automation.ExpandCollapsePattern)pp).Expand();
+                        else { Console.WriteLine("cannot press " + args[2]); break; }
+                        System.Threading.Thread.Sleep(1200);
+                        int depth = args.Length > 3 ? int.Parse(args[3]) : 22;
+                        foreach (var d in VisionSuiteUi.Dialogs().Where(d => !before.Contains(d.Current.NativeWindowHandle)))
+                        {
+                            Console.WriteLine("=== new window: " + d.Current.Name);
+                            foreach (var line in VisionSuiteUi.DumpRich(d, depth)) Console.WriteLine(line);
+                        }
+                        Console.WriteLine("=== property sheet");
+                        foreach (var line in VisionSuiteUi.DumpRich(w, depth)) Console.WriteLine(line);
+                        break;
+                    }
                 case "filmstrip":
                     {
                         // presses Record/Playback buttons (First, Previous, Next, Last) and reports when the display first

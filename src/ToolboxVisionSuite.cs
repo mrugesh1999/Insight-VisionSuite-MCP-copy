@@ -71,6 +71,8 @@ namespace IsvsMcp
                         "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
+                    "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
+                                   "save once at the end (an edit with save_as and no cells only saves). Every save runs the job again and moves the filmstrip to its first frame. Default true."),
                     "backup_current", S.Bool("Save the job that is open in Vision Suite to <save_as folder>/Claude-Backups first (default true). Only set false if the user said the open job can be discarded."),
                     "allow_errors", S.Bool("Continue even if static validation finds errors (default false)."),
                     "dry_run", S.Bool("Validate and show the plan without touching Vision Suite (default false)."))),
@@ -728,13 +730,21 @@ namespace IsvsMcp
             if (sameCells) return "same";
             var name = Path.GetFileNameWithoutExtension(jobFile);
             var openName = (title ?? "").Split('@')[0].Trim().TrimEnd('*').Trim().Trim('[', ']');
-            // "Cap__check" / "Cap__run" (the connector's copies, left by a stopped run) are still the job Cap;
+            // "Cap__check" / "Cap__run" / "Cap__run2" (the connector's copies, left by a stopped run) are still the job Cap;
             // "[Unsaved Job]", an opened backup ("Cap_backup_...") or another job ("Cap__v2") is not the job file
             bool sameJob = openName.Length > 0 && (string.Equals(openName, name, StringComparison.OrdinalIgnoreCase) ||
                                                    string.Equals(openName, name + "__check", StringComparison.OrdinalIgnoreCase) ||
-                                                   string.Equals(openName, name + "__run", StringComparison.OrdinalIgnoreCase));
+                                                   string.Equals(openName, name + "__run", StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(openName, name + "__run2", StringComparison.OrdinalIgnoreCase));
             if (!sameJob) return "other";
             return Setup.IsInside(jobFile, jobFolder) || Setup.IsInside(jobFile, project) ? "save" : "stop";
+        }
+
+        /// <summary>The copy image <paramref name="n"/> (1-based) of a run is saved to: Job__run for odd images, Job__run2
+        /// for even ones, so a Save As never targets the job that is open (the previous image's copy).</summary>
+        internal static string RunCopy(string jobFile, string runDir, int n)
+        {
+            return Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + (n % 2 == 1 ? "__run" : "__run2") + ".jobx");
         }
 
         private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, string shotMode, int maxSize,
@@ -757,7 +767,9 @@ namespace IsvsMcp
                 var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
-                var copy = Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx");
+                // after a Save As the open job IS that copy, and Vision Suite never rewrites the open job's own file on a
+                // second Save As: the copies alternate, so every image is saved to a file that is not open
+                var copy = RunCopy(jobFile, runDir, idx);
                 // without the old copy Windows does not ask "already exists, replace?" (about 13 s per image)
                 try { if (File.Exists(copy)) File.Delete(copy); } catch (Exception) { }
                 VisionSuiteImport.SaveJobAs(main, copy, true, s2 => { });
@@ -788,7 +800,8 @@ namespace IsvsMcp
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
             }
-            try { File.Delete(Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + "__run.jobx")); } catch (Exception) { }
+            foreach (var copy in new[] { RunCopy(jobFile, runDir, 1), RunCopy(jobFile, runDir, 2) })
+                try { File.Delete(copy); } catch (Exception) { }
             // Leave Vision Suite on the user's own job file, not on the result copy.
             say("Re-opening " + Path.GetFileName(jobFile));
             VisionSuiteImport.OpenJob(main, jobFile, true, s2 => { });
@@ -881,10 +894,13 @@ namespace IsvsMcp
                 if (!baseJob.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) throw new ToolException("base_job must be a .jobx file.");
             }
             var cells = args.Arr("cells");
+            bool noSave = patchOpen && args.Has("save") && !args.Bool("save");
+            if (patchOpen && (cells == null || cells.Count == 0) && !noSave && args.Has("save_as"))
+                return SaveOpenJob(args);   // nothing to paste: only save the open job
             if (cells == null || cells.Count == 0) throw new ToolException("cells is required.");
 
-            // Output path
-            var outArg = args.Str("save_as") ?? "";
+            // Output path (an edit that is not saved still validates against the job file)
+            var outArg = args.Str("save_as") ?? (noSave ? baseJob : "");
             if (!outArg.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) outArg += ".jobx";
             bool bare = outArg.IndexOfAny(new[] { '\\', '/' }) < 0 && !Path.IsPathRooted(outArg);
             // a new job from scratch with a bare name goes into its own folder in the project chosen in Quick Start:
@@ -903,7 +919,7 @@ namespace IsvsMcp
             if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
             if (baseJob != null && !patchOpen && string.Equals(output, baseJob, StringComparison.OrdinalIgnoreCase)) throw new ToolException("save_as must differ from base_job.");
             bool overwrite = args.Bool("overwrite");
-            if (File.Exists(output) && !overwrite) throw new ToolException("Already exists: " + Cfg.Display(output) + " (choose another name or pass overwrite=true).");
+            if (File.Exists(output) && !overwrite && !noSave) throw new ToolException("Already exists: " + Cfg.Display(output) + " (choose another name or pass overwrite=true).");
 
             // Paste range
             var addrs = new List<int[]>();
@@ -985,7 +1001,7 @@ namespace IsvsMcp
                           (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
             sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytes / 1000) + " KB each (" +
                           (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total).");
-            sb.AppendLine("Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
+            sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
             if (errors.Count > 0 && !args.Bool("allow_errors"))
@@ -1009,7 +1025,7 @@ namespace IsvsMcp
                 BaseJob = patchOpen ? null : baseJob,
                 StartBlank = blank,
                 Frame = args.Str("frame"),
-                SaveAs = output,
+                SaveAs = noSave ? null : output,
                 Overwrite = overwrite,
                 FirstCell = block.Where(c => c.Expression.Length > 0).OrderBy(c => c.Row).ThenBy(c => c.Col).Select(c => c.Address).FirstOrDefault(),
                 EditorDir = editorDir,
@@ -1047,6 +1063,24 @@ namespace IsvsMcp
             });
         }
 
+        /// <summary>Saves the job open in Vision Suite (File > Save Job As) without pasting anything: the one save at the end of
+        /// a series of unsaved edits.</summary>
+        private ToolResult SaveOpenJob(JsonObject args)
+        {
+            var output = Path.GetFullPath(Cfg.Resolve(args.Str("save_as"), false));
+            if (!output.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) output += ".jobx";
+            if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
+            if (File.Exists(output) && !args.Bool("overwrite")) throw new ToolException("Already exists: " + Cfg.Display(output) + " (pass overwrite=true to save over it).");
+            return Tasks.Run("import_to_vision_suite", say =>
+            {
+                var main = VisionSuiteUi.MainWindow();
+                if (!string.Equals(VisionSuiteUi.Status().Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Put Vision Suite Offline first.");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                VisionSuiteImport.SaveJobAs(main, output, true, say);
+                return new ToolResult().Text("Saved the open job (" + VisionSuiteImport.CurrentJobTitle(main) + ") to " + Cfg.Display(output) + " in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s. Nothing was pasted.");
+            });
+        }
+
         private ToolResult RunImport(VisionSuiteImport.Plan plan, StringBuilder sb, string output, string sheetName, Sheet sheet, string range,
             List<string> extraAddrs, List<JsonObject> thenSteps, bool patchOpen, JsonObject designArgs, string baseJob)
         {
@@ -1058,6 +1092,7 @@ namespace IsvsMcp
                 return ToolResult.Error(sb.AppendLine("STOPPED: " + ex.Message).ToString().TrimEnd());
             }
             sb.AppendLine().AppendLine("Steps:").Append(log);
+            if (plan.SaveAs == null) return new ToolResult().Text(sb.AppendLine("Not saved: the change is in Vision Suite only. Save once at the end of the work.").ToString().TrimEnd());
 
             // Verify the file Vision Suite wrote
             var saved = JobArchive.Load(output);

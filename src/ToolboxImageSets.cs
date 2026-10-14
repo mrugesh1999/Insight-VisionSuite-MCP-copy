@@ -67,8 +67,8 @@ namespace IsvsMcp
                 Description = "Loads images into Vision Suite's Record/Playback filmstrip with its open-folder button, so the user (or vision_suite_run_images " +
                               "frames=...) can play them back: images 'train', 'test', 'all' or a folder. A set is presented as a folder of hard links (no copies). " +
                               "Tell the user not to touch Vision Suite meanwhile.",
-                InputSchema = S.Object(S.Props("images", S.Str("'train', 'test', 'all' or a folder.")), "images"),
-                Handler = a => ImageSetsTool(Json.Obj("action", "filmstrip", "images", a.Str("images")))
+                InputSchema = S.Object(S.Props("images", S.Str("'train', 'test', 'all', a folder, or a list of image files (e.g. one class of a labelled set).")), "images"),
+                Handler = a => ImageSetsTool(Json.Obj("action", "filmstrip", "images", a["images"]))
             });
             server.Tools.Add(new ToolDef
             {
@@ -172,13 +172,16 @@ namespace IsvsMcp
                     }
                 case "filmstrip":
                     {
-                        var which = args.Str("images") ?? "test";
-                        var files = ResolveImageList(new[] { which });
+                        // one name (a set or a folder) or a list of image files
+                        var list = args["images"] as List<object>;
+                        var specs = list != null ? list.Select(Json.AsString).ToList() : new List<string> { args.Str("images") ?? "test" };
+                        var which = list != null ? (list.Count == 1 ? Path.GetFileName(specs[0]) : list.Count + " images") : specs[0];
+                        var files = ResolveImageList(specs);
                         if (files.Count == 0) throw new ToolException("No images for '" + which + "'.");
                         var job = VisionSuiteImport.CurrentJobTitle(VisionSuiteUi.MainWindow()) ?? "job";
                         return Tasks.Run("vision_suite_filmstrip", say =>
                         {
-                            var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(Path.GetFileName(which)), files);
+                            var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(list != null ? "selection" : Path.GetFileName(which)), files);
                             var frames = VisionSuiteImport.LoadFilmstripFolder(VisionSuiteUi.MainWindow(), folder, say);
                             return new ToolResult().Text("Loaded " + files.Count + " image(s) (" + which + ") into the Record/Playback filmstrip: " + frames.Count + " frame(s). " +
                                                          "The user can press Play (or Loop) in Record/Playback; vision_suite_run_images frames=[...] runs them one by one.");

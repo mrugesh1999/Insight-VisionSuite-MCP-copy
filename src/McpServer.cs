@@ -166,10 +166,47 @@ namespace IsvsMcp
             s.Send(Json.Obj("jsonrpc", "2.0", "method", "notifications/progress", "params", p));
         }
 
+        // the request the worker is handling, and the signal a notifications/cancelled for it sets
+        private volatile string _handlingId;
+        private readonly System.Threading.ManualResetEvent _cancel = new System.Threading.ManualResetEvent(false);
+
+        /// <summary>Set when the client cancelled the tool call being handled (e.g. its own timeout ran out): a wait for
+        /// a long task returns at once, so the calls queued behind it are not held up.</summary>
+        public static System.Threading.WaitHandle Cancelled { get { var s = _current; return s == null ? null : s._cancel; } }
+
+        /// <summary>
+        /// Reads requests on this thread and handles them in order on one worker thread. A ping is answered here at once,
+        /// even while a tool call waits for Vision Suite: a host that pings a busy server and gets no answer restarts it,
+        /// which lost the running task (a run with a long wait_for_task). A notifications/cancelled for the call being
+        /// handled ends its wait.
+        /// </summary>
         public void Run()
         {
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             _out = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            var queue = new System.Collections.Concurrent.BlockingCollection<object>();
+            var worker = new System.Threading.Thread(() =>
+            {
+                foreach (var msg in queue.GetConsumingEnumerable())
+                {
+                    var batch = msg as List<object>;
+                    if (batch != null)
+                    {
+                        var responses = batch.Select(m => Handle(m as JsonObject)).Where(r => r != null).Cast<object>().ToList();
+                        if (responses.Count > 0) Send(responses);
+                        continue;
+                    }
+                    var req = msg as JsonObject;
+                    _handlingId = req != null && req.Has("id") ? Json.Write(req["id"]) : null;
+                    _cancel.Reset();
+                    var resp = Handle(req);
+                    _handlingId = null;
+                    if (resp != null) Send(resp);
+                }
+            });
+            worker.IsBackground = true;
+            worker.Name = "mcp-requests";
+            worker.Start();
             string line;
             while ((line = stdin.ReadLine()) != null)
             {
@@ -181,16 +218,29 @@ namespace IsvsMcp
                     Send(Json.Obj("jsonrpc", "2.0", "id", null, "error", Json.Obj("code", -32700, "message", "Parse error: " + ex.Message)));
                     continue;
                 }
-                var batch = msg as List<object>;
-                if (batch != null)
+                var one = msg as JsonObject;
+                var method = one == null ? null : one.Str("method");
+                if (method == "ping" && one.Has("id"))
                 {
-                    var responses = batch.Select(m => Handle(m as JsonObject)).Where(r => r != null).Cast<object>().ToList();
-                    if (responses.Count > 0) Send(responses);
+                    if (_handlingId != null) Log.Write("ping answered while a tool call runs");
+                    Send(Json.Obj("jsonrpc", "2.0", "id", one["id"], "result", new JsonObject()));
                     continue;
                 }
-                var resp = Handle(msg as JsonObject);
-                if (resp != null) Send(resp);
+                if (method == "notifications/cancelled")
+                {
+                    var p = one.Obj("params");
+                    var rid = p == null ? null : p["requestId"];
+                    if (rid != null && _handlingId != null && Json.Write(rid) == _handlingId)
+                    {
+                        Log.Write("the client cancelled request " + _handlingId + (p.Str("reason") != null ? " (" + p.Str("reason") + ")" : ""));
+                        _cancel.Set();
+                    }
+                    continue;
+                }
+                queue.Add(msg);
             }
+            queue.CompleteAdding();
+            worker.Join(5000);
         }
 
         private void Send(object payload)

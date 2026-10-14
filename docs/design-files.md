@@ -165,6 +165,11 @@ Settings added for you:
   It moves the result text so it stays at the top-left of the screen.
 - **Send the outputs** and the file server boxes, when the layout has an `outputs` block (see Outputs below).
 
+The PASS/FAIL text (24 pt) and the `details` line (12 pt) start at image pixels (40, 40) and (40, 270). When the parts
+fill the image (a closer working distance, a larger part), put them where no part is with **`banner.at`** and
+**`banner.details_at`**, e.g. `"at": [20, 0], "details_at": [260, 25]` for a free band along the top edge. Check the
+spot on every test image: text over a part hides what the operator needs to see.
+
 ### Results
 
 `name`, `label`, `formula`, `unit`, `decimals` and `big`. Each result is named `Result_<name>`.

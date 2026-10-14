@@ -120,14 +120,24 @@ ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
   .data { min-width: 560px; }
 }
 @page { size: 13.333in 7.5in; margin: 0; }
+/* Every printed page is exactly one 16:9 page. Long tables are split into "(continued)" pages by the report itself;
+   anything still taller than its page is shrunk to fit (--fit, set by the report's script), never spilled onto a
+   mostly empty next page. The script measures with these rules switched on, so keep all page geometry in here. */
 @media print {
   .deck { background: #fff; }
-  .slide { max-width: none; width: 13.333in; min-height: 7.5in; margin: 0; padding: .55in .65in .9in; break-after: page; page-break-after: always; }
+  .slide { max-width: none; width: 13.333in; height: 7.5in; min-height: 0; overflow: hidden; margin: 0; padding: .55in .65in .9in; gap: 18px; break-after: page; page-break-after: always; }
+  .slide > :not(.band) { zoom: var(--fit, 1); }
   .slide > .band { height: .5in; padding: 0 .65in; }
   .cover { padding: 1in .8in 1.2in; }
   .table-scroll { overflow: visible; }
   .data { min-width: 0; }
+  .data td { padding: 6px 12px; }
   .data tr, figure, .finding, .metric { break-inside: avoid; }
   thead { display: table-header-group; }
   h2, h3 { break-after: avoid; }
+  .evidence { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 18px; }
+  .evidence img { height: 2.05in; object-fit: contain; }
+  ol.walk { display: block; columns: 2; column-gap: 40px; }
+  ol.walk > li { break-inside: avoid; margin-bottom: 10px; }
+  .sheetpic { width: auto; max-width: 100%; max-height: 5.1in; object-fit: contain; align-self: flex-start; }
 }

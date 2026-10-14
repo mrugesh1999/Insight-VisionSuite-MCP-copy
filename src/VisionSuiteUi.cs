@@ -235,6 +235,148 @@ namespace IsvsMcp
         }
 
         [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+        [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref POINT p);
+        [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT p, uint flags);
+        [DllImport("user32.dll", EntryPoint = "PostMessage")] private static extern bool PostMsg(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        /// <summary>
+        /// Double-clicks a point of a window by sending the window the mouse messages directly (WM_LBUTTONDBLCLK): the
+        /// mouse pointer does not move and nothing else on the screen can catch the click. Returns false when the element
+        /// has no window of its own on the screen.
+        /// </summary>
+        public static bool DoubleClickByMessage(AutomationElement host, System.Windows.Rect screenRect)
+        {
+            return ClickByMessage(host, screenRect, true);
+        }
+
+        /// <summary>A single click (or a double-click) sent to the window under a point as mouse messages: the pointer
+        /// does not move. A click on a CheckBox control cell ticks or unticks it, as a person's click does.</summary>
+        public static bool ClickByMessage(AutomationElement host, System.Windows.Rect screenRect, bool twice)
+        {
+            var root = new IntPtr(host.Current.NativeWindowHandle);
+            if (root == IntPtr.Zero || screenRect.IsEmpty) return false;
+            var at = new POINT { X = (int)(screenRect.Left + screenRect.Width / 2), Y = (int)(screenRect.Top + screenRect.Height / 2) };
+            // the deepest child window under that point (the grid itself), whatever lies on top of Vision Suite
+            var target = root;
+            for (int depth = 0; depth < 8; depth++)
+            {
+                var c = at;
+                ScreenToClient(target, ref c);
+                var child = ChildWindowFromPointEx(target, c, 0x0001 | 0x0004);   // skip invisible and transparent
+                if (child == IntPtr.Zero || child == target) break;
+                target = child;
+            }
+            var cp = at;
+            ScreenToClient(target, ref cp);
+            var lp = new IntPtr((cp.Y << 16) | (cp.X & 0xFFFF));
+            PostMsg(target, 0x0201, new IntPtr(1), lp);   // WM_LBUTTONDOWN
+            PostMsg(target, 0x0202, IntPtr.Zero, lp);     // WM_LBUTTONUP
+            if (twice)
+            {
+                PostMsg(target, 0x0203, new IntPtr(1), lp);   // WM_LBUTTONDBLCLK
+                PostMsg(target, 0x0202, IntPtr.Zero, lp);     // WM_LBUTTONUP
+            }
+            return true;
+        }
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+        /// <summary>
+        /// Double-clicks the middle of an element, as a person does, for the few Vision Suite actions that have no UI
+        /// Automation pattern (opening a cell's property sheet). The mouse pointer goes back where it was.
+        /// </summary>
+        public static void DoubleClick(AutomationElement e)
+        {
+            var r = e.Current.BoundingRectangle;
+            if (r.IsEmpty || r.Width < 2 || r.Height < 2) throw new ToolException("'" + e.Current.Name + "' is not on the screen, so it cannot be double-clicked.");
+            var at = new POINT { X = (int)(r.Left + r.Width / 2), Y = (int)(r.Top + r.Height / 2) };
+            // the click goes to whatever window is on top: only into Vision Suite itself
+            uint pid;
+            GetWindowThreadProcessId(WindowFromPoint(at), out pid);
+            string owner = "";
+            try { owner = Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { }
+            if (!owner.StartsWith("Cognex.Explorer", StringComparison.OrdinalIgnoreCase))
+                throw new ToolException("Another window (" + (owner.Length > 0 ? owner : "unknown") + ") covers '" + e.Current.Name + "' in Vision Suite, so it was not clicked. Bring Vision Suite to the front and try again.");
+            POINT old;
+            GetCursorPos(out old);
+            SetCursorPos(at.X, at.Y);
+            for (int k = 0; k < 2; k++) { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(70); }
+            Thread.Sleep(150);
+            SetCursorPos(old.X, old.Y);
+        }
+
+        /// <summary>The property sheet window of the job (title "... - Property Sheet - Function"), if one is open.</summary>
+        public static AutomationElement OpenPropertySheetWindow()
+        {
+            return Dialogs().FirstOrDefault(d => { try { return (d.Current.Name ?? "").IndexOf("Property Sheet", StringComparison.OrdinalIgnoreCase) >= 0; } catch (ElementNotAvailableException) { return false; } });
+        }
+
+        /// <summary>Opens the property sheet of a function cell by double-clicking it, as a person does.</summary>
+        public static AutomationElement OpenPropertySheet(AutomationElement main, string address)
+        {
+            var open = OpenPropertySheetWindow();
+            if (open != null) return open;
+            BringToFront(main);
+            var display = Display(main);
+            SelectCell(display, address);
+            var cell = Cell(display, address);
+            // the double-click goes to the grid as window messages: the mouse pointer never moves
+            if (!DoubleClickByMessage(display, cell.Current.BoundingRectangle))
+                throw new ToolException("Cell " + address + " is not on the screen, so its property sheet cannot be opened.");
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 10000)
+            {
+                var w = OpenPropertySheetWindow();
+                if (w != null) return w;
+                Thread.Sleep(200);
+            }
+            throw new ToolException("Double-clicking " + address + " did not open a property sheet (is it a function cell, and is it visible?).");
+        }
+
+        /// <summary>Like <see cref="Dump"/>, with each control's patterns and value, toggle or selection state.</summary>
+        public static IEnumerable<string> DumpRich(AutomationElement e, int maxDepth, int depth = 0)
+        {
+            if (depth > maxDepth) yield break;
+            string line;
+            try
+            {
+                var c = e.Current;
+                var pats = new List<string>();
+                string state = "";
+                foreach (var pt in e.GetSupportedPatterns())
+                {
+                    var pn = pt.ProgrammaticName.Replace("PatternIdentifiers.Pattern", "");
+                    pats.Add(pn);
+                    object o;
+                    try
+                    {
+                        if (pt == ValuePattern.Pattern && e.TryGetCurrentPattern(ValuePattern.Pattern, out o)) state += " value='" + ((ValuePattern)o).Current.Value + "'";
+                        else if (pt == TogglePattern.Pattern && e.TryGetCurrentPattern(TogglePattern.Pattern, out o)) state += " toggle=" + ((TogglePattern)o).Current.ToggleState;
+                        else if (pt == SelectionItemPattern.Pattern && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out o) && ((SelectionItemPattern)o).Current.IsSelected) state += " selected";
+                        else if (pt == ExpandCollapsePattern.Pattern && e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out o)) state += " " + ((ExpandCollapsePattern)o).Current.ExpandCollapseState;
+                    }
+                    catch (Exception) { }
+                }
+                line = new string(' ', depth * 2) + c.ControlType.ProgrammaticName.Replace("ControlType.", "") + " name='" + c.Name + "' id='" + c.AutomationId + "' class='" + c.ClassName + "'" +
+                       (c.IsEnabled ? "" : " disabled") + (c.IsOffscreen ? " offscreen" : "") + (pats.Count > 0 ? " [" + string.Join(",", pats.ToArray()) + "]" : "") + state;
+            }
+            catch (ElementNotAvailableException) { yield break; }
+            yield return line;
+            var walker = TreeWalker.ControlViewWalker;
+            AutomationElement ch = null;
+            try { ch = walker.GetFirstChild(e); } catch (ElementNotAvailableException) { }
+            int n = 0;
+            while (ch != null && n < 300)
+            {
+                foreach (var s2 in DumpRich(ch, maxDepth, depth + 1)) yield return s2;
+                try { ch = walker.GetNextSibling(ch); } catch (ElementNotAvailableException) { ch = null; }
+                n++;
+            }
+        }
 
         /// <summary>
         /// Selects any cell instantly through the cell-address box of the formula bar (type "B300", Enter) —

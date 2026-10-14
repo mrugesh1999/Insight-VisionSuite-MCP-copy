@@ -380,6 +380,10 @@ namespace IsvsMcp
                 var color = statusCell != null ? "If(" + resultCells[0] + ",0x32CD32,0xFF0000)" : "0xFFCC00";
                 int col = D;
                 string details = banner != null ? banner.Str("details") : null;
+                // where the text starts, in image pixels: banner "at" for PASS/FAIL (default 40,40), "details_at" for the
+                // details line (default under it); put both where no part is, e.g. a free band along the top edge
+                var at = BannerPoint(banner, "at", 40, 40, imageWidth, imageHeight);
+                var dat = BannerPoint(banner, "details_at", at[0], statusCell != null ? at[1] + 230 : at[1], imageWidth, imageHeight);
                 if (details != null)
                 {
                     var dcell = Formula(Rel(D, row), details, MachineStyle);
@@ -387,10 +391,14 @@ namespace IsvsMcp
                     cells.Add(dcell);
                     col++;
                 }
-                if (statusCell != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + statusCell + "," + xy(40, 40) + "," + color + ",24,0,1)", MachineStyle)); col++; }
-                if (details != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + Rel(D, row) + "," + xy(40, statusCell != null ? 270 : 40) + "," + color + "," + (statusCell != null ? 12 : 16) + ",0,1)", MachineStyle)); col++; }
+                if (statusCell != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + statusCell + "," + xy(at[0], at[1]) + "," + color + ",24,0,1)", MachineStyle)); col++; }
+                if (details != null) { cells.Add(Formula(Rel(col, row), "PlotString($A$0," + Rel(D, row) + "," + xy(dat[0], dat[1]) + "," + color + "," + (statusCell != null ? 12 : 16) + ",0,1)", MachineStyle)); col++; }
+                bool placed = banner != null && (banner.Has("at") || banner.Has("details_at"));
                 if (statusCell != null || details != null)
-                    cells.Add(Text(Rel(col, row), "PASS/FAIL (24 pt) and the details line (12 pt) are drawn inside the image, top-left of the screen" + (rot != null ? " (setting " + rot.Replace("$", "") + ")." : "."), NoteStyle));
+                    cells.Add(Text(Rel(col, row), "PASS/FAIL (24 pt) and the details line (12 pt) are drawn inside the image, " +
+                                                  (placed ? "at x " + at[0] + ", y " + at[1] + (details != null ? " and x " + dat[0] + ", y " + dat[1] : "") + " (image pixels), clear of the parts"
+                                                          : "top-left of the screen") +
+                                                  (rot != null ? " (setting " + rot.Replace("$", "") + ")." : "."), NoteStyle));
                 // one row per four regions: each plot shows while its Show box is ticked
                 for (int k = 0; k < plots.Count; k += 4)
                 {
@@ -685,6 +693,20 @@ namespace IsvsMcp
                           : "PlotRegion(" + img + ",GetX(" + r + "),GetY(" + r + "),GetWidth(" + r + "),GetHeight(" + r + "),GetAngle(" + r + "),GetCurve(" + r + ")," + Q(cap) + "," + color + "," + Abs(col + 1, row) + ")",
                 label
             });
+        }
+
+        /// <summary>A banner position [x, y] in image pixels (the default when the key is absent); refused when it is not
+        /// two numbers or lies outside the image.</summary>
+        static int[] BannerPoint(JsonObject banner, string key, int dx, int dy, int imageWidth, int imageHeight)
+        {
+            var a = banner != null ? banner.Arr(key) : null;
+            if (a == null) return new[] { dx, dy };
+            double x, y;
+            if (a.Count != 2 || double.IsNaN(x = Json.AsDouble(a[0], double.NaN)) || double.IsNaN(y = Json.AsDouble(a[1], double.NaN)))
+                throw new ToolException("banner." + key + " must be [x, y] in image pixels, e.g. [20, 10].");
+            if (x < 0 || y < 0 || (imageWidth > 0 && x >= imageWidth) || (imageHeight > 0 && y >= imageHeight))
+                throw new ToolException("banner." + key + " [" + x + ", " + y + "] is outside the image" + (imageWidth > 0 ? " (" + imageWidth + "x" + imageHeight + ")" : "") + ".");
+            return new[] { (int)Math.Round(x), (int)Math.Round(y) };
         }
 
         // ------------------------------------------------------------------ outputs (send the result)

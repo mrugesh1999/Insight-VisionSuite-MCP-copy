@@ -109,8 +109,14 @@ namespace IsvsMcp
         {
             var sw = Stopwatch.StartNew();
             string last = null;
-            while (!t.Done.WaitOne(1500))
+            // the client may give up on this call (its own timeout): then stop waiting, the task keeps running
+            var cancelled = McpServer.Cancelled;
+            var handles = cancelled == null ? new WaitHandle[] { t.Done } : new WaitHandle[] { t.Done, cancelled };
+            while (true)
             {
+                int hit = WaitHandle.WaitAny(handles, 1500);
+                if (hit == 0) break;
+                if (hit == 1) return StillWorking(t);
                 var step = t.Step;
                 if (step != last) { McpServer.Progress(step); last = step; }
                 else McpServer.Progress(null);

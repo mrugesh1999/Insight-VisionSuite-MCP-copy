@@ -56,9 +56,9 @@ namespace IsvsMcp
         }
 
         // the connector's folders (Claude-Runs, Claude-Backups, Claude-Docs, Claude-Designs, Claude-Generated), a new
-        // job's folder <Name>-Claude-<MMdd-HHmm>[-n], and the check and run copies Job__check / Job__run
+        // job's folder <Name>-Claude-<MMdd-HHmm>[-n], and the check and run copies Job__check / Job__run / Job__run2
         private static readonly Regex ConnectorPathRx = new Regex(
-            @"[\\/](Claude-(Runs|Backups|Docs|Designs|Generated)|[^\\/]*-Claude-[0-9]{4}-[0-9]{4}(-[0-9]+)?)[\\/]|__(check|run)\.(jobx|cxdx)$",
+            @"[\\/](Claude-(Runs|Backups|Docs|Designs|Generated)|[^\\/]*-Claude-[0-9]{4}-[0-9]{4}(-[0-9]+)?)[\\/]|__(check|run2?)\.(jobx|cxdx)$",
             RegexOptions.IgnoreCase);
         // the layout template's names (Setting_*, Result_*, Speed_*): a job with several was built by the connector
         private static readonly Regex LayoutNameRx = new Regex("^(Setting|Result|Speed)_", RegexOptions.IgnoreCase);

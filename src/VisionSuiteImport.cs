@@ -191,8 +191,9 @@ namespace IsvsMcp
                     step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
                 }
                 catch (Exception) { }
-                throw new ToolException(ex.Message + (found ?? "") + " Nothing was saved.");
+                throw new ToolException(ex.Message.Replace(" Nothing was saved.", "").Replace(" (dismissed; nothing was saved)", " (dismissed)") + (found ?? "") + " Nothing was saved.");
             }
+            if (plan.SaveAs == null) { step("Not saved (save: false)"); return; }
             Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
             SaveJobAs(main, plan.SaveAs, plan.Overwrite, step);
             step("Saved and signed by Vision Suite: " + plan.SaveAs);
@@ -201,7 +202,8 @@ namespace IsvsMcp
         private static bool IsRefusedPaste(string message)
         {
             return message.IndexOf("WebException: NotFound", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   message.IndexOf("Unable to complete the requested action", StringComparison.OrdinalIgnoreCase) >= 0;
+                   message.IndexOf("Unable to complete the requested action", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   message.IndexOf("did not appear in Vision Suite", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>
@@ -218,12 +220,17 @@ namespace IsvsMcp
                 tries++;
                 NewJob(main, true, s => { });
                 int c0 = part.Min(c => c.Col), r0 = part.Min(c => c.Row);
+                var display = VisionSuiteUi.Display(main);
                 VisionSuiteBridge.PutOnClipboard(plan.EditorDir, VisionSuiteBridge.BuildCopyBuffer(part, null), "In-Sight cells (test)");
-                Select(main, VisionSuiteUi.Display(main), CellAddr.Format(c0, r0));
+                Select(main, display, CellAddr.Format(c0, r0));
                 var before = Handles();
                 VisionSuiteUi.PasteAtSelection(main);
-                try { FailOnNewDialog(before, 1500, "pasting a test part"); return false; }
+                try { FailOnNewDialog(before, 1500, "pasting a test part"); }
                 catch (ToolException tx) { return IsRefusedPaste(tx.Message); }
+                // no message: refused when nothing landed
+                var first = part.First().Address;
+                Select(main, display, first);
+                return !WaitFor(8000, () => !VisionSuiteUi.CellText(display, first).EndsWith("(Empty)"));
             };
             // neighbours stay together: a part is a run of cells in row order
             var current = cells.OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
@@ -281,7 +288,7 @@ namespace IsvsMcp
             {
                 Select(main, display, plan.FirstCell);
                 if (!WaitFor(15000, () => !VisionSuiteUi.CellText(display, plan.FirstCell).EndsWith("(Empty)")))
-                    throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty). Nothing was saved.");
+                    throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty): Vision Suite refused it.");
                 step("Paste landed: " + Cell.Clip(VisionSuiteUi.CellText(display, plan.FirstCell), 90));
             }
         }
@@ -391,6 +398,27 @@ namespace IsvsMcp
         public static void SaveJobAs(AutomationElement main, string path, bool overwrite, Action<string> step)
         {
             if (File.Exists(path) && !overwrite) throw new ToolException("Refusing to overwrite existing file " + path + ".");
+            // Save As onto the open job's own file: Vision Suite leaves the file as it is (no dialog, the date never
+            // changes) and the wait below would time out. Save to a copy first, so the open job is that copy, then to
+            // the file.
+            var openName = (CurrentJobTitle(main) ?? "").Split('@')[0].Trim().TrimEnd('*').Trim();
+            if (File.Exists(path) && string.Equals(openName, Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase))
+            {
+                var runs = Path.Combine(Path.GetDirectoryName(path), "Claude-Runs");
+                Directory.CreateDirectory(runs);
+                var hop = Path.Combine(runs, openName + "__check.jobx");
+                try { if (File.Exists(hop)) File.Delete(hop); } catch (Exception) { }
+                step("Saving through " + Path.GetFileName(hop) + " (Vision Suite does not save over the open job's own file)");
+                SaveJobAsOnce(main, hop, true, step);
+                SaveJobAsOnce(main, path, true, step);
+                try { File.Delete(hop); } catch (Exception) { }
+                return;
+            }
+            SaveJobAsOnce(main, path, overwrite, step);
+        }
+
+        private static void SaveJobAsOnce(AutomationElement main, string path, bool overwrite, Action<string> step)
+        {
             var before = Handles();
             InvokeMenuItem(main, "File", "Menu_InSightRuntime_SaveJobAs");
             var dlg = WaitNewDialog(before, 15000);

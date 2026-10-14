@@ -69,6 +69,38 @@ Found while testing that job on the Record/Playback filmstrip:
   which cell and formula to change. Nothing is saved meanwhile.
 - `isvs-mcp --selftest rules` checks these rules without Vision Suite; `isvs-mcp --vs filmstrip Next Next` presses the
   Record/Playback buttons and times each frame.
+- **A paste that never lands counts as refused.** After Vision Suite had been idle overnight a refused paste showed no
+  message at all; the refused-cell search took that silence for success and blamed the wrong cell. Each test paste is
+  now checked for landing in the grid.
+- **Edits without a save.** `start_from: "open"` with `save: false` changes the open job and leaves it unsaved (a
+  Collect Samples switch, a threshold), and an edit with `save_as` and no cells only saves: one save at the end of the
+  work instead of one per change (every save runs the job again and moves the filmstrip to its first frame).
+- **Property sheets without the mouse.** A cell's property sheet opens with window messages sent to the grid (the
+  pointer never moves); `--vs sheet`, `--vs sheetpress`, `--vs dlgset` and `--vs dlgpress` read and drive a sheet's
+  controls (General, Train and Images tabs of EdgeAIClassify). `vision_suite_filmstrip` takes a list of image files,
+  for example one class of a labelled set.
+
+Found while moving a ring-inspection job to a closer working distance (8 in):
+
+- **Runs on more than one image no longer time out on the second** (#6). After a run copy is saved, the open job *is*
+  that copy, and Vision Suite never rewrites the open job's own file on a second Save As (no dialog, the date never
+  changes), so image 2 always waited 90 s and failed. Run copies now alternate between `<job>__run` and
+  `<job>__run2`; 22 images ran in one call in 141 s. Any Save As onto the open job's own file (a save at the end of
+  unsaved edits) now goes through a copy in `Claude-Runs` first.
+- **A long wait no longer restarts the connector.** Requests were handled one at a time on the input loop, so while a
+  `wait_for_task` waited 40 s the host's `ping` went unanswered and after about a minute the host restarted the
+  connector, losing the running task ("Unknown task_id"). Pings are now answered at once while a tool call runs, and a
+  call the client cancels stops waiting (the task keeps running).
+- **The report PDF fits its pages.** Every printed page is exactly one 16:9 page: the results, settings, outputs and
+  functions tables continue on "(continued)" pages with their headings, the spreadsheet picture has a page of its own,
+  evidence images are sized for two rows of three, and a page whose content is still too tall is shrunk to fit
+  (measured when the report loads) instead of spilling onto a mostly empty next page (17 pages, five of them
+  leftovers, became 15 full ones).
+- **Report appendix:** a build switch (`...OnBuild`) is no longer listed as an operator setting, a region's Show box
+  says what it shows, the regions an operator drags are listed, and a unit is only the short text right of a setting
+  (a build switch showed the result panel's label as its unit).
+- **Result text out of the way.** `banner.at` and `banner.details_at` place the PASS/FAIL text and the details line
+  (image pixels), for parts that fill the image at a closer working distance.
 
 ## 1.1.0 – 2026-10-13
 

@@ -99,12 +99,12 @@ T68 {Result_Fail}          (0 for spare lines)          value for this line
 U68 ListBox("None","On","Off")                          force for commissioning
 V68 Status(Switch($U68,0,0,$T68,1,1,0,0),"","","",65280,0x808080,16711680)   value with force
 W68 $V68*Power(2,$S68)                                   weight
-W67 Sum($W$68:$W$75)                                     packed word
+W67 Sum($W$68:$W$83)                                     packed word (the snippet has 16 rows)
 Y67 WriteDiscrete($A$0,0,<lines>,$W$67)                  one write per image
 ```
 
-`<lines>`: at most 7 on the 2800, 6 on 3800/3900, 4 on 8900/L38 and 16 on the 6900. The snippet writes 7 bits on every
-model, which is over the documented 3800/3900 limit.
+`<lines>`: at most 7 on the 2800, 6 on 3800/3900, 4 on 8900/L38 and 16 on the 6900. The snippet writes
+`WriteDiscrete($A$0,0,7,$W$67)` on every model, which is over the documented 3800/3900 limit.
 
 Decode inputs (snippet): `Y56 ReadDiscrete($A$0,1,3)`, then for line n `If(BitAnd(ErrFree($Y$56),Power(2,n-1)),1,0)`.
 None of the 28 snippet jobs uses the decoded inputs.

@@ -765,7 +765,8 @@ How to measure and limit:
   result goes into the Job Pass bit of EtherNet/IP, PROFINET, SLMP and Modbus, the result queue and the HMI. In the
   sheet JSON this is `passFailCell` with `passFailCondition` 11 in the user's jobs, which matches fail on #ERR, < 0 and
   = 0 (inferred bit mapping). The connector's build does not set it, so tell the user to select the `Result_Pass` cell.
-  It does not follow inserted rows: 21 of the user's jobs watch an empty or text cell after the block moved.
+  It does not follow inserted rows, so re-select it after inserting rows above it: 21 of the user's jobs watch an empty
+  or text cell after the block moved.
 - **Display:** `Status(cell,"PASS","FAIL","",65280,16711680,16776960)` (for a 0/1 cell the negative label never shows),
   `ColorLabel`, `PlotString` with PASS / FAIL in green `0x32CD32` or red `0xFF0000`, region outlines in the same colours.
 - **Counters:** `CountPassFail($A$0, PassCell, Reset)` with `GetPassCount`, `GetFailCount`, `GetErrorCount`,
@@ -785,7 +786,6 @@ How to measure and limit:
     the camera.
   - TCP or serial strings: `FormatString` -> `WriteDevice` on a `TCPClient`/`TCPServer` cell, or `WriteSerial`.
   - Named cells for OPC UA tags, HMI and reports. See the `communications` card for protocol set-up.
-  - Always select the Job Pass/Fail cell, and re-select it after inserting rows above it.
 
 ## Edge AI versus rule-based tools
 

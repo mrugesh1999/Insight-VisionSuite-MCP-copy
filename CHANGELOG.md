@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 – 2026-10-14
 
 - **A build saves the job once.** The checks (`verify`) now run on the job as Vision Suite saved it, instead of on a
   check copy saved first: one Save As per build, so the job runs and the filmstrip goes back to its first frame once.

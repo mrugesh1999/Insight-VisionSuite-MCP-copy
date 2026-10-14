@@ -1020,17 +1020,24 @@ namespace IsvsMcp
         /// </summary>
         public static int Replay(string file, McpServer server, Toolbox tb)
         {
-            return Replay(file, server, tb, null, false);
+            return Replay(file, server, tb, null);
         }
 
-        /// <summary>Replay, with each "case" tag's result (true when all its expectations were met) and, when everything
-        /// passed and cleanup is set, the temp folder deleted.</summary>
-        public static int Replay(string file, McpServer server, Toolbox tb, Dictionary<string, bool> cases, bool cleanup)
+        /// <summary>Replay, with each "case" tag's result (true when all its expectations were met). Its temp folder is
+        /// removed afterwards, whatever the result (ISVS_MCP_KEEP_TEMP=1 keeps it), and ones a stopped run left go too.</summary>
+        public static int Replay(string file, McpServer server, Toolbox tb, Dictionary<string, bool> cases)
+        {
+            Housekeeping.PruneTemp();
+            var temp = Path.Combine(Path.GetTempPath(), "isvs-plan-replay-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(temp);
+            try { return Replay(file, server, tb, cases, temp); }
+            finally { Housekeeping.RemoveTemp(temp); }
+        }
+
+        static int Replay(string file, McpServer server, Toolbox tb, Dictionary<string, bool> cases, string temp)
         {
             Tb = tb;
             try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception) { }
-            var temp = Path.Combine(Path.GetTempPath(), "isvs-plan-replay-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.CreateDirectory(temp);
             tb.Cfg.ConfigPath = Path.Combine(temp, "config.json");   // never the user's own config
             int fails = 0, step = 0;
             var times = new List<double>();
@@ -1211,9 +1218,7 @@ namespace IsvsMcp
             if (times.Count > 0)
                 Console.WriteLine("AfterTool: " + times.Count + " calls, max " + times.Max().ToString("0.0", Inv) + " ms, average " + times.Average().ToString("0.0", Inv) +
                                   " ms; graphs parsed once in " + GraphLoadMs.ToString("0.0", Inv) + " ms");
-            Console.WriteLine("replay: " + (fails == 0 ? "all expectations met" : fails + " failed") + " (" + temp + ")");
-            if (fails == 0 && cleanup)
-                try { Directory.Delete(temp, true); } catch (Exception) { }
+            Console.WriteLine("replay: " + (fails == 0 ? "all expectations met" : fails + " failed") + (Housekeeping.KeepTemp ? " (kept " + temp + ")" : ""));
             return fails;
         }
 

@@ -93,8 +93,8 @@ namespace IsvsMcp
             var self = Assembly.GetExecutingAssembly().Location;
             Console.WriteLine("In-Sight Vision Suite connector for Claude " + Toolbox.ServerVersion + " - installing for " + Environment.UserName + " (no administrator rights needed)");
             Directory.CreateDirectory(TargetDir);
-            // copies left by earlier updates (see below) can go once nothing runs them
-            foreach (var old in Directory.GetFiles(TargetDir, "isvs-mcp.exe.old-*")) { try { File.Delete(old); } catch (Exception) { } }
+            // copies left by earlier updates (see below) can go once nothing runs them (the server's start removes them too)
+            Housekeeping.PruneOldCopies(TargetDir);
             bool restartNeeded = false;
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(TargetExe), StringComparison.OrdinalIgnoreCase))
             {

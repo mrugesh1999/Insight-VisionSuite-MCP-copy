@@ -215,8 +215,7 @@ namespace IsvsMcp
         /// </summary>
         public static string PlaybackFolder(string name, List<string> files)
         {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ISVS-MCP", "playback");
-            var dir = Path.Combine(root, Slug(name));
+            var dir = Path.Combine(Housekeeping.PlaybackRoot, Slug(name));
             if (Directory.Exists(dir)) foreach (var f in Directory.GetFiles(dir)) { try { File.Delete(f); } catch (Exception) { } }
             Directory.CreateDirectory(dir);
             int copied = 0;
@@ -227,8 +226,8 @@ namespace IsvsMcp
                 if (!CreateHardLink(target, f, IntPtr.Zero)) { File.Copy(f, target, true); copied++; }
             }
             if (copied > 0) Log.Write("Playback folder " + dir + ": " + copied + " file(s) copied (hard links not possible)");
-            // folders of other jobs older than a week go
-            try { foreach (var d in Directory.GetDirectories(root)) if (Directory.GetLastWriteTime(d) < DateTime.Now.AddDays(-7)) Directory.Delete(d, true); } catch (Exception) { }
+            // folders of other jobs not used for two weeks go (the server's start prunes them too)
+            Housekeeping.PrunePlayback(Housekeeping.PlaybackDays, dir);
             return dir;
         }
 

@@ -604,7 +604,32 @@ namespace IsvsMcp
                     if (call.Key.StartsWith("Get", StringComparison.OrdinalIgnoreCase) && call.Value.Count > 0 && NestedCallRx.IsMatch(call.Value[0].Trim()))
                         list.Add(new KeyValuePair<string, string>("error", call.Key + "() reads its first argument from a cell (the structure a tool or Now() returns); Vision Suite rejects the paste for " +
                                  call.Key + "(" + call.Value[0].Trim() + ", ...): put " + call.Value[0].Trim() + " in its own cell and use " + call.Key + "(<that cell>, ...)"));
+            // EdgeAISegment refuses a region wider or taller than 2448 px (EdgeAIClassify took 4096 x 3000 in the same test);
+            // the full form only (Image, Fixture X/Y/Theta, Region X/Y/Width/Height/Angle, ...), where the size is written out
+            if (body.IndexOf("Segment", StringComparison.OrdinalIgnoreCase) >= 0)
+                foreach (var call in CallArguments(expr))
+                {
+                    if (!SegmentTools.Contains(call.Key) || call.Value.Count < 12) continue;
+                    double w = Literal(call.Value[6]), h = Literal(call.Value[7]);
+                    var said = new List<string>();
+                    if (w > SegmentRegionMax) said.Add("The ROI Width cannot exceed " + SegmentRegionMax + ".");
+                    if (h > SegmentRegionMax) said.Add("The ROI Height cannot exceed " + SegmentRegionMax + ".");
+                    if (said.Count > 0)
+                        list.Add(new KeyValuePair<string, string>("error", call.Key + " region " + call.Value[6].Trim() + " x " + call.Value[7].Trim() + " px: Vision Suite says \"" +
+                                 string.Join(" ", said.ToArray()) + "\" Make the region at most " + SegmentRegionMax + " x " + SegmentRegionMax + " px around the surface to inspect."));
+                }
             return list;
+        }
+
+        /// <summary>The largest region width and height EdgeAISegment accepts (Vision Suite 26.2).</summary>
+        public const int SegmentRegionMax = 2448;
+        private static readonly HashSet<string> SegmentTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "EdgeAISegment", "ViDiELSegment" };
+
+        /// <summary>A plain number written in the formula, or NaN (a cell reference, a name, an expression).</summary>
+        private static double Literal(string arg)
+        {
+            double v;
+            return double.TryParse((arg ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN;
         }
 
         private static readonly Regex NestedCallRx = new Regex(@"^[A-Za-z_][A-Za-z0-9_]*\s*\(");

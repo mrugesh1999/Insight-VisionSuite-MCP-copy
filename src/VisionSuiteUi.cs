@@ -91,8 +91,10 @@ namespace IsvsMcp
             return Locate(main, "Root", required: true, scope: null);
         }
 
-        /// <summary>Finds a control by AutomationId (or, with byClass, by class name) without walking the cell grid.</summary>
-        public static AutomationElement Locate(AutomationElement main, string key, bool required = true, AutomationElement scope = null, bool byClass = false)
+        /// <summary>Finds a control by AutomationId (or, with byClass, by class name) without walking the cell grid.
+        /// <paramref name="nearOnly"/>: for a control shown only at times (the formula bar's red X), when its route does not
+        /// reach it, look inside the control its route starts from (a few elements), never through the whole editor.</summary>
+        public static AutomationElement Locate(AutomationElement main, string key, bool required = true, AutomationElement scope = null, bool byClass = false, bool nearOnly = false)
         {
             var cacheKey = (byClass ? "class:" : "id:") + key + (scope == null ? "" : "@" + scope.GetHashCode());
             lock (Found)
@@ -101,14 +103,21 @@ namespace IsvsMcp
                 AutomationElement hit;
                 if (Found.TryGetValue(cacheKey, out hit) && Alive(hit)) return hit;
             }
-            AutomationElement start = scope;
+            AutomationElement start = scope, anchor = null;
             string[] route;
             if (start == null && Routes.TryGetValue((byClass ? "class:" : "") + key, out route))
             {
                 // Known control: follow its exact parent->child chain (one small call per level).
-                var from = route[0].StartsWith("@") ? Locate(main, route[0].Substring(1).Replace("class:", ""), required, null, route[0].StartsWith("@class:")) : EditorRoot(main);
+                var from = route[0].StartsWith("@") ? Locate(main, route[0].Substring(1).Replace("class:", ""), required && !nearOnly, null, route[0].StartsWith("@class:")) : EditorRoot(main);
+                if (route[0].StartsWith("@")) anchor = from;
                 var hitRoute = from == null ? null : Walk(from, route, route[0].StartsWith("@") ? 1 : 0);
                 if (hitRoute != null) { lock (Found) Found[cacheKey] = hitRoute; return hitRoute; }
+            }
+            if (start == null && nearOnly)
+            {
+                var near = anchor == null ? null : BreadthFirst(anchor, key, byClass, 400);
+                if (near != null) lock (Found) Found[cacheKey] = near;
+                return near;
             }
             if (start == null)
             {
@@ -150,6 +159,9 @@ namespace IsvsMcp
             { "SpreadsheetEditor_PasteToolBarButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_EditToolBar", "SpreadsheetEditor_PasteToolBarButton" } },
             { "SpreadsheetEditor_OpenImageToolBarButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_EditToolBar", "SpreadsheetEditor_OpenImageToolBarButton" } },
             { "PART_EditableTextBox", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ExprToolBar", "SpreadsheetEditor_ExprToolBar_CellName", "PART_EditableTextBox" } },
+            // the formula bar, and its red X (Cancel Changes) next to the green check (AcceptChanges)
+            { "SpreadsheetEditor_ExprToolBar", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ExprToolBar" } },
+            { "CancelChanges", new[] { "@SpreadsheetEditor_ExprToolBar", "CancelChanges" } },
             { "SpreadsheetEditor_ZoomToFitToolBarToggleButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ImageToolBar", "SpreadsheetEditor_ZoomToFitToolBarToggleButton" } },
             { "SpreadsheetEditor_ShowGridToolBarToggleButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ImageToolBar", "SpreadsheetEditor_ShowGridToolBarToggleButton" } },
             { "CvsInSightDisplay", new[] { "@class:SpreadsheetEditorDisplay", "WpfDisplay", "SpreadsheetEditor_WindowsFormsHost", "CvsInSightDisplay" } },
@@ -627,21 +639,59 @@ namespace IsvsMcp
             // with the grid hidden (image-only view, e.g. left by a run that stopped) Paste stays disabled
             ShowGrid(main);
             // a formula left in the middle of an edit in the formula bar (its green check and red X showing) keeps Paste
-            // disabled until the edit is accepted or cancelled: after a moment, cancel it as the red X does (Escape to
-            // Vision Suite's own window). Never accept it: that would write the unfinished formula into a cell.
+            // disabled until the edit is accepted or cancelled: cancel it with the red X first; if keys start one while
+            // Paste waits, again after a moment (Escape to Vision Suite's own window where there is no red X). Never accept
+            // it: that would write the unfinished formula into a cell.
+            CancelStrayEdit(main);
             bool escaped = false;
             var sw = Stopwatch.StartNew();
             if (!WaitUntil(timeoutMs, () =>
             {
                 if (PasteReady(main)) return true;
-                if (!escaped && sw.ElapsedMilliseconds > 2000) { escaped = true; CancelFormulaEdit(main); }
+                if (!escaped && sw.ElapsedMilliseconds > 2000) { escaped = true; if (!CancelStrayEdit(main)) CancelFormulaEdit(main); }
                 return false;
             }))
                 throw new ToolException("Vision Suite's Paste button stayed disabled for " + (timeoutMs / 1000) + " s (still busy, no cell selected, or a formula edit " +
-                                        "that Escape did not cancel: press the red X next to the formula bar). Nothing more was pasted.");
+                                        "left open in the formula bar: press its red X). Nothing more was pasted.");
             object p;
             if (!btn.TryGetCurrentPattern(InvokePattern.Pattern, out p)) throw new ToolException("The Paste button cannot be clicked via UI Automation.");
             ((InvokePattern)p).Invoke();
+        }
+
+        /// <summary>Formula edits cancelled with the red X since the program started (a build reports the ones it met).</summary>
+        public static int StrayEditsCancelled;
+        // the red X stayed enabled after a press: in this Vision Suite it does not show an open edit, so it is not used
+        private static bool _redXStaysEnabled;
+
+        /// <summary>
+        /// Cancels a formula edit left open in the formula bar by pressing its red X (Cancel Changes), as a person does. Keys
+        /// that reach Vision Suite while it has the focus (typed while a tool brought it to the front) start an edit in the
+        /// selected cell; while it is open the edit toolbar is disabled and pastes fail. Never accepted: the green check would
+        /// write the stray text into the cell. True when there was an edit to cancel.
+        /// </summary>
+        public static bool CancelStrayEdit(AutomationElement main)
+        {
+            try
+            {
+                if (_redXStaysEnabled) return false;
+                var x = Locate(main, "CancelChanges", required: false, nearOnly: true);
+                object p;
+                if (x == null || !x.Current.IsEnabled || !x.TryGetCurrentPattern(InvokePattern.Pattern, out p)) return false;
+                ((InvokePattern)p).Invoke();
+                // the edit is gone when the red X (and the green check) go disabled again
+                if (!WaitUntil(2000, () => { try { return !x.Current.IsEnabled; } catch (ElementNotAvailableException) { return true; } }))
+                {
+                    _redXStaysEnabled = true;
+                    Log.Write("The formula bar's red X (Cancel Changes) stays enabled after a press: it does not show an open edit here; not used again");
+                    return false;
+                }
+                StrayEditsCancelled++;
+                Log.Write("A formula edit was left open in Vision Suite's formula bar: cancelled it with the red X (Cancel Changes)");
+                return true;
+            }
+            catch (ElementNotAvailableException) { return false; }
+            catch (ElementNotEnabledException) { return false; }
+            catch (InvalidOperationException) { return false; }
         }
 
         /// <summary>Cancels an edit in progress in the formula bar, as its red X does: Escape posted to Vision Suite's own

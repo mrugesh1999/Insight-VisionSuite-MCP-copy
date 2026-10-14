@@ -89,6 +89,7 @@ namespace IsvsMcp
             Log.Write("ready: " + Toolbox.ServerVersion + ", " + server.Tools.Count + " tools, roots: " + string.Join("; ", tb.Cfg.Roots.Select(r => r.Path).ToArray()) +
                       ", In-Sight editor: " + (tb.Install.ActiveEditor == null ? "none" : tb.Install.ActiveEditor.Version));
             Reference.StartIndex(tb.Cfg, tb.Install);   // index the In-Sight manuals and the user's documents in the background (cached: quick after the first time)
+            Housekeeping.AtServerStart();                // old program copies, test temp folders, unused playback folders (background)
             server.Run();
             return 0;
         }
@@ -157,6 +158,14 @@ namespace IsvsMcp
             check(refused("If({TabFound}>0,ErrFree(GetScore($D$22,0)),0)"), "ErrFree(GetScore(...)) is flagged");
             check(!refused("If(ErrFree($T$4),1,0)"), "ErrFree(<cell>) passes");
             check(!refused("GetScore($D$22,0)"), "GetScore(<cell>, 0) passes");
+            var segment = Formula.PasteCompatibility("EdgeAISegment($A$0,0,0,0,0,0,4096,3000,0,32,50,0)");
+            check(segment.Any(i => i.Key == "error" && i.Value.Contains("The ROI Width cannot exceed 2448.") && i.Value.Contains("The ROI Height cannot exceed 2448.")),
+                  "an EdgeAISegment region over 2448 px is flagged with Vision Suite's message");
+            check(refused("If(1,EdgeAISegment($A$0,0,0,0,10,10,2000,2449,0,32,50,0),0)") && !refused("EdgeAISegment($A$0,0,0,0,0,0,2448,2048,0,32,50,0)"),
+                  "EdgeAISegment: 2449 px high is flagged, 2448 x 2048 passes");
+            check(!refused("EdgeAIClassify($A$0,0,0,0,0,0,4096,3000,0,$H$14,0,70,2)"), "EdgeAIClassify takes a 4096 x 3000 region");
+            check(!refused("EdgeAISegment($A$0,0,0,0,GetX($D$12),GetY($D$12),GetWidth($D$12),GetHeight($D$12),GetAngle($D$12),32,50,0)"),
+                  "an EdgeAISegment region read from a control is not judged");
             check(JobLayout.IsTextFormula("Choose({Code},\"NONE\",\"FORWARD\",\"BACKWARD\")"), "Choose between quoted strings is text");
             check(JobLayout.IsTextFormula("Concatenate(\"cap_\",{Output_Time})"), "Concatenate is text");
             check(!JobLayout.IsTextFormula("If({TabFound}>0,ErrFree({TabScoreRaw}),0)"), "If between numbers is a number");
@@ -181,9 +190,55 @@ namespace IsvsMcp
             check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s", StringComparison.Ordinal), "the log prints text results with %s and the code without decimals: " + line);
             check(formulas.Any(f => f.StartsWith("WriteData(", StringComparison.Ordinal) && f.EndsWith(",\"logs\",\"cap-log\",3,1)", StringComparison.Ordinal)), "WriteData writes to the fixed folder on the camera");
             check(formulas.Any(f => f == "If(ErrFree($T$4),1,0)" || System.Text.RegularExpressions.Regex.IsMatch(f, @"^If\(ErrFree\(\$T\$\d+\),1,0\)$")), "OUT0 = PASS is 1 only for a pass (an error keeps it 0)");
+            HousekeepingChecks(check);
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
             Console.WriteLine("Rules: " + (n - fails.Count) + " of " + n + " checks pass.");
             return fails.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>What the housekeeping removes and keeps, in a scratch folder (never this PC's own AppData or temp).</summary>
+        private static void HousekeepingChecks(Action<bool, string> check)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "isvs-housekeeping-check-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                Func<string, int, string> folder = (name, daysOld) =>
+                {
+                    var d = Path.Combine(dir, name);
+                    Directory.CreateDirectory(d);
+                    File.WriteAllText(Path.Combine(d, "x.txt"), "x");
+                    Directory.SetCreationTime(d, DateTime.Now.AddDays(-daysOld));
+                    Directory.SetLastWriteTime(d, DateTime.Now.AddDays(-daysOld));
+                    return d;
+                };
+                // test temp folders: older than a day go, a running test's and anything else stay
+                folder("isvs-plan-replay-old", 2); folder("isvs-plan-replay-new", 0); folder("other-old", 2);
+                var cfg = Path.Combine(dir, "isvs-plan-selftest-config.json");
+                File.WriteAllText(cfg, "{}");
+                File.SetCreationTime(cfg, DateTime.Now.AddDays(-2)); File.SetLastWriteTime(cfg, DateTime.Now.AddDays(-2));
+                int removed = Housekeeping.PruneTemp(dir);
+                check(removed == 2 && !Directory.Exists(Path.Combine(dir, "isvs-plan-replay-old")) && !File.Exists(cfg) &&
+                      Directory.Exists(Path.Combine(dir, "isvs-plan-replay-new")) && Directory.Exists(Path.Combine(dir, "other-old")),
+                      "housekeeping: test temp folders older than a day go, newer ones and others stay");
+                // playback folders: unused for 14 days go (the images are elsewhere), recent ones and the one in use stay
+                var pb = Path.Combine(dir, "playback");
+                folder(@"playback\Job-images", Housekeeping.PlaybackDays + 1); folder(@"playback\Job-train", 1); var inUse = folder(@"playback\Job-test", 30);
+                removed = Housekeeping.PrunePlayback(Housekeeping.PlaybackDays, inUse, pb);
+                check(removed == 1 && !Directory.Exists(Path.Combine(pb, "Job-images")) && Directory.Exists(Path.Combine(pb, "Job-train")) && Directory.Exists(inUse),
+                      "housekeeping: playback folders unused for " + Housekeeping.PlaybackDays + " days go, recent ones and the one in use stay");
+                // program copies an update left: one nothing uses goes, one still open (running) stays
+                var copies = Path.Combine(dir, "program");
+                Directory.CreateDirectory(copies);
+                File.WriteAllText(Path.Combine(copies, "isvs-mcp.exe"), "x");
+                File.WriteAllText(Path.Combine(copies, "isvs-mcp.exe.old-20261013-154002"), "x");
+                var running = Path.Combine(copies, "isvs-mcp.exe.old-20261014-152317");
+                File.WriteAllText(running, "x");
+                using (new FileStream(running, FileMode.Open, FileAccess.Read, FileShare.Read)) removed = Housekeeping.PruneOldCopies(copies);
+                check(removed == 1 && File.Exists(running) && File.Exists(Path.Combine(copies, "isvs-mcp.exe")),
+                      "housekeeping: an old program copy nothing runs goes; a running one and the program stay");
+            }
+            catch (Exception ex) { check(false, "housekeeping checks: " + ex.Message); }
+            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
         }
 
         private static int SelfTest(string[] paths)
@@ -452,13 +507,15 @@ namespace IsvsMcp
         {
             var tb = CreateToolbox();
             // never the user's config or job library: the checks neither depend on nor change this PC's files
-            tb.Cfg.ConfigPath = Path.Combine(Path.GetTempPath(), "isvs-plan-selftest-config.json");
+            var config = Path.Combine(Path.GetTempPath(), "isvs-plan-selftest-config.json");
+            tb.Cfg.ConfigPath = config;
             tb.Cfg.Roots.Clear();
             var server = new McpServer();
             tb.Register(server);
             Guides.Register(server, tb);
             Tasks.WaitForever();
-            return Plans.SelfTest(folder, server, tb);
+            try { return Plans.SelfTest(folder, server, tb); }
+            finally { Housekeeping.RemoveTemp(config); }
         }
 
         /// <summary>Developer commands for exercising Vision Suite automation step by step.</summary>

@@ -206,7 +206,7 @@ namespace IsvsMcp
             // playback folders the connector made for this job (hard links: the images themselves stay)
             try
             {
-                var pb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ISVS-MCP", "playback");
+                var pb = Housekeeping.PlaybackRoot;
                 if (Directory.Exists(pb))
                     foreach (var d in Directory.GetDirectories(pb, VisionSuiteImport.BaseJobName(name) + "-*"))
                     {

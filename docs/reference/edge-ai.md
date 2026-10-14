@@ -61,6 +61,10 @@ Confidence is 70 in 41 of 45 calls. Unclassified Detection is split about evenly
 `EdgeAIAnomalyDetect($A$0,0,0,0,14,1247.333,2426.667,116.667,0,50,0)`, `EdgeAISegment($A$0,0,0,0,0,0,2448,2048,0,32,50,0)`.
 Show: 0 hidden unless the cell is selected, 1 results, 2 input and results.
 
+**EdgeAISegment region: at most 2448 x 2448 px.** Vision Suite 26.2 refuses a larger one ("The ROI Width cannot exceed
+2448. The ROI Height cannot exceed 2448."), and validation flags it. EdgeAIClassify took a whole 4096 x 3000 image. On a
+larger image, put the segment region around the surface to inspect (an EditRegion control of at most that size).
+
 **Names by firmware.** New jobs target firmware 26.2 or newer and use the EdgeAI* names above. Before 26.1.0 the tools
 were `ViDiELClassify`, `ViDiELSegment` and `ViDiELRead`, with the same arguments. The user's 24.4-25.3 jobs use only the
 ViDiEL names and their 26.1 jobs only the EdgeAI names: read the legacy names in old jobs, never write them in new ones.

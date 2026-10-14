@@ -68,6 +68,9 @@ namespace IsvsMcp
         /// further down via the formula bar's address box.</summary>
         private static void Select(AutomationElement main, AutomationElement display, string address)
         {
+            // every paste selects its cell first: a formula edit left open by stray keys is cancelled (red X) before the
+            // selection moves, so the stray text never lands in a cell
+            VisionSuiteUi.CancelStrayEdit(main);
             VisionSuiteUi.ShowGrid(main);
             int c, r;
             CellAddr.TryParse(address, out c, out r);
@@ -151,6 +154,12 @@ namespace IsvsMcp
             if (!string.IsNullOrEmpty(plan.ImagePath)) step(OpenImage(main, plan.ImagePath));
             else if (!string.IsNullOrEmpty(plan.Frame)) step(GoToFrame(main, plan.Frame, ref filmPos));
 
+            int strayBefore = VisionSuiteUi.StrayEditsCancelled;
+            Action strayNote = () =>
+            {
+                int n = VisionSuiteUi.StrayEditsCancelled - strayBefore;
+                if (n > 0) step("Cancelled " + n + " formula edit(s) left open in the formula bar with its red X (keys typed into Vision Suite while the build had it in front)");
+            };
             try
             {
                 PasteAll(main, plan, step);
@@ -172,14 +181,26 @@ namespace IsvsMcp
                     Thread.Sleep(t.WaitMs);
                     step("Then: " + t.Note);
                 }
+                strayNote();
             }
             catch (ToolException ex)
             {
+                // a formula edit left open by stray keys disables Paste and looks like a refused paste: cancel it first
+                bool stray = (VisionSuiteUi.CancelStrayEdit(main) || VisionSuiteUi.StrayEditsCancelled > strayBefore) && IsRefusedPaste(ex.Message);
+                strayNote();
+                const string strayHint = " A formula edit was left open in Vision Suite's formula bar (keys typed into Vision Suite while the build had it in front) " +
+                                         "and was cancelled with its red X: the cells are probably fine. Build again and leave Vision Suite alone while it builds.";
                 // A rejected paste can be half-applied. Never leave that in Vision Suite: go back to a clean job.
-                if (plan.BaseJob == null && !plan.StartBlank) throw;
-                // "WebException: NotFound" names no cell: find it by pasting parts of the block into a blank job
+                if (plan.BaseJob == null && !plan.StartBlank)
+                {
+                    if (stray) throw new ToolException(ex.Message + strayHint);
+                    throw;
+                }
+                // "WebException: NotFound" names no cell: find it by pasting parts of the block into a blank job (not when
+                // the stray edit explains it: the halves would paste fine and the search would take minutes)
                 string found = null;
-                if (plan.StartBlank && plan.BlockCells != null && plan.BlockCells.Count > 1 && IsRefusedPaste(ex.Message))
+                if (stray) found = strayHint;
+                else if (plan.StartBlank && plan.BlockCells != null && plan.BlockCells.Count > 1 && IsRefusedPaste(ex.Message))
                 {
                     try
                     {
@@ -298,6 +319,8 @@ namespace IsvsMcp
             Func<List<Cell>, bool> refused = part =>
             {
                 tries++;
+                // a formula edit left open keeps the toolbar disabled: every try would look refused
+                VisionSuiteUi.CancelStrayEdit(main);
                 NewJob(main, true, s => { });
                 int c0 = part.Min(c => c.Col), r0 = part.Min(c => c.Row);
                 var display = VisionSuiteUi.Display(main);
@@ -1015,7 +1038,8 @@ namespace IsvsMcp
         // ------------------------------------------------------------------ filmstrip
 
         /// <summary>Fingerprint of the In-Sight display, used to see when a new image has been processed and drawn.
-        /// Vision Suite's "Total: ... ms" readout does not refresh during playback.</summary>
+        /// Vision Suite's "Total: ... ms" readout is not always refreshed during playback, so it is only a second sign
+        /// (<see cref="WaitForRun"/>).</summary>
         public static long ImageFingerprint()
         {
             // the whole display as it is (image, graphics and the sheet's results all change when the job runs): no click,
@@ -1144,6 +1168,53 @@ namespace IsvsMcp
             VisionSuiteUi.Invoke(main, FilmstripButton(which));
         }
 
+        /// <summary>Presses a Record/Playback button and waits until the job has run on the frame it shows (see
+        /// <see cref="WaitForRun"/>). False when that was not seen in <paramref name="timeoutMs"/>.</summary>
+        public static bool PressAndWait(AutomationElement main, string which, int timeoutMs)
+        {
+            long before = ImageFingerprint();
+            var total = VisionSuiteUi.StatusTotal(main);
+            PressFilmstrip(main, which);
+            return WaitForRun(main, which, before, total, timeoutMs);
+        }
+
+        /// <summary>
+        /// After a Record/Playback press: true once the job has run on the frame it shows. Normally the display changes and
+        /// settles. A frame can show the image the display already has (the build ran on the first training image, then the
+        /// run presses First): then the status bar's total time changes, or - for First and Last - the filmstrip is at that
+        /// end (its button disabled) with the buttons enabled again (they are all disabled while the job runs).
+        /// </summary>
+        public static bool WaitForRun(AutomationElement main, string which, long before, string total, int timeoutMs)
+        {
+            var sw = Stopwatch.StartNew();
+            string ahead = string.Equals(which, "First", StringComparison.OrdinalIgnoreCase) ? "Next"
+                         : string.Equals(which, "Last", StringComparison.OrdinalIgnoreCase) ? "Previous" : null;
+            int atEnd = 0;
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                Thread.Sleep(150);
+                long h;
+                try { h = ImageFingerprint(); } catch (Exception) { continue; }
+                if (h != before) return WaitForNewImage(before, Math.Max(1000, timeoutMs - (int)sw.ElapsedMilliseconds));
+                bool ran;
+                try
+                {
+                    var now = VisionSuiteUi.StatusTotal(main);
+                    ran = now != null && !string.Equals(now, total, StringComparison.Ordinal);
+                    if (!ran && ahead != null)
+                    {
+                        // two looks in a row, so the moment between the move and the run does not count
+                        atEnd = !FilmstripEnabled(main, which) && FilmstripEnabled(main, ahead) ? atEnd + 1 : 0;
+                        ran = atEnd >= 2;
+                    }
+                }
+                catch (ElementNotAvailableException) { atEnd = 0; continue; }
+                // the graphics may still be drawn on the same image: a moment to settle
+                if (ran) { WaitForNewImage(before, 1000); return true; }
+            }
+            return false;
+        }
+
         /// <summary>
         /// Each file's frame position ("#3") in a filmstrip loaded from a folder of those files, in the order of
         /// <paramref name="files"/>: folder frames are labelled with the file name without its extension, and the
@@ -1187,8 +1258,8 @@ namespace IsvsMcp
         /// Automation only highlights it (the job does not run on it), and the highlight does not follow the buttons, so
         /// the position is counted: <paramref name="pos"/> is the frame index the filmstrip is on (-1 = not known: start
         /// from an end). <paramref name="press"/> presses a button and waits until the job has run on the frame it shows
-        /// (default: the image changes). The last press always lands on the frame, so the job has just run on it; when the
-        /// filmstrip is already there it moves off and back.
+        /// (default: <see cref="PressAndWait"/>). The last press always lands on the frame, so the job has just run on it;
+        /// when the filmstrip is already there it moves off and back.
         /// </summary>
         /// <summary>A frame by its label ("0012", the number in the file name) or by its position ("#12", the 12th frame,
         /// 1-based). Labels can repeat (Frame_0007 recorded twice): a position reaches every frame. -1 when not there.</summary>
@@ -1205,16 +1276,22 @@ namespace IsvsMcp
             var names = FrameNames(main);
             int n = names.Count, target = FrameIndex(names, frame);
             if (target < 0) throw new ToolException("Frame '" + frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
-            if (press == null) press = which => { long before = ImageFingerprint(); PressFilmstrip(main, which); return WaitForNewImage(before, 15000); };
+            if (press == null) press = which => PressAndWait(main, which, 15000);
             var sw = Stopwatch.StartNew();
             int presses = 0, p = pos;
             bool landed = false;
             Action<string, int> go = (which, to) =>
             {
-                if (!press(which)) throw new ToolException("Pressed " + which + " in the Record/Playback filmstrip on the way to frame " + frame + ", but the job did not finish on the new frame in time.");
+                bool seen = press(which);
+                // First or Last that was not seen to run (the frame showed the image already on the display) but did reach
+                // its end (the button is disabled there): count it as a move only, so the job runs on the frame by moving
+                // off it and back
+                bool end = string.Equals(which, "First", StringComparison.OrdinalIgnoreCase) || string.Equals(which, "Last", StringComparison.OrdinalIgnoreCase);
+                if (!seen && !(end && !FilmstripEnabled(main, which)))
+                    throw new ToolException("Pressed " + which + " in the Record/Playback filmstrip on the way to frame " + frame + ", but the job did not finish on the new frame in time.");
                 presses++;
                 p = to;
-                landed = to == target;
+                landed = seen && to == target;
             };
             if (p < 0 || p >= n)
             {

@@ -77,6 +77,8 @@ namespace IsvsMcp
             try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception) { }
             var c = new Checker();
             var total = Stopwatch.StartNew();
+            // temp folders a stopped run left (each check removes its own)
+            Housekeeping.PruneTemp();
             string extracted;
             var dir = TestFolder(folder, out extracted);
             Console.WriteLine("Test data: " + (extracted != null ? "the copy built into the exe" : dir));
@@ -497,7 +499,7 @@ namespace IsvsMcp
                 int fails;
                 Console.SetOut(captured);
                 Console.SetError(TextWriter.Null);
-                try { fails = Replay(f, server, tb, cases, true); }
+                try { fails = Replay(f, server, tb, cases); }
                 catch (Exception ex) { fails = 1; captured.WriteLine("    FAIL " + ex.GetType().Name + ": " + ex.Message); }
                 finally { Console.SetOut(oldOut); Console.SetError(oldErr); }
                 foreach (var k in cases.Keys.Where(k => !known.Contains(k))) where[k] = Path.GetFileName(f);

@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **A run that starts on the image already shown no longer times out.** After a build on the first training image,
+  `vision_suite_run_images` pressed First and waited 15 s for the display to change, which it never did. A press now
+  also counts as done when the status bar's total time changes, or when First/Last reached its end of the filmstrip and
+  the buttons are enabled again; if that is not seen either, the filmstrip moves off the frame and back.
+- **Stray keys in Vision Suite no longer break a build.** Keys typed while Vision Suite has the focus start an edit in
+  a cell (seen: "mssin" in P8), which disables the edit toolbar, so pastes failed and the refused-cell search blamed
+  that cell (100 s). Before every paste and every refused-cell search the connector now presses the formula bar's red X
+  (Cancel Changes) when it is enabled, and the build log says so. A refused paste explained by such an edit says
+  "build again" instead of searching. Escape is still the fallback.
+- **Validation: EdgeAISegment regions are at most 2448 x 2448 px.** Vision Suite refuses a larger one ("The ROI Width
+  cannot exceed 2448. The ROI Height cannot exceed 2448."); EdgeAIClassify took 4096 x 3000. A written-out region over
+  that size is now a validation error, and the `edge-ai` card says so.
+- **The connector keeps its disk use small on any PC**, cheaply and in the background when it starts:
+  - program copies an update left (`isvs-mcp.exe.old-*`) are deleted once nothing runs them, at start as well as at
+    the next install;
+  - self-tests and plan replays always remove their `%TEMP%\isvs-plan-*` folders (also when a check fails, or with
+    `--plan-replay`), and folders older than a day that a stopped run left go at the next start or test
+    (`ISVS_MCP_KEEP_TEMP=1` keeps them for a look);
+  - playback folders (`%LOCALAPPDATA%\ISVS-MCP\playback`, hard links: the images stay) not used for 14 days go. Logs
+    are still kept 14 days.
+
 ## 1.2.1 – 2026-10-14
 
 - **A build saves the job once.** The checks (`verify`) now run on the job as Vision Suite saved it, instead of on a

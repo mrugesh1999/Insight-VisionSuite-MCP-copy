@@ -54,7 +54,7 @@ namespace IsvsMcp
                     "base_job", S.Str("Existing signed .jobx to start from instead of a blank job (keeps its cells outside 'range')."),
                     "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true."),
                     "image", S.Str("Image file to load (Vision Suite Open Image) before pasting - the image a pattern is trained on. Preferred over 'frame'."),
-                    "frame", S.Str("Filmstrip frame to show before pasting, e.g. '0012' (less reliable than 'image')."),
+                    "frame", S.Str("Filmstrip frame to show before pasting: its label, e.g. '0012', or its position, e.g. '#12' (less reliable than 'image')."),
                     "verify", S.FreeObject("Checks on the loaded image before saving (nothing is saved if one fails): {max_errors:0 (cells allowed to show #ERR; " +
                                            "communications cells with no PLC/FTP/TCP partner on the PC, e.g. WriteResultsBuffer, WriteDiscrete, TCPClient, WriteImage to FTP, " +
                                            "and cells fed by them are reported separately and not counted; files on local storage (Storage 0) and 'input argument' errors count), " +
@@ -66,7 +66,7 @@ namespace IsvsMcp
                         "note", S.Str("What this step does, e.g. 'stop training'."),
                         "cells", S.Array(cellItem, "Cells to paste in this step."),
                         "press", S.Str("Layout designs: a button setting with build_trigger (e.g. 'TrainHinge') to press with this step's frame or image shown, so each pattern trains on its own image; the first paste leaves it unpressed."),
-                        "frame", S.Str("Filmstrip frame to show after this step's cells (the job runs on it), e.g. '0041'."),
+                        "frame", S.Str("Filmstrip frame to show after this step's cells (the job runs on it): a label, e.g. '0041', or a position, e.g. '#41'."),
                         "image", S.Str("Or an image file to open after this step's cells."),
                         "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
@@ -116,7 +116,7 @@ namespace IsvsMcp
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
                     "playback", S.Bool("Show the images from the Record/Playback filmstrip, stepped with its First/Next buttons (default true; a filmstrip that already holds them is used as it is). false = File > Open Image per image."),
-                    "frames", S.StrArray("Filmstrip frame labels to run instead, e.g. ['0012','0013']. Default: every frame in the filmstrip."),
+                    "frames", S.StrArray("Filmstrip frames to run instead: labels, e.g. ['0012','0013'], or positions, e.g. ['#12'] (the 12th frame; labels repeat when two files share a number). Default: every frame in the filmstrip."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
                     "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
                     "max_size", S.Int("Longest side of each screenshot (default 1200).", 200, 4096))),
@@ -133,7 +133,7 @@ namespace IsvsMcp
                     "image", S.Str("Image file to load first (Open Image), e.g. 'images/part_07.bmp' in the project folder."),
                     "title", S.Str("Short title shown above the screenshot in the chat."),
                     "note", S.Str("What the user should look at - shown with the screenshot in the chat."),
-                    "frame", S.Str("Filmstrip frame label, e.g. '0013'. Omit both to capture the current image."),
+                    "frame", S.Str("Filmstrip frame: its label, e.g. '0013', or its position, e.g. '#13' (labels repeat when two files share a number). Omit both to capture the current image."),
                     "part", S.Enum("What to capture (default image).", "image", "sheet", "display", "window"),
                     "max_size", S.Int("Longest side in pixels (default 1600).", 200, 4096)))
                 ,
@@ -427,7 +427,9 @@ namespace IsvsMcp
                 }
                 catch (Exception ex) { Log.Write("Could not match the filmstrip to the images: " + ex.Message); }
             }
-            var frames = images.Count > 0 ? images : args.Arr("frames") != null ? args.Arr("frames").Select(Json.AsString).ToList() : VisionSuiteImport.FrameNames(main);
+            // every frame of the filmstrip by its position (#1, #2, ...): two recordings with the same frame number both run
+            var frames = images.Count > 0 ? images : args.Arr("frames") != null ? args.Arr("frames").Select(Json.AsString).ToList()
+                         : VisionSuiteImport.FrameNames(main).Select((l, i) => "#" + (i + 1)).ToList();
             if (frames.Count == 0) throw new ToolException("No images: pass images ('train', 'test', a folder or files) or load images into the Record/Playback filmstrip.");
             // only a run without the job's own log needs copies (made in Claude-Runs on the way)
             var runDir = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Runs");

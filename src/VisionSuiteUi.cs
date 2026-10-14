@@ -425,11 +425,33 @@ namespace IsvsMcp
         public static void PasteAtSelection(AutomationElement main, int timeoutMs = 60000)
         {
             var btn = Locate(main, "SpreadsheetEditor_PasteToolBarButton");
-            if (!WaitUntil(timeoutMs, () => PasteReady(main)))
-                throw new ToolException("Vision Suite's Paste button stayed disabled for " + (timeoutMs / 1000) + " s (still busy, or no cell selected). Nothing more was pasted.");
+            // a formula left in the middle of an edit in the formula bar (its green check and red X showing) keeps Paste
+            // disabled until the edit is accepted or cancelled: after a moment, cancel it as the red X does (Escape to
+            // Vision Suite's own window). Never accept it: that would write the unfinished formula into a cell.
+            bool escaped = false;
+            var sw = Stopwatch.StartNew();
+            if (!WaitUntil(timeoutMs, () =>
+            {
+                if (PasteReady(main)) return true;
+                if (!escaped && sw.ElapsedMilliseconds > 2000) { escaped = true; CancelFormulaEdit(main); }
+                return false;
+            }))
+                throw new ToolException("Vision Suite's Paste button stayed disabled for " + (timeoutMs / 1000) + " s (still busy, no cell selected, or a formula edit " +
+                                        "that Escape did not cancel: press the red X next to the formula bar). Nothing more was pasted.");
             object p;
             if (!btn.TryGetCurrentPattern(InvokePattern.Pattern, out p)) throw new ToolException("The Paste button cannot be clicked via UI Automation.");
             ((InvokePattern)p).Invoke();
+        }
+
+        /// <summary>Cancels an edit in progress in the formula bar, as its red X does: Escape posted to Vision Suite's own
+        /// window (the element with keyboard focus, the formula box, gets it). Nothing else on the PC receives a key.</summary>
+        public static void CancelFormulaEdit(AutomationElement main)
+        {
+            var hwnd = new IntPtr(main.Current.NativeWindowHandle);
+            if (hwnd == IntPtr.Zero) return;
+            PostMsg(hwnd, 0x0100, new IntPtr(0x1B), new IntPtr(0x00010001));                 // WM_KEYDOWN, VK_ESCAPE
+            PostMsg(hwnd, 0x0101, new IntPtr(0x1B), new IntPtr(unchecked((int)0xC0010001)));  // WM_KEYUP
+            Log.Write("Paste was disabled: sent Escape to cancel a formula edit left in the formula bar");
         }
 
         /// <summary>True when Vision Suite would accept a paste now (it is idle and a cell is selected).</summary>

@@ -148,7 +148,7 @@ namespace IsvsMcp
                         // go to the frame next to it with the step's cells unchanged, then one press shows the frame with
                         // them, so a Train switch set here trains on that frame only
                         var names = FrameNames(main);
-                        int ti = names.FindIndex(x => string.Equals(x, t.Frame, StringComparison.OrdinalIgnoreCase));
+                        int ti = FrameIndex(names, t.Frame);
                         if (ti < 0) throw new ToolException("Frame '" + t.Frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
                         if (names.Count > 1) step("Next to it first: " + GoToFrame(main, names[ti > 0 ? ti - 1 : 1], ref filmPos));
                     }
@@ -994,10 +994,20 @@ namespace IsvsMcp
         /// (default: the image changes). The last press always lands on the frame, so the job has just run on it; when the
         /// filmstrip is already there it moves off and back.
         /// </summary>
+        /// <summary>A frame by its label ("0012", the number in the file name) or by its position ("#12", the 12th frame,
+        /// 1-based). Labels can repeat (Frame_0007 recorded twice): a position reaches every frame. -1 when not there.</summary>
+        public static int FrameIndex(List<string> names, string frame)
+        {
+            int k;
+            if (!string.IsNullOrEmpty(frame) && frame.StartsWith("#") && int.TryParse(frame.Substring(1), out k))
+                return k >= 1 && k <= names.Count ? k - 1 : -1;
+            return names.FindIndex(x => string.Equals(x, frame, StringComparison.OrdinalIgnoreCase));
+        }
+
         public static string GoToFrame(AutomationElement main, string frame, ref int pos, Func<string, bool> press = null)
         {
             var names = FrameNames(main);
-            int n = names.Count, target = names.FindIndex(x => string.Equals(x, frame, StringComparison.OrdinalIgnoreCase));
+            int n = names.Count, target = FrameIndex(names, frame);
             if (target < 0) throw new ToolException("Frame '" + frame + "' is not in the Record/Playback filmstrip. Frames: " + string.Join(", ", names.ToArray()));
             if (press == null) press = which => { long before = ImageFingerprint(); PressFilmstrip(main, which); return WaitForNewImage(before, 15000); };
             var sw = Stopwatch.StartNew();

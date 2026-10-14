@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -489,7 +489,7 @@ namespace IsvsMcp
                         {
                             var part = VisionSuiteUi.Locate(main, args[2], required: false);
                             if (part == null) { Console.WriteLine("not found: " + args[2]); break; }
-                            foreach (var line in VisionSuiteUi.Dump(part, depth)) Console.WriteLine(line);
+                            foreach (var line in (args.Contains("--rich") ? VisionSuiteUi.DumpRich(part, depth) : VisionSuiteUi.Dump(part, depth))) Console.WriteLine(line);
                         }
                         else
                             foreach (var d in VisionSuiteUi.Dialogs())
@@ -609,6 +609,42 @@ namespace IsvsMcp
                         }
                         Console.WriteLine("=== property sheet");
                         foreach (var line in VisionSuiteUi.DumpRich(w, depth)) Console.WriteLine(line);
+                        break;
+                    }
+                case "menuitem":
+                    {
+                        // invokes a menu item by its automation id: --vs menuitem View Menu_SnippetsPanel
+                        VisionSuiteImport.InvokeMenuItem(VisionSuiteUi.MainWindow(), args[2], args[3]);
+                        Console.WriteLine("invoked " + args[2] + " > " + args[3]);
+                        break;
+                    }
+                case "panel":
+                    {
+                        // brings a docked panel to the front by its title: --vs panel Functions
+                        var shown = VisionSuiteUi.ShowPanel(VisionSuiteUi.MainWindow(), args.Length > 2 ? args[2] : "Functions");
+                        Console.WriteLine("showing: " + (args.Length > 2 ? args[2] : "Functions") + " " + shown.Current.BoundingRectangle);
+                        break;
+                    }
+                case "acq":
+                    {
+                        // the Acquisition panel: --vs acq (shows its fields), --vs acq <exposure ms> <gain factor> (sets them)
+                        var main = VisionSuiteUi.MainWindow();
+                        if (args.Length > 2 && args[2] == "rects")
+                        {
+                            var dock = VisionSuiteUi.Locate(main, "DockingManager");
+                            foreach (System.Windows.Automation.AutomationElement pane in dock.FindAll(System.Windows.Automation.TreeScope.Children, System.Windows.Automation.Condition.TrueCondition))
+                            {
+                                Console.WriteLine(pane.Current.AutomationId + " " + pane.Current.BoundingRectangle);
+                                foreach (System.Windows.Automation.AutomationElement it in pane.FindAll(System.Windows.Automation.TreeScope.Children, System.Windows.Automation.Condition.TrueCondition))
+                                    Console.WriteLine("   " + it.Current.Name + " | " + it.Current.ControlType.ProgrammaticName + " | " + it.Current.BoundingRectangle + (it.Current.IsOffscreen ? " offscreen" : ""));
+                            }
+                            break;
+                        }
+                        var panel = VisionSuiteUi.AcquisitionPanel(main);
+                        if (args.Length > 3)
+                            foreach (var line in VisionSuiteUi.SetAcquisition(panel, Json.AsDouble(args[2], double.NaN), Json.AsDouble(args[3], double.NaN))) Console.WriteLine(line);
+                        foreach (var line in VisionSuiteUi.DumpRich(panel, args.Length > 4 ? int.Parse(args[4]) : 16).Where(l => l.Contains("Edit") || l.Contains("Text name=") || l.Contains("Spinner") || l.Contains("Value")))
+                            Console.WriteLine(line);
                         break;
                     }
                 case "filmstrip":

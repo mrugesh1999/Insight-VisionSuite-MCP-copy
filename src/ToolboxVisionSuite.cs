@@ -36,8 +36,8 @@ namespace IsvsMcp
                     "A0 = AcquireImage exists; the design places every tool, including training its own PatMax pattern), opens base_job, or edits the open job " +
                     "(start_from='open'), (3) loads 'image' (the training image), (4) pastes all cells at once, (5) runs the 'then' steps (e.g. a Train setting back " +
                     "to 0), (6) checks the job on the image ('verify') - nothing is saved if a check fails, (7) Save Job As save_as (Vision Suite signs it), " +
-                    "(8) re-reads the saved file, reports every named Result_*/Speed_* value (Speed_TotalMs = total inspection time) and writes the job package " +
-                    "(report, sheet picture, design file, .zip) to Claude-Docs. ALWAYS run dry_run=true and preview_sheet first. Needs Vision Suite connected " +
+                    "(8) re-reads the saved file, reports every named Result_*/Speed_* value (Speed_TotalMs = total inspection time) and keeps the design in " +
+                    "Claude-Designs (the report is written once, by document_job, when the job is final). ALWAYS run dry_run=true and preview_sheet first. Needs Vision Suite connected " +
                     "and Offline (quick_start); tell the user not to touch Vision Suite meanwhile. A long build returns a task id: then call wait_for_task. " +
                     "'WebException: NotFound' from Vision Suite means it rejected a cell (name, timer function or syntax rule), never the size.",
                 InputSchema = S.Object(S.Props(
@@ -110,12 +110,12 @@ namespace IsvsMcp
                               "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
                               "Fastest with a job that logs a CSV line per image on the camera's storage (layout outputs.data with storage 'local'): on the emulator " +
                               "each image's line is read as it runs, nothing is saved and the job stays open as it is. Otherwise each image's results come from a copy " +
-                              "Vision Suite saves after running on it, and the job file is re-opened at the end. The job package (report with results per set, screenshots, PDF, .zip) is refreshed. Unsaved " +
+                              "Vision Suite saves after running on it, and the job file is re-opened at the end. Results and one screenshot per image are recorded for the report, which document_job writes once when the job is final. Unsaved " +
                               "changes in Vision Suite are first saved over the job file (a job in the project, with a backup) or the run stops so the user saves them. Always " +
                               "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
-                    "playback", S.Bool("Load the images into the Record/Playback filmstrip and play them from there (default false: File > Open Image per image)."),
+                    "playback", S.Bool("Show the images from the Record/Playback filmstrip, stepped with its First/Next buttons (default true; a filmstrip that already holds them is used as it is). false = File > Open Image per image."),
                     "frames", S.StrArray("Filmstrip frame labels to run instead, e.g. ['0012','0013']. Default: every frame in the filmstrip."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
                     "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
@@ -149,8 +149,10 @@ namespace IsvsMcp
                               "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
                               "resolution from the reference data, results per training and test set with inspection times, OK/NG evidence images, how the job " +
                               "works, settings and functions, maintenance and next steps), a picture of the sheet, the design file and a .zip of everything incl. " +
-                              "the signed .jobx. import_to_vision_suite and vision_suite_run_images refresh it automatically; call it to add or change the " +
-                              "application content (application: customer requirements, findings, proposed system, assessment) or the wording. open=true opens the PDF.",
+                              "the signed .jobx. Builds and runs only record results (runs.json, one screenshot per image); the report is written here, ONCE, " +
+                              "when the job is final and every image has been run - not after each build or run. Give it the application content (application: " +
+                              "customer requirements, findings, proposed system, assessment) and the wording. clean_up=true at completion moves what the builds and " +
+                              "runs left (run and check copies, backups, stale screenshots, old designs, playback folders) to the Recycle Bin. open=true opens the PDF.",
                 InputSchema = S.Object(S.Props(
                     "job", S.Str("The .jobx (absolute or workspace-relative)."),
                     "title", S.Str("Report title (default: the layout title or job name)."),
@@ -158,6 +160,8 @@ namespace IsvsMcp
                     "maintenance", S.Str("How to look after the job; '- ' lines become bullets (default: the design's 'maintenance')."),
                     "legend", S.Str("What the colours on the image mean."),
                     "application", S.FreeObject(ApplicationSchemaHelp),
+                    "clean_up", S.Bool("At completion (the job and this report are final): move the run and check copies, backups, screenshots no run refers to, " +
+                                       "designs of jobs that are gone, a duplicate spec file and the playback folders to the Recycle Bin, and list them (default false)."),
                     "open", S.Bool("Open the report (PDF if it was made) on the user's PC (default false).")), "job"),
                 Handler = DocumentJob
             });
@@ -191,11 +195,12 @@ namespace IsvsMcp
         {
             var job = Cfg.Resolve(args.Str("job"));
             var html = Path.Combine(JobPackage.Folder(job), Path.GetFileNameWithoutExtension(job) + ".html");
-            JsonObject pkg = null;
-            if (!File.Exists(html) || File.GetLastWriteTimeUtc(html) < File.GetLastWriteTimeUtc(job)) pkg = JobPackage.Build(this, job, null, null, null);
+            // the panel shows the report there is; it never writes one (the report is written once, by document_job)
             var r = new ToolResult().Text("Job report of " + Cfg.Display(job) + " shown in the chat.");
             var o = JobPackage.Paths(job);
-            o["html"] = File.ReadAllText(html, Encoding.UTF8);
+            o["html"] = File.Exists(html) ? File.ReadAllText(html, Encoding.UTF8)
+                : "<!doctype html><meta charset=\"utf-8\"><body style=\"font:14px Arial,sans-serif;margin:24px\"><b>No report yet.</b> " +
+                  "The report is written once, when the job is final and every image has been run (document_job).</body>";
             o["title"] = Path.GetFileNameWithoutExtension(job);
             r.Structured = o;
             return r;
@@ -220,9 +225,18 @@ namespace IsvsMcp
                 }
                 JobPackage.SaveDesign(job, design);
             }
+            // clean up first, so the final package (its .zip) holds only the screenshots of the recorded runs
+            var removed = args.Bool("clean_up") ? JobPackage.CleanUp(job, p => Cfg.Display(p)) : null;
             var pkg = JobPackage.Build(this, job, null, null, null);
             var r = new ToolResult().Text("Job package for " + Cfg.Display(job) + " is ready.");
             JobPackage.Describe(this, pkg, r, true);
+            if (removed != null)
+            {
+                r.Text(removed.Count == 0 ? "Clean-up: nothing to remove; the folder holds only the job, its design, the image sets and this report."
+                       : "Clean-up: moved " + removed.Count + " item(s) the builds and runs left to the Recycle Bin (restore from there if one is still needed):\n- " +
+                         string.Join("\n- ", removed.ToArray()));
+                Session.Note("clean", "Cleaned up " + removed.Count + " leftover item(s)");
+            }
             if (args.Bool("open")) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Json.AsString(pkg["pdf"] ?? pkg["report"])) { UseShellExecute = true }); r.Text("Opened the report on the user's PC."); }
             return r;
         }
@@ -375,7 +389,8 @@ namespace IsvsMcp
                 else images.Add(pth);
             }
             images = images.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            bool playback = args.Bool("playback") && images.Count > 0;
+            // the filmstrip is the default way to show images (the engineer's way): Open Image per image only when asked
+            bool playback = (args.Has("playback") ? args.Bool("playback") : true) && images.Count > 0;
             // the filmstrip the user loaded may already hold these images (frame "0096" = Image_0096_...bmp): then the run
             // steps through it with the Record/Playback buttons, as a person would, instead of opening every file
             List<string> filmFiles = null, filmFrames = null;
@@ -391,8 +406,8 @@ namespace IsvsMcp
             }
             var frames = images.Count > 0 ? images : args.Arr("frames") != null ? args.Arr("frames").Select(Json.AsString).ToList() : VisionSuiteImport.FrameNames(main);
             if (frames.Count == 0) throw new ToolException("No images: pass images ('train', 'test', a folder or files) or load images into the Record/Playback filmstrip.");
+            // only a run without the job's own log needs copies (made in Claude-Runs on the way)
             var runDir = Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Runs");
-            Directory.CreateDirectory(runDir);
             string shotMode = args["screenshots"] is bool ? ((bool)args["screenshots"] ? "all" : "none") : (args.Str("screenshots") ?? (frames.Count <= 8 ? "all" : "fails"));
             int maxSize = Json.AsInt(args["max_size"] ?? 1200, 1200);
             // a file found by the job's name only may be another job of the same name: it is never saved over, unless it
@@ -417,6 +432,7 @@ namespace IsvsMcp
                 }
                 if (log != null) return RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
                 // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
+                Directory.CreateDirectory(runDir);
                 var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
                 return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved);
             });
@@ -646,8 +662,8 @@ namespace IsvsMcp
                                        "at", DateTime.Now.ToString("HH:mm"));
             Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
                          (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
-            try { say("Writing the job report"); JobPackage.Describe(this, JobPackage.Build(this, jobFile, null, null, null), result, false); }
-            catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
+            // results and screenshots are recorded for the report; the report itself is written once, by document_job, when the job is final
+            result.Text("Recorded for the report: " + frames.Count + " image(s). The report is written once, with document_job, when the job is final.");
             return result;
         }
 
@@ -823,8 +839,8 @@ namespace IsvsMcp
                                        "at", DateTime.Now.ToString("HH:mm"));
             Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
                          (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
-            try { say("Writing the job report"); JobPackage.Describe(this, JobPackage.Build(this, jobFile, null, null, null), result, false); }
-            catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
+            // results and screenshots are recorded for the report; the report itself is written once, by document_job, when the job is final
+            result.Text("Recorded for the report: " + frames.Count + " image(s). The report is written once, with document_job, when the job is final.");
             return result;
         }
 
@@ -1153,8 +1169,9 @@ namespace IsvsMcp
                 if (patchOpen) JobPackage.MergePatch(output, designArgs, baseJob);
                 else JobPackage.SaveDesign(output, designArgs);
                 JobPackage.ClearRuns(output);
-                JobPackage.Describe(this, JobPackage.Build(this, output, null, null, null), result, false);
-                result.Text("Next: run the job on the training images while improving it (vision_suite_run_images images='train'), then once on the held-back test images (images='test') to measure it - each run adds results, speed and screenshots to the report.");
+                // no report here: it is written once, by document_job, when the job is final
+                result.Text("Next: run the job on the training images while improving it (vision_suite_run_images images='train'), then once on the held-back test images (images='test') to measure it. " +
+                            "Each run records results, speed and one screenshot per image; when the job is final, document_job writes the report once (clean_up=true removes the leftovers).");
             }
             catch (Exception ex) { result.Text("(Could not write the job package: " + ex.Message + ")"); }
             if (passStep != null) result.Text(passStep);

@@ -873,6 +873,103 @@ namespace IsvsMcp
         [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
 
+        /// <summary>
+        /// The Acquisition panel of the spreadsheet editor (the right-hand docked pane's "Acquisition" tab), brought to the
+        /// front: each docked pane is a tab control whose items are the panels; the panel's title text says which it is.
+        /// Searches stay inside the editor (never the whole desktop).
+        /// </summary>
+        public static AutomationElement AcquisitionPanel(AutomationElement main)
+        {
+            return ShowPanel(main, "Acquisition");
+        }
+
+        /// <summary>
+        /// Brings a docked panel of the spreadsheet editor to the front by its title ("Functions", "Acquisition",
+        /// "Snippets", ...) and returns its body. The panel tabs (AvalonDock LayoutAnchorable items) offer no UI Automation
+        /// pattern, so a tab header is clicked with mouse messages sent to the window (the pointer does not move). Vision
+        /// Suite handles such a click a moment later, so each tab is clicked once and its panel waited for, one at a time.
+        /// </summary>
+        public static AutomationElement ShowPanel(AutomationElement main, string panelTitle)
+        {
+            var dock = Locate(main, "DockingManager");
+            var panes = dock.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "LayoutAnchorablePaneControl"));
+            Func<AutomationElement, AutomationElement> bodyOf = pane => pane.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "LayoutAnchorableControl"));
+            Func<AutomationElement, bool> showing = pane =>
+            {
+                try
+                {
+                    var body = bodyOf(pane);
+                    var title = body == null ? null : body.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "DropDownControlArea"));
+                    var text = title == null ? "" : string.Join(" ", title.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>().Select(t => t.Current.Name).ToArray());
+                    return text.IndexOf(panelTitle, StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+                catch (ElementNotAvailableException) { return false; }
+            };
+            foreach (AutomationElement pane in panes) if (showing(pane)) return bodyOf(pane);
+            foreach (AutomationElement pane in panes)
+            {
+                var items = pane.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>()
+                                .Where(i => i.Current.Name.IndexOf("LayoutAnchorable", StringComparison.Ordinal) >= 0 && !i.Current.BoundingRectangle.IsEmpty)
+                                .OrderBy(i => i.Current.BoundingRectangle.Left).ToList();
+                foreach (var item in items)
+                {
+                    ClickByMessage(main, item.Current.BoundingRectangle, false);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (sw.ElapsedMilliseconds < 3000)
+                    {
+                        Thread.Sleep(200);
+                        if (showing(pane)) return bodyOf(pane);
+                    }
+                }
+            }
+            throw new ToolException("The " + panelTitle + " panel was not found in the spreadsheet editor.");
+        }
+
+        /// <summary>
+        /// Sets Exposure (ms) and Gain Factor in the Acquisition panel, as a person types them: the value box right of each
+        /// label, then Enter so the editor takes it (NaN leaves a value as it is). Returns what changed. The job keeps
+        /// them once it is saved.
+        /// </summary>
+        public static List<string> SetAcquisition(AutomationElement panel, double exposureMs, double gainFactor)
+        {
+            var done = new List<string>();
+            Func<string, AutomationElement> boxOf = label =>
+            {
+                var texts = panel.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>();
+                var t = texts.FirstOrDefault(x => x.Current.Name.Trim().StartsWith(label, StringComparison.OrdinalIgnoreCase) && !x.Current.IsOffscreen);
+                if (t == null) return null;
+                // the value box sits right of its label in the same row
+                var r = t.Current.BoundingRectangle;
+                var edits = panel.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)).Cast<AutomationElement>()
+                                 .Where(e => !e.Current.IsOffscreen && Math.Abs((e.Current.BoundingRectangle.Top + e.Current.BoundingRectangle.Bottom) / 2 - (r.Top + r.Bottom) / 2) < r.Height &&
+                                             e.Current.BoundingRectangle.Left > r.Left).OrderBy(e => e.Current.BoundingRectangle.Left).ToList();
+                return edits.FirstOrDefault();
+            };
+            Action<string, double, string> set = (label, value, fmt) =>
+            {
+                if (double.IsNaN(value)) return;
+                var box = boxOf(label);
+                object vp;
+                if (box == null || !box.TryGetCurrentPattern(ValuePattern.Pattern, out vp)) { done.Add(label + ": value box not found"); return; }
+                var v = (ValuePattern)vp;
+                var before = v.Current.Value;
+                box.SetFocus();
+                v.SetValue(value.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture));
+                System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+                Thread.Sleep(700);
+                done.Add(label + ": " + before + " -> " + v.Current.Value);
+            };
+            set("Exposure", exposureMs, "0.###");
+            set("Gain", gainFactor, "0.###");
+            return done;
+        }
+
+        /// <summary>Asks a window to close (WM_CLOSE), as its title-bar X does: for a dialog whose buttons are not there yet.</summary>
+        public static void PostClose(IntPtr hwnd)
+        {
+            PostMessage(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+        }
+
         /// <summary>Presses a dialog button by caption. Uses the UI Automation Invoke pattern when offered,
         /// otherwise sends the button's WM_COMMAND to its dialog (what a mouse click on it produces).</summary>
         public static bool PressButton(AutomationElement dialog, params string[] captions)

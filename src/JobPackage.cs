@@ -78,7 +78,8 @@ namespace IsvsMcp
             return SaveDesign(jobPath, design);
         }
 
-        /// <summary>Forgets earlier test-image results (the job was rebuilt, so they no longer apply).</summary>
+        /// <summary>Forgets earlier test-image results (the job was rebuilt, so they no longer apply), screenshots included
+        /// (JPEG since 1.1.0, PNG before).</summary>
         public static void ClearRuns(string jobPath)
         {
             var dir = Folder(jobPath);
@@ -87,7 +88,8 @@ namespace IsvsMcp
                 var runs = Path.Combine(dir, "runs.json");
                 if (File.Exists(runs)) File.Delete(runs);
                 var shots = Path.Combine(dir, "screenshots");
-                if (Directory.Exists(shots)) foreach (var f in Directory.GetFiles(shots, "*.png")) File.Delete(f);
+                if (Directory.Exists(shots))
+                    foreach (var f in Directory.GetFiles(shots).Where(f => Regex.IsMatch(f, @"\.(jpe?g|png)$", RegexOptions.IgnoreCase))) File.Delete(f);
             }
             catch (Exception ex) { Log.Write("Could not clear old runs: " + ex.Message); }
         }
@@ -111,6 +113,110 @@ namespace IsvsMcp
             }
             string mime; int w, h; double scale; System.Drawing.Size src;
             return ImageTools.Render(path, crop, maxSize, figure != null ? 4 : 1, figure != null && figure.Bool("stretch"), overlays, "jpeg", out mime, out w, out h, out scale, out src);
+        }
+
+        /// <summary>
+        /// The clean-up at the end of a job (document_job clean_up=true): what the builds and test runs left beside the
+        /// job goes to the Recycle Bin, so the project keeps one job file, its design, the image sets and the final
+        /// report. Removed: every copy in Claude-Runs (check and run copies), every backup in Claude-Backups, screenshots
+        /// no recorded run refers to, designs and report folders of jobs that are not in the folder any more (probes,
+        /// earlier versions), a spec file beside the job that duplicates its kept design, and the connector's playback
+        /// folders for the job (hard links, the images stay). Returns one line per item removed.
+        /// </summary>
+        public static List<string> CleanUp(string jobPath, Func<string, string> display)
+        {
+            var removed = new List<string>();
+            var jobDir = Path.GetDirectoryName(jobPath);
+            var name = Path.GetFileNameWithoutExtension(jobPath);
+            Func<string, bool> jobExists = n => File.Exists(Path.Combine(jobDir, n + ".jobx"));
+            Action<string> file = f =>
+            {
+                try
+                {
+                    long size = new FileInfo(f).Length;
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(f, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    removed.Add(display(f) + " (" + (size / 1024) + " KB)");
+                }
+                catch (Exception ex) { Log.Write("Clean-up: could not remove " + f + ": " + ex.Message); }
+            };
+            Action<string> folder = d =>
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) return;
+                    int n = Directory.GetFiles(d, "*", SearchOption.AllDirectories).Length;
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(d, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    removed.Add(display(d) + "\\ (" + n + " file(s))");
+                }
+                catch (Exception ex) { Log.Write("Clean-up: could not remove " + d + ": " + ex.Message); }
+            };
+            Action<string> dropIfEmpty = d =>
+            {
+                try { if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); } catch (Exception) { }
+            };
+
+            // copies made while building and testing: none of them is the job
+            var runs = Path.Combine(jobDir, "Claude-Runs");
+            if (Directory.Exists(runs)) { foreach (var f in Directory.GetFiles(runs, "*", SearchOption.AllDirectories)) file(f); foreach (var d in Directory.GetDirectories(runs)) folder(d); dropIfEmpty(runs); }
+            var backups = Path.Combine(jobDir, "Claude-Backups");
+            if (Directory.Exists(backups)) { foreach (var f in Directory.GetFiles(backups, "*", SearchOption.AllDirectories)) file(f); dropIfEmpty(backups); }
+
+            // designs and report folders of jobs that are gone (probes, bisects, versions kept as backups)
+            var designs = Path.Combine(jobDir, "Claude-Designs");
+            if (Directory.Exists(designs))
+                foreach (var f in Directory.GetFiles(designs, "*.design.json"))
+                {
+                    var n = Path.GetFileName(f); n = n.Substring(0, n.Length - ".design.json".Length);
+                    if (!jobExists(n)) file(f);
+                }
+            var docs = Path.Combine(jobDir, "Claude-Docs");
+            if (Directory.Exists(docs))
+                foreach (var d in Directory.GetDirectories(docs))
+                    if (!jobExists(Path.GetFileName(d))) folder(d);
+
+            // screenshots of runs that are not in the report (an earlier job version, another working distance)
+            var dir = Folder(jobPath);
+            var shots = Path.Combine(dir, "screenshots");
+            if (Directory.Exists(shots))
+            {
+                var keep = new HashSet<string>(LoadRuns(jobPath).Where(r => r.ScreenshotPath != null).Select(r => Path.GetFullPath(r.ScreenshotPath)), StringComparer.OrdinalIgnoreCase);
+                foreach (var f in Directory.GetFiles(shots)) if (!keep.Contains(Path.GetFullPath(f))) file(f);
+            }
+
+            // the spec file a design was imported from, when it duplicates the design kept in Claude-Designs
+            var spec = Path.Combine(jobDir, name + ".design.json");
+            var kept = DesignPath(jobPath);
+            if (File.Exists(spec) && File.Exists(kept) && SameLayout(spec, kept)) file(spec);
+
+            // playback folders the connector made for this job (hard links: the images themselves stay)
+            try
+            {
+                var pb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ISVS-MCP", "playback");
+                if (Directory.Exists(pb))
+                    foreach (var d in Directory.GetDirectories(pb, VisionSuiteImport.BaseJobName(name) + "-*"))
+                    {
+                        int n = Directory.GetFiles(d).Length;
+                        Directory.Delete(d, true);
+                        removed.Add("playback folder " + Path.GetFileName(d) + " (" + n + " link(s); the images stay)");
+                    }
+            }
+            catch (Exception ex) { Log.Write("Clean-up: playback folders: " + ex.Message); }
+            return removed;
+        }
+
+        /// <summary>True when two design files describe the same job (same layout, cells and verify).</summary>
+        private static bool SameLayout(string a, string b)
+        {
+            try
+            {
+                var x = Json.Parse(File.ReadAllText(a, Encoding.UTF8)) as JsonObject;
+                var y = Json.Parse(File.ReadAllText(b, Encoding.UTF8)) as JsonObject;
+                if (x == null || y == null) return false;
+                foreach (var k in new[] { "layout", "cells", "verify" })
+                    if (Json.Write(x[k]) != Json.Write(y[k])) return false;
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         /// <summary>Stores one test image's named results and screenshot.</summary>

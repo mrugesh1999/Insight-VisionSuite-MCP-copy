@@ -7,12 +7,18 @@ connector keeps a copy next to the job:
 ```
 <project folder>/
   Claude-Designs/<Job>.design.json         the design (reuse it, change it, rebuild from it)
-  Claude-Docs/<Job>/<Job>.html             the job report, refreshed after every build and test run
+  Claude-Docs/<Job>/<Job>.html             the job report, written once by document_job when the job is final
   Claude-Docs/<Job>/<Job>-package.zip      report + sheet picture + design + screenshots + the signed .jobx
-  Claude-Runs/                             one saved copy per test image (where the results are read from)
+  Claude-Runs/                             working copies (the build's __check copy; run copies only for a job without a CSV log)
   Claude-Backups/                          the job that was open in Vision Suite before each build, and the job file
                                            before a test run saved unsaved changes over it
 ```
+
+One job file is run in place: test runs step the Record/Playback filmstrip with its First/Next buttons and read the
+job's own CSV log (`outputs.data` with `storage: "local"`), so nothing is saved per image. Builds and runs only record
+results (`runs.json`, one screenshot per image). The report is written **once**, by `document_job`, when the job is
+final, and `document_job clean_up=true` then moves what the work left (Claude-Runs, Claude-Backups, screenshots no run
+refers to, designs of jobs that are gone, the playback folders) to the Recycle Bin.
 
 To rebuild a job, or start a new job from an old one, ask Claude, for example: *"Build
 Claude-Designs/Cap-Check.design.json again with FAIL at 35 %."* Claude passes the file as `spec_file`; any field you

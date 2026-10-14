@@ -709,24 +709,62 @@ namespace IsvsMcp
 
         private static void SetFileName(AutomationElement fileDialog, string path)
         {
-            var edit = fileDialog.FindFirst(TreeScope.Descendants, new AndCondition(
+            // the file dialog builds its controls after its window appears (its title can still be empty then), so the
+            // File name box is looked for over a few seconds rather than once
+            var cond = new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
                                 new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
-                                new PropertyCondition(AutomationElement.NameProperty, "File name:"))));
-            object p;
-            if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out p))
+                                new PropertyCondition(AutomationElement.NameProperty, "File name:")));
+            object p = null;
+            var sw = Stopwatch.StartNew();
+            while (true)
             {
-                VisionSuiteUi.Cancel(fileDialog);
-                throw new ToolException("File name box not found in the '" + fileDialog.Current.Name + "' dialog.");
+                try
+                {
+                    var edit = fileDialog.FindFirst(TreeScope.Descendants, cond);
+                    if (edit != null && edit.TryGetCurrentPattern(ValuePattern.Pattern, out p)) break;
+                }
+                catch (ElementNotAvailableException) { }
+                p = null;
+                if (sw.ElapsedMilliseconds > 8000) break;
+                Thread.Sleep(250);
+            }
+            if (p == null)
+            {
+                CloseDialog(fileDialog);
+                throw new ToolException("File name box not found in the file dialog within 8 s; the dialog was closed again, nothing changed.");
             }
             ((ValuePattern)p).SetValue(path);
             Thread.Sleep(200);
             if (!string.Equals(((ValuePattern)p).Current.Value, path, StringComparison.OrdinalIgnoreCase))
             {
-                VisionSuiteUi.Cancel(fileDialog);
-                throw new ToolException("Could not type the file name into the '" + fileDialog.Current.Name + "' dialog.");
+                CloseDialog(fileDialog);
+                throw new ToolException("Could not type the file name into the file dialog; the dialog was closed again, nothing changed.");
             }
+        }
+
+        /// <summary>
+        /// Closes a dialog the connector opened and could not use, and checks that it has gone: Cancel, then the window's
+        /// own Close, then WM_CLOSE. A dialog left open blocks the next Open Image or Save Job As (and a person had to
+        /// close it by hand).
+        /// </summary>
+        private static void CloseDialog(AutomationElement d)
+        {
+            int handle = 0;
+            try { handle = d.Current.NativeWindowHandle; } catch (Exception) { }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    if (attempt < 3) VisionSuiteUi.Cancel(d);
+                    else if (handle != 0) VisionSuiteUi.PostClose(new IntPtr(handle));
+                }
+                catch (Exception) { }
+                Thread.Sleep(500);
+                if (handle != 0 && !Handles().Contains(handle)) return;
+            }
+            Log.Write("A file dialog the connector opened did not close (window " + handle + ").");
         }
 
         /// <summary>Dismisses an unexpected dialog with the least destructive button available.</summary>

@@ -49,7 +49,7 @@ $cscArgs = @(
     '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/utf8output',
     "/out:$exe",
     '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
-    '/reference:System.Management.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll'
+    '/reference:System.Management.dll', '/reference:Microsoft.VisualBasic.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll'
 ) + $resources + $uia + $src
 
 & $csc @cscArgs

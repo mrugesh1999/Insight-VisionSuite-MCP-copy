@@ -1,7 +1,27 @@
 # Changelog
 
-## 1.2.0 – 2026-10-13
+## 1.2.0 – 2026-10-14
 
+### Fixes and improvements since 1.1.1
+- **The report is written once**, by `document_job`, when the job is final: builds and runs only record results and one
+  screenshot per image. `document_job clean_up=true` then moves what the work left (run and check copies, backups,
+  screenshots no run refers to, designs of jobs that are gone, a duplicate spec file, the playback folders) to the
+  Recycle Bin and lists it.
+- **Runs use the Record/Playback filmstrip by default**, and frames can be given by position (`'#12'`) as well as by
+  label, so two recordings that share a frame number both run (#7).
+- **A file dialog the connector cannot use is closed again** (Cancel, Close, then WM_CLOSE) instead of being left open in
+  Vision Suite, and its File name box is looked for over a few seconds while the dialog builds (#8).
+- **Vision Suite states that used to stop a build:** a tooltip (the mouse resting on a tab) is no longer taken for an
+  open dialog; a formula left in the middle of an edit in the formula bar is cancelled (as the red X does) when it keeps
+  Paste disabled; a run mode that cannot be read is read again, and "could not read" is no longer reported as "Online".
+- **Saving over the open job's own file** settles between its two saves, retries once, and answers Windows' "already
+  exists, replace?" wherever it shows.
+- **Region colour formulas (#5)**: `PlotRegion(..., If({Result_Pass},0x32CD32,0xFF0000), ...)` pastes, saves and
+  verifies, alone and in a 1,280-cell job; the refusal in the report came from a Vision Suite in a stuck state. A real
+  refusal is now traced to its cell by the refused-cell search.
+- **Reference cards**: the Cognex Outputs block sums its 16 rows and writes 7 bits; one "select the Job Pass/Fail cell"
+  note in the playbook.
+- Diagnostics: `--vs menuitem`, `--vs panel`, `--vs acq` (read and set exposure and gain), `--vs dump --rich`.
 ### Application plans
 - **A plan per job (`job_plan`).** After studying and labelling the images, Claude starts a plan with your words (the
   goal, the PASS/FAIL rule, the line rate). The connector routes the request to one of 14 application types

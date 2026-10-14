@@ -59,6 +59,10 @@ Found while testing that job on the Record/Playback filmstrip:
 - **A locked PC no longer breaks a build half way.** While Windows is locked no program can use the clipboard, so a
   build now checks the clipboard before it changes anything and says so; clipboard writes also retry when another
   program holds the clipboard for a moment.
+- **The report PDF is written every time.** The browser that prints it can hand the work to a child process and exit
+  first, so the PDF was sometimes missing (or left as `.pdf.tmp`) and the package quietly listed none. The connector now
+  waits for the file, prints with a profile of its own each time, and when the old PDF is open in a viewer it saves the
+  new one beside it (`<job> (HH.mm).pdf`) and says so.
 - `isvs-mcp --selftest rules` checks these rules without Vision Suite; `isvs-mcp --vs filmstrip Next Next` presses the
   Record/Playback buttons and times each frame.
 

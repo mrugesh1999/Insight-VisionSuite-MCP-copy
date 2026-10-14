@@ -193,7 +193,8 @@ namespace IsvsMcp
             }, File.Exists(designPath) ? tb.Cfg.Display(designPath) : null, sheetPng, legend, app, cam);
             var pdf = Path.Combine(dir, name + ".pdf");
             string pdfNote;
-            if (!PrintToPdf(html, pdf, out pdfNote)) { pdf = null; Log.Write("No PDF: " + pdfNote); }
+            if (!PrintToPdf(html, ref pdf, out pdfNote)) { pdf = null; Log.Write("No PDF: " + pdfNote); }
+            else if (pdfNote != null) Log.Write(pdfNote);
 
             // one file to download: the folder plus the signed job
             var zip = Path.Combine(dir, name + "-package.zip");
@@ -210,7 +211,7 @@ namespace IsvsMcp
             if (File.Exists(zip)) File.Delete(zip);
             File.Move(tmp, zip);
 
-            return Json.Obj("folder", dir, "report", html, "pdf", pdf, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
+            return Json.Obj("folder", dir, "report", html, "pdf", pdf, "pdfNote", pdfNote, "sheet", sheetPng, "design", File.Exists(designPath) ? designPath : null, "zip", zip, "runs", runs.Count);
         }
 
         private static byte[] ToJpeg(byte[] png, int maxSide, long quality)
@@ -239,12 +240,23 @@ namespace IsvsMcp
         /// Prints the report to PDF with Microsoft Edge (part of Windows 10/11; Chrome as a fallback) in headless mode
         /// with its own temporary profile, so it never touches the user's browser. The report's CSS sets 16:9 pages.
         /// </summary>
-        public static bool PrintToPdf(string html, string pdf, out string note)
+        /// <remarks>When the old PDF is open in a viewer it cannot be replaced: the new one is saved beside it as
+        /// "&lt;name&gt; (HH.mm).pdf", <paramref name="pdf"/> points to it and <paramref name="note"/> says so.</remarks>
+        public static bool PrintToPdf(string html, ref string pdf, out string note)
         {
             note = null;
             var browser = FindBrowser();
             if (browser == null) { note = "Microsoft Edge / Chrome not found"; return false; }
-            var profile = Path.Combine(Path.GetTempPath(), "isvs-mcp-pdf-profile");
+            // a profile of its own each time: a second headless browser on a profile that is in use hands the job to the
+            // first one and exits without printing
+            var profile = Path.Combine(Path.GetTempPath(), "isvs-mcp-pdf-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            // profiles left by earlier prints whose browser was still closing
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "isvs-mcp-pdf-*"))
+                    if (Directory.GetLastWriteTimeUtc(d) < DateTime.UtcNow.AddHours(-1)) try { Directory.Delete(d, true); } catch (Exception) { }
+            }
+            catch (Exception) { }
             var tmp = pdf + ".tmp";
             try
             {
@@ -258,13 +270,47 @@ namespace IsvsMcp
                     var errTask = p.StandardError.ReadToEndAsync();
                     p.StandardOutput.ReadToEndAsync();
                     if (!p.WaitForExit(90000)) { try { p.Kill(); } catch (Exception) { } note = "the browser did not finish in 90 s"; return false; }
-                    if (!File.Exists(tmp) || new FileInfo(tmp).Length < 1000) { note = "no PDF written (" + (errTask.Result ?? "").Trim().Split('\n').LastOrDefault() + ")"; return false; }
+                    // the browser that was started can hand the printing to a child process and exit first: wait until the
+                    // file is there and has stopped growing
+                    long last = -1;
+                    for (int t0 = Environment.TickCount; Environment.TickCount - t0 < 30000; System.Threading.Thread.Sleep(300))
+                    {
+                        long len = File.Exists(tmp) ? new FileInfo(tmp).Length : -1;
+                        if (len >= 1000 && len == last) break;
+                        last = len;
+                    }
+                    if (!File.Exists(tmp) || new FileInfo(tmp).Length < 1000)
+                    {
+                        var err = errTask.IsCompleted ? (errTask.Result ?? "").Trim().Split('\n').LastOrDefault() : null;
+                        note = "no PDF written" + (string.IsNullOrEmpty(err) ? "" : " (" + err + ")");
+                        return false;
+                    }
                 }
-                if (File.Exists(pdf)) File.Delete(pdf);
-                File.Move(tmp, pdf);
+                try
+                {
+                    if (File.Exists(pdf)) File.Delete(pdf);
+                    File.Move(tmp, pdf);
+                    // copies saved while the PDF was open are out of date now
+                    foreach (var old in Directory.GetFiles(Path.GetDirectoryName(pdf), Path.GetFileNameWithoutExtension(pdf) + " (*).pdf"))
+                        try { File.Delete(old); } catch (IOException) { }
+                }
+                catch (IOException)
+                {
+                    // open in a PDF viewer or a browser tab: keep it and save the new report beside it
+                    var alt = Path.Combine(Path.GetDirectoryName(pdf), Path.GetFileNameWithoutExtension(pdf) + " (" + DateTime.Now.ToString("HH.mm") + ").pdf");
+                    if (File.Exists(alt)) File.Delete(alt);
+                    File.Move(tmp, alt);
+                    note = Path.GetFileName(pdf) + " is open in another program, so the new report is " + Path.GetFileName(alt) + ".";
+                    pdf = alt;
+                }
                 return true;
             }
             catch (Exception ex) { note = ex.Message; return false; }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+                try { if (Directory.Exists(profile)) Directory.Delete(profile, true); } catch (Exception) { }
+            }
         }
 
         private static string FindBrowser()
@@ -311,6 +357,7 @@ namespace IsvsMcp
             var sb = new StringBuilder();
             sb.AppendLine("Job package (open it, or download the .zip):");
             if (pkg["pdf"] != null) sb.AppendLine("  Report PDF (job and application overview, Cognex style):  " + Json.AsString(pkg["pdf"]));
+            if (pkg.Str("pdfNote") != null) sb.AppendLine("  (" + pkg.Str("pdfNote") + ")");
             sb.AppendLine("  Report:  " + Json.AsString(pkg["report"]));
             if (pkg["sheet"] != null) sb.AppendLine("  Sheet picture:  " + Json.AsString(pkg["sheet"]));
             if (pkg["design"] != null) sb.AppendLine("  Design (layout template, reusable):  " + Json.AsString(pkg["design"]));

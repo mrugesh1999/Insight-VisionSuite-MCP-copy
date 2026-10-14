@@ -548,6 +548,19 @@ namespace IsvsMcp
                         Console.WriteLine("after: " + val());
                         break;
                     }
+                case "readcells":
+                    {
+                        // the displayed values of some cells, without focus or files: --vs readcells T4,T5,T6
+                        var rcTime = System.Diagnostics.Stopwatch.StartNew();
+                        var vals = VisionSuiteUi.ReadCells(VisionSuiteUi.MainWindow(), args[2].Split(','));
+                        foreach (var a in args[2].Split(','))
+                        {
+                            string v;
+                            Console.WriteLine(a + " = " + (vals.TryGetValue(CellAddr.Normalize(a), out v) ? "'" + v + "'" : "(not in view)"));
+                        }
+                        Console.WriteLine("read in " + rcTime.ElapsedMilliseconds + " ms; foreground window is Vision Suite: " + VisionSuiteUi.IsForeground());
+                        break;
+                    }
                 case "setcell":
                     {
                         // sets a grid cell's value through UI Automation (a control cell: number box, checkbox): --vs setcell I7 1

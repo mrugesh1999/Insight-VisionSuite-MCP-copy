@@ -66,6 +66,15 @@ namespace IsvsMcp
         /// further down via the formula bar's address box.</summary>
         private static void Select(AutomationElement main, AutomationElement display, string address)
         {
+            // UI Automation first: no focus and no keys, so it works while the user works in another window
+            VisionSuiteUi.ShowGrid(main);
+            try
+            {
+                VisionSuiteUi.SelectCell(display, address);
+                if (VisionSuiteUi.SelectedCellIs(main, address)) return;
+            }
+            catch (ToolException) { }
+            catch (ElementNotAvailableException) { }
             int c, r;
             CellAddr.TryParse(address, out c, out r);
             if (r <= 40) { VisionSuiteUi.BringToFront(main); VisionSuiteUi.SelectCell(display, address); }

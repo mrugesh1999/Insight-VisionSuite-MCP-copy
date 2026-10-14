@@ -109,13 +109,15 @@ namespace IsvsMcp
                               "(the image sets come from image_sets). playback=true loads the images into Vision Suite's Record/Playback filmstrip (its open-folder " +
                               "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
                               "Fastest with a job that logs a CSV line per image on the camera's storage (layout outputs.data with storage 'local'): on the emulator " +
-                              "each image's line is read as it runs, nothing is saved and the job stays open as it is. Otherwise each image's results come from a copy " +
-                              "Vision Suite saves after running on it, and the job file is re-opened at the end. Results and one screenshot per image are recorded for the report, which document_job writes once when the job is final. Unsaved " +
-                              "changes in Vision Suite are first saved over the job file (a job in the project, with a backup) or the run stops so the user saves them. Always " +
+                              "each image's line is read as it runs, nothing is saved and the job stays open as it is. Otherwise each image's results are read from " +
+                              "the job's named result cells in the spreadsheet as it runs (read='grid', the default): again nothing is saved and no dialog opens. " +
+                              "Results and one screenshot per image are recorded for the report, which document_job writes once when the job is final. Only read='copy' " +
+                              "saves a copy per image (unsaved changes are first saved over the job file, with a backup, or the run stops so the user saves them). Always " +
                               "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
                     "playback", S.Bool("Show the images from the Record/Playback filmstrip, stepped with its First/Next buttons (default true; a filmstrip that already holds them is used as it is). false = File > Open Image per image."),
+                    "read", S.Enum("Where each image's results come from when the job keeps no CSV log: 'grid' (default) reads the job's named result cells from the spreadsheet as it runs - nothing is saved, no dialog opens, the job stays open and the user can keep working on the PC; 'copy' saves a copy of the job per image (slower, opens Save As each time).", "grid", "copy"),
                     "frames", S.StrArray("Filmstrip frames to run instead: labels, e.g. ['0012','0013'], or positions, e.g. ['#12'] (the 12th frame; labels repeat when two files share a number). Default: every frame in the filmstrip."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
                     "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
@@ -456,6 +458,10 @@ namespace IsvsMcp
                     else say("The filmstrip shows " + labels.Count + " frame(s) for " + images.Count + " image(s); opening the images one by one instead");
                 }
                 if (log != null) return RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
+                // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
+                // needed); a saved copy per image only when asked
+                if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
+                    return RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
                 // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
                 Directory.CreateDirectory(runDir);
                 var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
@@ -791,6 +797,123 @@ namespace IsvsMcp
         internal static string RunCopy(string jobFile, string runDir, int n)
         {
             return Path.Combine(runDir, Path.GetFileNameWithoutExtension(jobFile) + (n % 2 == 1 ? "__run" : "__run2") + ".jobx");
+        }
+
+        /// <summary>
+        /// Runs the job that is open in Vision Suite on each image and reads each image's results from the spreadsheet itself,
+        /// as an engineer watching the grid does: step the Record/Playback filmstrip (or open the image), wait until the job
+        /// has run (the status bar's total time changes), read the job's named result cells (Result_*, Speed_*, Model_*)
+        /// through UI Automation. Nothing is saved, no file dialog opens, the job stays open as it is, and nothing needs the
+        /// keyboard focus or the mouse, so the user can keep working while it runs.
+        /// </summary>
+        private ToolResult RunImagesGrid(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string shotMode, int maxSize,
+                                         Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
+        {
+            var sb = new StringBuilder();
+            var result = new ToolResult();
+            sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
+                          (byFile ? ", each opened with File > Open Image" : ", shown from the Record/Playback filmstrip") +
+                          ". Results are read from the spreadsheet as the job ran on each image: nothing was saved, no dialog was opened, the job stays open as it is.");
+            var ja = JobArchive.Load(jobFile);
+            Sheet js;
+            if (!ja.Sheets.TryGetValue("Inspection", out js)) js = ja.Sheets.Values.First();
+            var cells = js.Cells.Where(c => c.Name.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) || c.Name.StartsWith("Speed_", StringComparison.OrdinalIgnoreCase) ||
+                                            c.Name.StartsWith("Model_", StringComparison.OrdinalIgnoreCase))
+                                .OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+            if (cells.Count == 0) throw new ToolException("The job has no named result cells (Result_*, Speed_*) to read; run with read='copy' instead.");
+            var addresses = cells.Select(c => c.Address).ToList();
+            var swAll = System.Diagnostics.Stopwatch.StartNew();
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0, withErrors = 0, resultErrors = 0;
+            var times = new List<double>();
+            var design = JobPackage.BuiltDesign(jobFile);
+            var perImage = new List<object>();
+            int filmPos = -1;
+            var lastTotal = VisionSuiteUi.StatusTotal(main);
+            // Vision Suite draws a hidden plot (Show = 0, e.g. a red dot that is off) while its cell is selected, and a
+            // selected formula cell can open its editor (which stops the filmstrip): a blank cell next to the results is
+            // clicked once the grid shows them, so the screenshots show only what the job shows
+            var occupied = new HashSet<string>(js.Cells.Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            string blank = null;
+            for (int col = cells[0].Col - 1; col >= 0 && blank == null; col--)
+                if (!occupied.Contains(CellAddr.Format(col, cells[0].Row))) blank = CellAddr.Format(col, cells[0].Row);
+            // the whole image in the pane, with the image toolbar's Zoom to Fit
+            VisionSuiteUi.ZoomToFit(main);
+            foreach (var f in frames)
+            {
+                var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
+                var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
+                say("Image " + (++idx) + " of " + frames.Count + ": " + label);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
+                // the job has run on the new image when the status bar's total time changes (rarely the same twice)
+                lastTotal = VisionSuiteUi.WaitForNewTotal(main, lastTotal, 6000);
+                var vals = VisionSuiteUi.ReadCells(main, addresses);
+                var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in cells)
+                {
+                    string v;
+                    if (vals.TryGetValue(c.Address, out v)) named[c.Name] = v.Trim();
+                }
+                if (named.Count == 0) throw new ToolException("Could not read the result cells from the spreadsheet (is the grid shown in Vision Suite?). " + (idx - 1) + " image(s) were run.");
+                Func<string, bool> isErr = v => v.StartsWith("#ERR", StringComparison.OrdinalIgnoreCase);
+                int errs = named.Count(kv => isErr(kv.Value));
+                int resErrs = named.Count(kv => isErr(kv.Value) && kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase));
+                string total, passVal;
+                if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
+                bool? pass = named.TryGetValue("Result_Pass", out passVal) && !isErr(passVal) ? Json.AsDouble(passVal, 0) != 0 : (bool?)null;
+                if (pass == true) passes++; else if (pass == false) fails++;
+                var set = sets == null || file == null ? null : sets.SetOf(file);
+                sb.AppendLine();
+                sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
+                              (total != null && !isErr(total) ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
+                              note + ", results read after " + sw.ElapsedMilliseconds + " ms");
+                sb.AppendLine("  " + string.Join(", ", named.Select(kv => kv.Key + "=" + kv.Value).ToArray()) + (errs > 0 ? "   #ERR result cells: " + errs : ""));
+                // the grid now shows the result cells: select a blank one next to them, as a person clicks an empty cell
+                if (idx == 1 && blank != null) VisionSuiteUi.ClickBlankCell(main, blank);
+                // one screenshot per image, always: the report shows every image (the grid stays shown, the image pane is cut out)
+                byte[] png = null;
+                using (var bmp = VisionSuiteUi.CaptureImagePane(false)) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
+                if (send && png != null && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
+                try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                if (errs > 0) withErrors++;
+                if (resErrs > 0) resultErrors++;
+                var values = new JsonObject();
+                foreach (var kv in named)
+                {
+                    double v;
+                    if ((kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) || string.Equals(kv.Key, "Speed_TotalMs", StringComparison.OrdinalIgnoreCase)) &&
+                        double.TryParse(kv.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v))
+                        values[kv.Key] = JsonNumber.From(v);
+                }
+                double ms = total == null ? double.NaN : Json.AsDouble(total, double.NaN);
+                perImage.Add(Json.Obj("name", file != null ? Path.GetFileName(file) : label, "label", sets == null || file == null ? null : sets.LabelOf(file),
+                                      "set", set ?? (sets == null ? null : sets.SetOfName(label)),
+                                      "pass", pass.HasValue ? (object)pass.Value : null, "ms", double.IsNaN(ms) ? null : (object)Math.Round(ms, 1), "errs", errs,
+                                      "result_errs", resErrs, "values", values));
+            }
+            sb.AppendLine();
+            times = times.Where(t => !double.IsNaN(t)).ToList();
+            if (passes + fails > 0) sb.AppendLine("Results: " + passes + " PASS, " + fails + " FAIL of " + frames.Count + (setName != null ? " " + setName : "") + " image(s).");
+            if (times.Count > 0)
+                sb.AppendLine("Total inspection time: slowest " + times.Max().ToString("0") + " ms, average " + times.Average().ToString("0") + " ms over " + times.Count + " image(s).");
+            if (shotMode == "fails" && frames.Count > 1) sb.AppendLine("Screenshots: the first image and every FAIL/#ERR image (all of them are recorded for the report).");
+            sb.AppendLine("Vision Suite still has the job open as it was. Tool time: " + (swAll.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s.");
+            result.Content.Insert(0, Json.Obj("type", "text", "text", sb.ToString().TrimEnd()));
+            Session.LastRun = Json.Obj("job", Path.GetFileName(jobFile), "set", setName, "images", frames.Count, "pass", passes, "fail", fails,
+                                       "avgMs", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null, "maxMs", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null,
+                                       "at", DateTime.Now.ToString("HH:mm"));
+            Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
+                         (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
+            int testImages = perImage.OfType<JsonObject>().Count(i => i.Str("set") == "test");
+            var evSet = setName;
+            if ((evSet == null || evSet == "mixed") && testImages > 0 && testImages == perImage.Count) evSet = "test";
+            result.Evidence = Json.Obj("set", evSet, "test_images", testImages, "design", design, "n", frames.Count, "pass", passes, "fail", fails, "errors", withErrors,
+                                       "result_errors", resultErrors,
+                                       "max_ms", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null, "avg_ms", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null,
+                                       "images", perImage);
+            result.Text("Recorded for the report: " + frames.Count + " image(s). The report is written once, with document_job, when the job is final.");
+            return result;
         }
 
         private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, string shotMode, int maxSize,

@@ -22,6 +22,13 @@ namespace IsvsMcp
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>True when Vision Suite's main window is the one the user is typing into.</summary>
+        public static bool IsForeground()
+        {
+            try { return GetForegroundWindow() == new IntPtr(MainWindow().Current.NativeWindowHandle); } catch (Exception) { return false; }
+        }
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
 
@@ -225,6 +232,172 @@ namespace IsvsMcp
             SetForegroundWindow(h);
         }
 
+        /// <summary>
+        /// The values the spreadsheet shows in some cells, read through UI Automation: no focus, no mouse, no file. The grid
+        /// is shown if it was hidden, and a cell outside the visible part is brought into view by selecting it (the grid
+        /// only fills in the cells it shows). Returns address -> displayed text ("#ERR" for an error); a cell that could not
+        /// be brought into view is left out.
+        /// </summary>
+        public static Dictionary<string, string> ReadCells(AutomationElement main, IList<string> addresses)
+        {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            ShowGrid(main);
+            var display = Display(main);
+            Func<AutomationElement, string> valueOf = cell =>
+            {
+                try
+                {
+                    if (cell == null || cell.Current.BoundingRectangle.IsEmpty) return null;
+                    object p;
+                    return cell.TryGetCurrentPattern(ValuePattern.Pattern, out p) ? ((ValuePattern)p).Current.Value ?? "" : null;
+                }
+                catch (ElementNotAvailableException) { return null; }
+            };
+            // finding a cell searches ~15,000 cell elements (about 0.7 s); the element found stays valid while the grid is
+            // not rebuilt, so it is kept: reading it again for the next image takes milliseconds
+            var dh = display.Current.NativeWindowHandle;
+            if (dh != _cellCacheDisplay) { CellCache.Clear(); _cellCacheDisplay = dh; }
+            Func<string, string> read = a =>
+            {
+                AutomationElement cell;
+                if (CellCache.TryGetValue(a, out cell))
+                {
+                    // the grid may reuse an element for another cell after it scrolls: only trust it while it is still a
+                    try { if (string.Equals(cell.Current.AutomationId, a, StringComparison.OrdinalIgnoreCase)) { var v = valueOf(cell); if (v != null) return v; } }
+                    catch (Exception) { }
+                    CellCache.Remove(a);
+                }
+                try
+                {
+                    cell = Cell(display, a);
+                    var v = valueOf(cell);
+                    if (v != null) CellCache[a] = cell;
+                    return v;
+                }
+                catch (ElementNotAvailableException) { return null; }
+                catch (ToolException) { return null; }
+            };
+            var wanted = addresses.Select(CellAddr.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var a in wanted)
+            {
+                var v = read(a);
+                if (v == null)
+                {
+                    // out of view: select it so the grid scrolls there, then read again
+                    try { SelectCell(display, a); } catch (ToolException) { } catch (ElementNotAvailableException) { }
+                    Thread.Sleep(250);
+                    v = read(a);
+                }
+                if (v != null) values[CellAddr.Normalize(a)] = v;
+            }
+            return values;
+        }
+
+        /// <summary>The status bar's "Total: 12.3 ms" (the last run's time), or null.</summary>
+        public static string StatusTotal(AutomationElement main)
+        {
+            try
+            {
+                var bar = Status().Arr("statusBar");
+                return bar == null ? null : bar.Select(Json.AsString).FirstOrDefault(t => t != null && t.StartsWith("Total", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Waits until the status bar's total time differs from <paramref name="before"/> (the job has run on the new
+        /// image), at most <paramref name="timeoutMs"/>, then lets the grid settle. Returns the new total.</summary>
+        public static string WaitForNewTotal(AutomationElement main, string before, int timeoutMs)
+        {
+            var sw = Stopwatch.StartNew();
+            string now = before;
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                now = StatusTotal(main);
+                if (now != null && !string.Equals(now, before, StringComparison.Ordinal)) break;
+                Thread.Sleep(150);
+            }
+            Thread.Sleep(250);
+            return now;
+        }
+
+        private static readonly Dictionary<string, AutomationElement> CellCache = new Dictionary<string, AutomationElement>(StringComparer.OrdinalIgnoreCase);
+        private static int _cellCacheDisplay;
+
+        /// <summary>Shows the spreadsheet grid if it is hidden (Show Grid toggle), without taking the focus.</summary>
+        public static void ShowGrid(AutomationElement main)
+        {
+            try
+            {
+                var gb = Locate(main, "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+                object tp;
+                if (gb != null && gb.TryGetCurrentPattern(TogglePattern.Pattern, out tp) && ((TogglePattern)tp).Current.ToggleState == ToggleState.Off)
+                {
+                    ((TogglePattern)tp).Toggle();
+                    Thread.Sleep(500);
+                }
+            }
+            catch (ElementNotAvailableException) { }
+            catch (ElementNotEnabledException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        /// <summary>The image toolbar's Zoom to Fit, if it is not on: the whole image in the pane (Zoom to Fill crops it).</summary>
+        public static void ZoomToFit(AutomationElement main)
+        {
+            try
+            {
+                var b = Locate(main, "SpreadsheetEditor_ZoomToFitToolBarToggleButton", required: false);
+                object tp;
+                if (b != null && b.Current.IsEnabled && b.TryGetCurrentPattern(TogglePattern.Pattern, out tp) && ((TogglePattern)tp).Current.ToggleState != ToggleState.On)
+                {
+                    ((TogglePattern)tp).Toggle();
+                    Thread.Sleep(400);
+                }
+            }
+            catch (ElementNotAvailableException) { }
+            catch (ElementNotEnabledException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        /// <summary>One click on a blank cell the grid shows, sent as mouse messages (the pointer does not move, nothing needs
+        /// the focus), as a person clicks an empty cell: nothing is selected that draws a hidden graphic or opens an editor.
+        /// False when the cell is not on the screen.</summary>
+        public static bool ClickBlankCell(AutomationElement main, string address)
+        {
+            try
+            {
+                var display = Display(main);
+                var cell = Cell(display, address);
+                var r = cell.Current.BoundingRectangle;
+                if (r.IsEmpty || r.Width < 4 || r.Height < 4) return false;
+                var ok = ClickByMessage(display, r, false);
+                Thread.Sleep(300);
+                return ok;
+            }
+            catch (ElementNotAvailableException) { return false; }
+            catch (ToolException) { return false; }
+        }
+
+        /// <summary>True when the formula bar's cell box shows this cell (its address; a named cell shows its name and
+        /// reads as false, so the caller falls back to typing the address).</summary>
+        public static bool SelectedCellIs(AutomationElement main, string address)
+        {
+            try
+            {
+                var box = Locate(main, "PART_EditableTextBox", required: false);
+                object p;
+                if (box == null || !box.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return false;
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 1500)
+                {
+                    if (string.Equals((((ValuePattern)p).Current.Value ?? "").Trim(), CellAddr.Normalize(address), StringComparison.OrdinalIgnoreCase)) return true;
+                    Thread.Sleep(100);
+                }
+            }
+            catch (ElementNotAvailableException) { }
+            return false;
+        }
+
         public static void SelectCell(AutomationElement display, string address)
         {
             var cell = Cell(display, address);
@@ -425,6 +598,8 @@ namespace IsvsMcp
         public static void PasteAtSelection(AutomationElement main, int timeoutMs = 60000)
         {
             var btn = Locate(main, "SpreadsheetEditor_PasteToolBarButton");
+            // with the grid hidden (image-only view, e.g. left by a run that stopped) Paste stays disabled
+            ShowGrid(main);
             // a formula left in the middle of an edit in the formula bar (its green check and red X showing) keeps Paste
             // disabled until the edit is accepted or cancelled: after a moment, cancel it as the red X does (Escape to
             // Vision Suite's own window). Never accept it: that would write the unfinished formula into a cell.
@@ -708,9 +883,49 @@ namespace IsvsMcp
         public static Bitmap CaptureImagePane(bool toggleGrid = true)
         {
             var bmp = Capture("image", toggleGrid);
-            if (bmp.Width >= 64 && bmp.Height >= 64) return bmp;
-            bmp.Dispose();
-            return Capture("display");
+            if (bmp.Width < 64 || bmp.Height < 64) { bmp.Dispose(); bmp = Capture("display"); }
+            return CropToImageFrame(bmp);
+        }
+
+        /// <summary>
+        /// Vision Suite draws a thin blue frame (RGB 0,174,239) around the camera image. Everything outside it (grey margins,
+        /// a strip of the spreadsheet in the split view) is cut away, so a screenshot shows the image and its graphics only.
+        /// Returned unchanged when no frame is found.
+        /// </summary>
+        public static Bitmap CropToImageFrame(Bitmap b)
+        {
+            int w = b.Width, h = b.Height;
+            if (w < 64 || h < 64) return b;
+            var data = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            int[] cols = new int[w], rows = new int[h];
+            try
+            {
+                int stride = data.Stride;
+                var px = new byte[stride * h];
+                Marshal.Copy(data.Scan0, px, 0, px.Length);
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = y * stride + x * 3;   // B, G, R
+                        if (px[i] - px[i + 2] > 90 && px[i + 1] > 120 && px[i] > 160) { cols[x]++; rows[y]++; }   // clearly blue (the image itself is grey)
+                    }
+            }
+            finally { b.UnlockBits(data); }
+            var frameCols = Enumerable.Range(0, w).Where(x => cols[x] > h * 0.4).ToList();
+            var frameRows = Enumerable.Range(0, h).Where(y => rows[y] > w * 0.4).ToList();
+            if (frameCols.Count < 2 || frameRows.Count < 2) return b;
+            int left = frameCols.First(), right = frameCols.Last(), top = frameRows.First(), bottom = frameRows.Last();
+            // inside the frame lines (they are one or two pixels wide)
+            while (left + 1 < right && cols[left + 1] > h * 0.4) left++;
+            while (right - 1 > left && cols[right - 1] > h * 0.4) right--;
+            while (top + 1 < bottom && rows[top + 1] > w * 0.4) top++;
+            while (bottom - 1 > top && rows[bottom - 1] > w * 0.4) bottom--;
+            var inner = new Rectangle(left + 1, top + 1, right - left - 1, bottom - top - 1);
+            if (inner.Width < w / 4 || inner.Height < h / 4) return b;
+            inner = TrimMargins(b, inner);
+            var crop = b.Clone(inner, b.PixelFormat);
+            b.Dispose();
+            return crop;
         }
 
         /// <summary>Drops the plain grey / black margins around the image (the pane is wider than the image).</summary>

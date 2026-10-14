@@ -294,17 +294,17 @@ namespace IsvsMcp
 
                 // every image the job ran on, side by side: the variation in the sample set at a glance
                 var all = listed.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
-                for (int pg = 0; pg * 12 < all.Count; pg++)
+                for (int pg = 0; pg * 8 < all.Count; pg++)
                 {
                     sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? "All test images" : "All test images (continued)", null));
                     if (pg == 0)
                         sb.Append("<p>Every image the job was run on, as Vision Suite showed it with the job's graphics, numbered as in the results table (")
                           .Append(all.Count).Append(" image(s): ").Append(all.Count(r => ResultState(r) == "pass")).Append(" OK, ").Append(all.Count(r => ResultState(r) == "fail")).Append(" NG).</p>");
                     sb.Append("<div class=\"gallery\">");
-                    foreach (var r in all.Skip(pg * 12).Take(12))
+                    foreach (var r in all.Skip(pg * 8).Take(8))
                     {
                         var st = ResultState(r);
-                        sb.Append("<figure>").Append(Thumb(r.ScreenshotPath, 420, r.Name, "")).Append("<figcaption><b class=\"no\">#").Append(number[r]).Append("</b>")
+                        sb.Append("<figure>").Append(Thumb(r.ScreenshotPath, 760, r.Name, "")).Append("<figcaption><b class=\"no\">#").Append(number[r]).Append("</b>")
                           .Append("<span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "?").Append("</span>")
                           .Append("<span class=\"fname\">").Append(H(r.Name)).Append("</span></figcaption></figure>");
                     }
@@ -313,35 +313,42 @@ namespace IsvsMcp
             }
 
             // ---------------- how the job measures: images with the job's regions drawn on them (application.figures)
-            var figures = new List<string>();
+            // grouped by section: "How the job measures" (no section) first, then each named section (for example the
+            // previous working distance, for comparison)
+            var figures = new List<KeyValuePair<string, string>>();
             foreach (var f in (app.Arr("figures") ?? new List<object>()).OfType<JsonObject>())
             {
                 var img = Figure(f);
                 if (img == null) continue;
-                figures.Add("<figure>" + img + "<figcaption><b>" + H(f.Str("title") ?? "") + "</b>" +
-                            (string.IsNullOrEmpty(f.Str("caption")) ? "" : "<span>" + H(f.Str("caption")) + "</span>") + "</figcaption></figure>");
+                figures.Add(new KeyValuePair<string, string>(f.Str("section"), "<figure>" + img + "<figcaption><b>" + H(f.Str("title") ?? "") + "</b>" +
+                            (string.IsNullOrEmpty(f.Str("caption")) ? "" : "<span>" + H(f.Str("caption")) + "</span>") + "</figcaption></figure>"));
             }
-            for (int pg = 0; pg * 2 < figures.Count; pg++)
-                sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? "How the job measures" : "How the job measures (continued)", null))
-                  .Append("<div class=\"figures\">").Append(string.Concat(figures.Skip(pg * 2).Take(2))).Append("</div>")
-                  .Append(band("Results · how the job measures")).Append("</section>");
+            foreach (var group in figures.GroupBy(g => g.Key))
+            {
+                var items = group.Select(g => g.Value).ToList();
+                var sectionTitle = group.Key ?? "How the job measures";
+                for (int pg = 0; pg * 2 < items.Count; pg++)
+                    sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? sectionTitle : sectionTitle + " (continued)", null))
+                      .Append("<div class=\"figures\">").Append(string.Concat(items.Skip(pg * 2).Take(2))).Append("</div>")
+                      .Append(band("Results · " + sectionTitle.ToLowerInvariant())).Append("</section>");
+            }
 
-            // ---------------- evidence, large: up to 8 failures and a spread of passes, 12 at most (every image is in the
-            // "All test images" pages)
+            // ---------------- evidence, large enough to examine (two per page): up to 6 failures and a spread of passes,
+            // 10 at most (every image is in the "All test images" pages)
             var shots = runs.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
             if (shots.Count > 0)
             {
                 var fails = shots.Where(r => ResultState(r) == "fail").ToList();
                 var oks = shots.Where(r => ResultState(r) != "fail").ToList();
-                var pickFails = fails.Take(Math.Max(8, 12 - oks.Count)).ToList();
-                var pickOks = Spread(oks, 12 - pickFails.Count);
+                var pickFails = Spread(fails, Math.Max(6, 10 - oks.Count));
+                var pickOks = Spread(oks, 10 - pickFails.Count);
                 var ordered = pickFails.Concat(pickOks).OrderBy(r => number.ContainsKey(r) ? number[r] : 0).ToList();
-                for (int pg = 0; pg * 6 < ordered.Count; pg++)
+                for (int pg = 0; pg * 2 < ordered.Count; pg++)
                 {
                     sb.Append("<section class=\"slide dark\">").Append(head(pg == 0 ? "Inspection evidence" : "Inspection evidence (continued)", null));
                     if (pg == 0 && !string.IsNullOrEmpty(legend)) sb.Append("<p>").Append(H(legend)).Append("</p>");
                     sb.Append("<div class=\"evidence\">");
-                    foreach (var r in ordered.Skip(pg * 6).Take(6))
+                    foreach (var r in ordered.Skip(pg * 2).Take(2))
                     {
                         var st = ResultState(r);
                         var mime = r.ScreenshotPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";

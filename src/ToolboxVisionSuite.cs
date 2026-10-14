@@ -223,7 +223,8 @@ namespace IsvsMcp
                     foreach (var kv in app) merged[kv.Key] = kv.Value;
                     design["application"] = merged;
                 }
-                JobPackage.SaveDesign(job, design);
+                // the design file keeps the hash of the last build, so later runs still name the design they ran on
+                JobPackage.SaveDesign(job, design, JobPackage.BuiltDesign(job));
             }
             // clean up first, so the final package (its .zip) holds only the screenshots of the recorded runs
             var removed = args.Bool("clean_up") ? JobPackage.CleanUp(job, p => Cfg.Display(p)) : null;
@@ -799,7 +800,7 @@ namespace IsvsMcp
             sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
                           (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards).");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
-            int idx = 0, passes = 0, fails = 0, shotsSent = 0, withErrors = 0;
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0, withErrors = 0, resultErrors = 0;
             var times = new List<double>();
             // the design the open job was built from, and per image what the plan's gates read (Result_* and Speed_TotalMs)
             var design = JobPackage.BuiltDesign(jobFile);
@@ -825,6 +826,9 @@ namespace IsvsMcp
                 // communications cells with no PLC/FTP/TCP partner on the PC are counted apart
                 var commsErrs = Formula.ExpectedErrors(sh);
                 var errs = sh.Cells.Count(c => c.IsError && !commsErrs.Contains(c.Address));
+                // #ERR in a result is a broken decision; in a working cell (a getter on a part that is not there) it is
+                // what field jobs show on a missing part, absorbed by ErrFree before the decision
+                var resErrs = sh.Cells.Count(c => c.IsError && !commsErrs.Contains(c.Address) && c.Name.StartsWith("Result_", StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine();
                 var a0 = sh.Get("A0");
                 var shown = a0 != null && a0.Result is JsonObject ? Path.GetFileName(((JsonObject)a0.Result).Str("name") ?? "") : "?";
@@ -846,6 +850,7 @@ namespace IsvsMcp
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
                 if (errs > 0) withErrors++;
+                if (resErrs > 0) resultErrors++;
                 var values = new JsonObject();
                 foreach (var kv in named)
                 {
@@ -856,7 +861,9 @@ namespace IsvsMcp
                 }
                 double ms = total == null ? double.NaN : Json.AsDouble(total, double.NaN);
                 perImage.Add(Json.Obj("name", file != null ? Path.GetFileName(file) : label, "label", sets == null || file == null ? null : sets.LabelOf(file),
-                                      "pass", pass.HasValue ? (object)pass.Value : null, "ms", double.IsNaN(ms) ? null : (object)Math.Round(ms, 1), "errs", errs, "values", values));
+                                      "set", set ?? (sets == null ? null : sets.SetOfName(label)),
+                                      "pass", pass.HasValue ? (object)pass.Value : null, "ms", double.IsNaN(ms) ? null : (object)Math.Round(ms, 1), "errs", errs,
+                                      "result_errs", resErrs, "values", values));
             }
             foreach (var copy in new[] { RunCopy(jobFile, runDir, 1), RunCopy(jobFile, runDir, 2) })
                 try { File.Delete(copy); } catch (Exception) { }
@@ -876,8 +883,13 @@ namespace IsvsMcp
                                        "at", DateTime.Now.ToString("HH:mm"));
             Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
                          (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
-            // the plan judges this run against the image labels; the per-image values are used then and never kept
-            result.Evidence = Json.Obj("set", setName, "design", design, "n", frames.Count, "pass", passes, "fail", fails, "errors", withErrors,
+            // the plan judges this run against the image labels; the per-image values are used then and never kept. Every
+            // held-back test image counts, whatever the set was called: a run of test images only is the test run
+            int testImages = perImage.OfType<JsonObject>().Count(i => i.Str("set") == "test");
+            var evSet = setName;
+            if ((evSet == null || evSet == "mixed") && testImages > 0 && testImages == perImage.Count) evSet = "test";
+            result.Evidence = Json.Obj("set", evSet, "test_images", testImages, "design", design, "n", frames.Count, "pass", passes, "fail", fails, "errors", withErrors,
+                                       "result_errors", resultErrors,
                                        "max_ms", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null, "avg_ms", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null,
                                        "images", perImage);
             // results and screenshots are recorded for the report; the report itself is written once, by document_job, when the job is final
@@ -1045,6 +1057,7 @@ namespace IsvsMcp
             var designHash = DesignHashOf(sheet, cells, thenSteps);
             var facts = Plans.DesignFacts(sheet, designArgs.Obj("layout"));
             var evidence = ImportEvidence(args.Bool("dry_run"), designHash, res.Issues, facts);
+            evidence["job"] = Path.GetFileNameWithoutExtension(output);   // the plan follows one job; another job's import is only recorded
             // What gets pasted first: the design's own cells (a 'then' step may later change some of them).
             var firstPass = blank ? JobBuilder.BuildBlank(Json.Obj("cells", cells), null, null).Sheet : sheet;
             var block = firstPass.Cells.Where(c => CellAddr.InRange(c.Address, range)).ToList();
@@ -1495,7 +1508,7 @@ namespace IsvsMcp
         }
 
         /// <summary>"Design hash a41c09e2b7: 9 function(s) (FindPatMaxRedLine 1, ...); 4 result(s); 6 setting(s); every vision
-        /// step timed; Online-only: none."</summary>
+        /// step timed; check Online on the camera: none."</summary>
         private static string DesignLine(string hash, JsonObject facts)
         {
             var fns = facts.Obj("functions") ?? new JsonObject();
@@ -1504,7 +1517,7 @@ namespace IsvsMcp
             return "Design hash " + hash + ": " +
                    fns.Count + " function(s) (" + string.Join(", ", fns.Take(12).Select(kv => kv.Key + " " + Json.AsString(kv.Value)).ToArray()) + (fns.Count > 12 ? ", ..." : "") + "); " +
                    (facts.Arr("results") ?? new List<object>()).Count + " result(s); " + (facts.Arr("settings") ?? new List<object>()).Count + " setting(s); " +
-                   (facts.Bool("timed") ? "every vision step timed" : "not timed: " + string.Join(", ", untimed.Take(4).ToArray())) + "; Online-only: " +
+                   (facts.Bool("timed") ? "every vision step timed" : "not timed: " + string.Join(", ", untimed.Take(4).ToArray())) + "; check Online on the camera: " +
                    (online.Count > 0 ? string.Join(", ", online.ToArray()) + " (camera checks go to project memory)" : "none") + ".";
         }
     }

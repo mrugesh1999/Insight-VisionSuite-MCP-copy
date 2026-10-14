@@ -194,6 +194,32 @@ namespace IsvsMcp
             public string MemoryType;
         }
 
+        /// <summary>The signals the router weighs (and a variant may prefer): a number with a unit, a tolerance, a
+        /// quantity, many blobs on several images, many label classes, an L38.</summary>
+        static Dictionary<string, bool> Signals(RouteInput inp)
+        {
+            var text = Regex.Replace((inp.Request ?? "").ToLowerInvariant(), @"\s+", " ").Trim();
+            bool l38 = !string.IsNullOrEmpty(inp.Model) && Setup.ModelKey(inp.Model).StartsWith("L38");
+            return new Dictionary<string, bool>
+            {
+                { "unit_number", UnitNumberRx.IsMatch(text) },
+                { "plus_minus", PlusMinusRx.IsMatch(inp.Request ?? "") },
+                { "all_n", AllNRx.IsMatch(text) },
+                { "multi_blob", inp.MultiBlobImages >= 3 },
+                { "many_classes", LabelClasses(inp.Labels).Count >= 3 },
+                { "l38_camera", l38 }
+            };
+        }
+
+        /// <summary>The label classes that say something about the type: as image_sets stores them (ok is good, empty is
+        /// none), without the neutral ones (good, bad, none ...).</summary>
+        static List<string> LabelClasses(IEnumerable<string> labels)
+        {
+            var defaults = G.Index == null ? null : G.Index.Obj("defaults");
+            var neutral = new HashSet<string>(Strs(defaults == null ? null : defaults["neutral_labels"]), StringComparer.OrdinalIgnoreCase);
+            return (labels ?? new List<string>()).Select(StoredLabel).Where(l => l.Length > 0 && !neutral.Contains(l)).Distinct().ToList();
+        }
+
         /// <summary>
         /// Deterministic routing: score = keywords (capped at 12) + labels + signals + project memory per type. Confident:
         /// top score 5 or more and 3 ahead. Composite: two types at 5 or more that list each other. Otherwise ambiguous,
@@ -203,20 +229,11 @@ namespace IsvsMcp
         {
             var text = Regex.Replace((inp.Request ?? "").ToLowerInvariant(), @"\s+", " ").Trim();
             var defaults = G.Index == null ? null : G.Index.Obj("defaults");
-            var neutral = new HashSet<string>(Strs(defaults == null ? null : defaults["neutral_labels"]), StringComparer.OrdinalIgnoreCase);
-            var classes = inp.Labels.Select(l => (l ?? "").Trim().ToLowerInvariant()).Where(l => l.Length > 0 && !neutral.Contains(l)).Distinct().ToList();
+            var classes = LabelClasses(inp.Labels);
             bool l38 = !string.IsNullOrEmpty(inp.Model) && Setup.ModelKey(inp.Model).StartsWith("L38");
             var cam = string.IsNullOrEmpty(inp.Model) || l38 ? null : Reference.Camera(inp.Model);
             bool? colour = l38 ? false : cam == null ? (bool?)null : cam.Color;
-            var signals = new Dictionary<string, bool>
-            {
-                { "unit_number", UnitNumberRx.IsMatch(text) },
-                { "plus_minus", PlusMinusRx.IsMatch(inp.Request ?? "") },
-                { "all_n", AllNRx.IsMatch(text) },
-                { "multi_blob", inp.MultiBlobImages >= 3 },
-                { "many_classes", classes.Count >= 3 },
-                { "l38_camera", l38 }
-            };
+            var signals = Signals(inp);
             var defaultWeights = defaults == null ? null : defaults.Obj("signals");
             var warnings = new List<string>();
             var cands = new List<JsonObject>();
@@ -235,8 +252,9 @@ namespace IsvsMcp
                 int l = 0;
                 if (classes.Count > 0)
                 {
+                    // the pairs read the way labels are stored: [ok, missing] is good/missing, so it is "missing" that counts
                     var pairs = (r.Arr("label_classes") ?? new List<object>()).OfType<List<object>>()
-                        .Select(p => p.Select(x => (Json.AsString(x) ?? "").ToLowerInvariant()).ToList()).ToList();
+                        .Select(p => LabelClasses(p.Select(Json.AsString))).Where(p => p.Count > 0).ToList();
                     if (pairs.Any(p => p.Count == classes.Count && p.All(classes.Contains))) { l = 4; why.Add("labels " + string.Join("/", classes.ToArray()) + " +4"); }
                     else
                     {
@@ -387,6 +405,8 @@ namespace IsvsMcp
                 if (variant.Obj("patch") != null) vi["patch"] = Clone(variant["patch"]);
                 res["variant"] = vi;
                 if (variant.Has("fragment")) map["design"]["fragment"] = variant["fragment"];
+                // a variant that works differently says so in the brief's "How"
+                if (variant.Str("summary") != null) res["summary"] = variant.Str("summary");
             }
             if (!string.IsNullOrEmpty(secondary))
             {
@@ -572,7 +592,24 @@ namespace IsvsMcp
             return v;
         }
 
-        static readonly string[] GoodClasses = { "good", "forward", "present", "ok", "pass", "full", "complete" };
+        /// <summary>The number of parts on a full tray from analyze_image counts (rings or blobs) of the images labelled
+        /// as passing, else of any image: the most frequent count (ties: the larger). 0 when nothing was counted.</summary>
+        static int PartCount(PlanDoc p, JobFolders.ImageSets sets)
+        {
+            JsonObject alias;
+            var map = LabelMap(p, out alias);
+            var counts = p.Ledger.OfType<JsonObject>().Where(e => e.Str("tool") == "analyze_image" && Json.AsInt(e["count"], 0) > 0).ToList();
+            Func<JsonObject, bool> passing = e =>
+            {
+                bool guess;
+                var l = sets == null || e.Str("image") == null ? null : sets.LabelOf(e.Str("image"));
+                var key = l == null ? null : ExpectKey(map, alias, l, out guess);
+                return key != null && Json.AsDouble(map[key]) == 1;
+            };
+            var pick = counts.Where(passing).ToList();
+            if (pick.Count == 0) pick = counts;
+            return pick.Select(e => Json.AsInt(e["count"], 0)).GroupBy(x => x).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).Select(g => g.Key).FirstOrDefault();
+        }
 
         /// <summary>Writes Claude-Designs/&lt;Job&gt;.design.json (or &lt;Job&gt;.starter.design.json when a design that
         /// the plan did not write is already there). Returns the path relative to the job folder, or null.</summary>
@@ -603,11 +640,38 @@ namespace IsvsMcp
             d["save_as"] = job + ".jobx";
             if (sets != null)
             {
-                var img = sets.Train.FirstOrDefault(f => GoodClasses.Contains((sets.LabelOf(f) ?? "").ToLowerInvariant())) ?? sets.Train.FirstOrDefault();
+                // a training image the check passes: the models train on it during the build
+                JsonObject alias;
+                var map = LabelMap(p, out alias);
+                var img = sets.Train.FirstOrDefault(f =>
+                {
+                    bool guess;
+                    var l = sets.LabelOf(f);
+                    var key = l == null ? null : ExpectKey(map, alias, l, out guess);
+                    return key == "good" || key == "forward";
+                }) ?? sets.Train.FirstOrDefault();
                 if (img != null) d["image"] = img;
             }
             var build = Objs(resolved["nodes"]).FirstOrDefault(n => n.Str("id") == "build");
             if (build != null && build.Obj("verify") != null) d["verify"] = Clone(build["verify"]);
+            // a setting filled from the measurements: the parts on a full tray, also checked when the build verifies
+            foreach (var s in Objs(lay["settings"]).Where(x => x.Str("value_from") == "part_count"))
+            {
+                int count = PartCount(p, sets);
+                s.Remove("value_from");
+                if (count > 0)
+                {
+                    s["value"] = count;
+                    var v = d.Obj("verify") ?? new JsonObject();
+                    var expect = v.Obj("expect") ?? new JsonObject();
+                    if (s.Str("verify_result") != null) expect[s.Str("verify_result")] = count;
+                    v["expect"] = expect;
+                    d["verify"] = v;
+                    notes.Add("Setting_" + s.Str("name") + " is " + count + ", the count analyze_image found on the images: check it with the user.");
+                }
+                else notes.Add("Set Setting_" + s.Str("name") + " in the starter design to the number of parts on a full tray (analyze_image rings or blobs counts them).");
+                s.Remove("verify_result");
+            }
             d["layout"] = lay;
             var text = Json.Write(d, true);
             var path = JobPackage.DesignPath(Path.Combine(p.Folder, job + ".jobx"));
@@ -689,9 +753,21 @@ namespace IsvsMcp
             if (string.IsNullOrEmpty(folder)) return null;
             var path = Path.Combine(folder, PlanFileName);
             if (!File.Exists(path)) return null;
-            JsonObject o = null;
+            // a file another program holds for a moment (a sync or backup client, an editor) is read again, never renamed
             string text = null;
-            try { text = Files.ReadText(path); o = text == null ? null : Json.Parse(text) as JsonObject; }
+            for (int attempt = 0; ; attempt++)
+            {
+                try { text = Files.ReadText(path); break; }
+                catch (IOException ex)
+                {
+                    if (attempt >= 2) { Log.Write("Could not read plan.json in " + folder + " (" + ex.Message + "): left as it is"); return null; }
+                    System.Threading.Thread.Sleep(15);
+                }
+                catch (UnauthorizedAccessException ex) { Log.Write("Could not read plan.json in " + folder + " (" + ex.Message + "): left as it is"); return null; }
+            }
+            if (text == null) return null;
+            JsonObject o = null;
+            try { o = Json.Parse(text) as JsonObject; }
             catch (Exception ex) { Log.Write("plan.json in " + folder + " does not parse (" + ex.Message + "): renamed .bad"); }
             if (o == null || o.Obj("resolved") == null)
             {
@@ -868,16 +944,43 @@ namespace IsvsMcp
 
         // ================================================================= after every tool
 
-        /// <summary>
-        /// Called after every tool (for a long Vision Suite task, by the task's thread before its result is handed out):
-        /// records the evidence, moves the plan and appends one Plan: line. Before a plan exists the evidence waits in
-        /// the pre-plan buffer of the project. Never throws to the caller's tool (McpServer and Tasks catch).
-        /// </summary>
+        /// <summary>Where a tool's evidence goes: the job folder and project chosen when the tool started (a long task
+        /// records them then, so a job switched meanwhile does not get it), and whether the user chose that project in
+        /// this session.</summary>
+        public sealed class PlanTarget
+        {
+            public string Folder, Project;
+            public bool Confirmed;
+        }
+
+        /// <summary>The job folder and project the plan works on now.</summary>
+        public static PlanTarget Target()
+        {
+            var cfg = Cfg;
+            if (cfg == null) return null;
+            var folder = JobFolderOf(cfg);
+            return new PlanTarget { Folder = folder, Project = ProjectOf(cfg, folder), Confirmed = Session.ProjectConfirmed };
+        }
+
         public static void AfterTool(string tool, JsonObject args, ToolResult r)
+        {
+            AfterTool(tool, args, r, null);
+        }
+
+        /// <summary>
+        /// Called after every tool (for a long Vision Suite task, by the task's thread before its result is handed out,
+        /// with the target it started on): records the evidence, moves the plan and appends one Plan: line. Before a plan
+        /// exists the evidence waits in the pre-plan buffer of the project. A project the user has not chosen in this
+        /// session gets nothing. Never throws to the caller's tool (McpServer and Tasks catch).
+        /// </summary>
+        public static void AfterTool(string tool, JsonObject args, ToolResult r, PlanTarget at)
         {
             if (r == null || r.PlanObserved || tool == null || !Observed.Contains(tool)) return;
             var cfg = Cfg;
             if (cfg == null) return;
+            at = at ?? Target();
+            // a fresh Quick Start only suggests last time's project: until the user picks it, the work may be another customer's
+            if (at == null || !at.Confirmed) { LastAfterToolMs = 0; LastAfterToolSplit = "no project chosen"; return; }
             var sw = Stopwatch.StartNew();
             string line = null, moved = null;
             lock (Gate)
@@ -885,16 +988,19 @@ namespace IsvsMcp
                 MemQueue.Clear();
                 var e = Entry(tool, args, r);
                 if (e == null) return;
-                var folder = JobFolderOf(cfg);
+                var folder = at.Folder;
+                var project = at.Project;
+                if (tool == "vision_suite_run_images") TagTestImages(e, r.Evidence, folder);
                 var p = LoadPlan(folder);
                 if (p == null)
                 {
-                    ToBuffer(cfg.DefaultProject, e);
-                    // Online-only functions get their camera checks in project memory with or without a plan
-                    if (tool == "import_to_vision_suite" && Session.ProjectConfirmed)
+                    // plan.json is there but could not be read just now: leave this result out rather than lose the plan
+                    if (folder != null && File.Exists(Path.Combine(folder, PlanFileName))) { LastAfterToolSplit = "plan.json not readable"; return; }
+                    ToBuffer(project, e);
+                    // functions to check Online on the camera get their camera checks with or without a plan
+                    if (tool == "import_to_vision_suite")
                     {
-                        var saveAs = args == null ? null : args.Str("save_as");
-                        CameraChecks(e, ProjectOf(cfg, folder), folder != null ? JobName(cfg, folder, null) : NameOf(Path.GetFileNameWithoutExtension(saveAs ?? "")));
+                        CameraChecks(e, project, e.Str("job") ?? (folder != null ? JobName(cfg, folder, null) : null));
                         FlushMemory();
                     }
                     LastAfterToolMs = sw.Elapsed.TotalMilliseconds;
@@ -904,19 +1010,60 @@ namespace IsvsMcp
                 double tLoad = sw.Elapsed.TotalMilliseconds;
                 e["n"] = p.MaxN + 1;
                 p.Ledger.Add(e);
-                var project = ProjectOf(cfg, folder);
-                if (tool == "import_to_vision_suite") CameraChecks(e, project, p.O.Str("job"));
+                if (tool == "import_to_vision_suite") CameraChecks(e, project, e.Str("job") ?? p.O.Str("job"));
                 var st = Advance(p, e, r.Evidence, project);
                 double tAdvance = sw.Elapsed.TotalMilliseconds;
+                // a result the plan's current step does not judge still gets one line: where the plan stands
+                line = PlanLine(p, st) ?? KeptLine(p, tool, e, r.Evidence, project);
                 SavePlan(p);
                 LastAfterToolSplit = "load " + tLoad.ToString("0.0", Inv) + ", gates " + (tAdvance - tLoad).ToString("0.0", Inv) +
                                      ", save " + (sw.Elapsed.TotalMilliseconds - tAdvance).ToString("0.0", Inv);
-                line = PlanLine(p, st);
                 if (st.From != st.To) moved = MoveNote(p, st);
             }
             if (line != null) r.Text(line);
             if (moved != null) SessionNote(moved);
             LastAfterToolMs = sw.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>A run's held-back test images: how many (test_images) and which (test_seen), from the run's own sets
+        /// or the job's image sets, so every look at the test set is counted.</summary>
+        static void TagTestImages(JsonObject e, JsonObject ev, string folder)
+        {
+            var imgs = ev == null ? new List<JsonObject>() : Objs(ev["images"]);
+            var set = e.Str("set");
+            var sets = imgs.Any(i => i.Str("set") == null) && folder != null ? JobFolders.Load(folder) : null;
+            var names = imgs.Where(i => set == "test" || (i.Str("set") ?? (sets == null ? null : sets.SetOfName(i.Str("name")))) == "test")
+                            .Select(i => NameOf(i.Str("name")) ?? "").Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            int count = e["test_images"] != null ? Json.AsInt(e["test_images"], 0) : set == "test" ? Json.AsInt(e["n_images"], names.Count) : names.Count;
+            if (count > 0) e["test_images"] = count;
+            if (names.Count > 0) e["test_seen"] = names.Take(50).Cast<object>().ToList();
+        }
+
+        /// <summary>One line for a build, run, preview or report that the plan's current step does not judge: it is
+        /// recorded, and what the plan still waits for.</summary>
+        static string KeptLine(PlanDoc p, string tool, JsonObject e, JsonObject ev, string project)
+        {
+            string what;
+            switch (tool)
+            {
+                case "import_to_vision_suite": what = e.Str("kind") == "dry_run" ? "this dry run" : "this build"; break;
+                case "preview_sheet": what = "this preview"; break;
+                case "vision_suite_run_images": what = "this " + (e.Str("set") ?? "image") + " run"; break;
+                case "document_job": what = "this report"; break;
+                default: return null;
+            }
+            var st = new Step { From = p.Node, To = p.Node };
+            if (p.Node == "done") st.Notes.Add(what + " is recorded; the plan is complete");
+            else
+            {
+                st.Notes.Add(what + " is recorded");
+                var def = p.Def(p.Node);
+                // evaluate judges a training run only; its Next says so
+                if (def != null && def.Str("kind") != "judge" && p.Node != "evaluate")
+                    foreach (var v in EvalGates(def, MakeCtx(p, p.Node, ev, project)).Where(v => !v.Ok))
+                        st.Notes.Add((v.Pending ? "still waiting: " : "✗ ") + v.Why);
+            }
+            return PlanLine(p, st);
         }
 
         /// <summary>The dashboard row for a move: "Plan: design checks passed → build", "Plan: evaluate failed → refine 1/5".</summary>
@@ -967,7 +1114,8 @@ namespace IsvsMcp
             return l != null ? l.Select(Canonical).ToList() : v;
         }
 
-        /// <summary>Functions that run only when the camera is Online: a design with them gets camera checks.</summary>
+        /// <summary>Functions that behave differently Offline and in the emulator (they run, fire or read 1 only Online): a
+        /// design with them gets camera checks.</summary>
         public static readonly string[] OnlineOnly = { "Timer", "Trigger", "WriteDiscrete", "SetEvent", "GetOnline" };
         static readonly Regex VisionFnRx = new Regex(@"^(Find|Extract|Detect|EdgeAI|ViDi|OCR|ReadID|Read1D|Read2D|Caliper|Inspect)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex CallRx = new Regex(@"([A-Za-z_][A-Za-z0-9_]*)\s*\(", RegexOptions.CultureInvariant);

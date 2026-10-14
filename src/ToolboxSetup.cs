@@ -38,8 +38,9 @@ namespace IsvsMcp
                     "workspace_setup, never a new quick_start; when the user starts a NEW project, recommend Quick Start (or a fresh session) and call it when " +
                     "they agree. Hosts without panels get the checks as text: then use workspace_setup. The check also shows the Edge AI USB licence key " +
                     "(the PC emulator needs it for EdgeAI* tools) and says when a different connector version is installed than the one running: then tell the user to " +
-                    "restart the Claude desktop app. Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Once set up, work in the order of read_guide " +
-                    "'workflow' (study, solve locally, design, dry run, import, train and test runs, report).",
+                    "restart the Claude desktop app. Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Once set up: study and label the images " +
+                    "(image_sets), solve it locally, then job_plan start with the user's goal; each result's Plan: line names the next step (the full " +
+                    "method: read_guide 'workflow').",
                 InputSchema = S.Object(S.Props(
                     "emulator_model", S.Str("Camera model the user named, e.g. IS3905M. Leave out otherwise: the user picks it in the panel."),
                     "project_folder", S.Str("Project folder the user named (job + test images). Leave out otherwise: the user picks it in the panel."),
@@ -193,6 +194,14 @@ namespace IsvsMcp
             c.Images = take(c.Images);
             bool projectChanged = (args.Has("project_folder") || args.Has("account_folder")) && !string.Equals(c.Project, Cfg.DefaultProject, StringComparison.OrdinalIgnoreCase);
             if (projectChanged) Cfg.JobFolder = null;
+            else if (args.Has("job_file"))
+            {
+                // another job: the last job's folder (its labels, plan and builds) stays with that job
+                if (c.NewJobChosen && Cfg.DefaultJob != NewJobChoice) Cfg.JobFolder = null;
+                else if (!c.NewJob && c.Job != null && File.Exists(c.Job) && JobFolders.IsJobFolder(Path.GetDirectoryName(c.Job)) &&
+                         !string.Equals(Path.GetDirectoryName(c.Job), Cfg.JobFolder, StringComparison.OrdinalIgnoreCase))
+                    Cfg.JobFolder = Path.GetDirectoryName(c.Job);
+            }
             if (c.Project != null && Directory.Exists(c.Project))
             {
                 c.Scan = Setup.ScanProject(c.Project);
@@ -518,9 +527,13 @@ namespace IsvsMcp
                               (newest != null ? "; newest In-Sight installed: " + newest : "") + ".");
                 sb.AppendLine("Running: Vision Suite " + (main != null ? "yes" : "no") + ", emulator " + (mine != null ? mine.Describe() : "none") + (editorOpen ? ", spreadsheet editor connected to " + job : "") + ".");
                 if (!Session.ProjectConfirmed && !string.IsNullOrEmpty(Cfg.DefaultProject))
+                {
                     sb.AppendLine("Last used (only a suggestion, NOT chosen): project " + Cfg.Display(Cfg.DefaultProject) + ", camera " + (Cfg.DefaultModel ?? "-") + ".");
+                    // where that project stood, so a resumed session can say so (nothing is recorded until the user picks it)
+                    foreach (var l in PlanAndMemoryLines(Cfg.DefaultProject, true)) sb.AppendLine("Last used project: " + l);
+                }
                 if (key == null) sb.AppendLine("Edge AI licence key (USB): not found - Edge AI tools would show errors in the emulator.");
-                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project)) sb.AppendLine(l);
+                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project, false)) sb.AppendLine(l);
             }
             else
             {
@@ -545,7 +558,8 @@ namespace IsvsMcp
                                   (labelled > 0 ? ", " + labelled + " labelled" + (ch.Sets.Classes.Count > 0 ? " (" + string.Join(", ", ch.Sets.Classes.ToArray()) + ")" : "") : ", not labelled yet") + ".");
                 }
                 if (matching.Count > 0 && set != null && !matching.Contains(ch.Model)) sb.AppendLine("Camera models whose sensor matches the images: " + string.Join(", ", matching.ToArray()) + ".");
-                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project)) sb.AppendLine(l);
+                if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project, false)) sb.AppendLine(l);
+                else if (!string.IsNullOrEmpty(Cfg.DefaultProject)) foreach (var l in PlanAndMemoryLines(Cfg.DefaultProject, true)) sb.AppendLine("Last used project: " + l);
             }
 
             // ---------------- structure for the panel
@@ -607,14 +621,16 @@ namespace IsvsMcp
             return result;
         }
 
-        /// <summary>"Plan: ..." and "Project memory: ..." for the check: a resumed session sees where the job stands.</summary>
-        private List<string> PlanAndMemoryLines(string project)
+        /// <summary>"Plan: ..." and "Project memory: ..." for the check: a resumed session sees where the job stands
+        /// (<paramref name="onlyIfAny"/>: nothing when the project has neither).</summary>
+        private List<string> PlanAndMemoryLines(string project, bool onlyIfAny)
         {
             var lines = new List<string>();
             try
             {
-                lines.Add(Plans.StatusLine() ?? "Plan: none yet (study and label the images, then job_plan action='start').");
-                if (Directory.Exists(project)) lines.Add(Memory.Headline(project));
+                var plan = Plans.StatusLine();
+                if (plan != null || !onlyIfAny) lines.Add(plan ?? "Plan: none yet (study and label the images, then job_plan action='start').");
+                if (Directory.Exists(project) && (!onlyIfAny || File.Exists(Memory.PathFor(project)))) lines.Add(Memory.Headline(project));
             }
             catch (Exception ex) { Log.Write("Plan and memory lines: " + ex.Message); }
             return lines;
@@ -653,8 +669,15 @@ namespace IsvsMcp
             // the application plan and project memory of the chosen project (both cached until their file changes)
             if (Session.ProjectConfirmed)
             {
-                try { o["plan"] = Plans.Summary(); } catch (Exception ex) { Log.Write("Plan summary: " + ex.Message); }
-                try { o["memory"] = Memory.Summary(Cfg.DefaultProject); } catch (Exception ex) { Log.Write("Memory summary: " + ex.Message); }
+                try { o["plan"] = Plans.Summary(); o["planLine"] = Plans.StatusLine(); } catch (Exception ex) { Log.Write("Plan summary: " + ex.Message); }
+                try
+                {
+                    var mem = Memory.Summary(Cfg.DefaultProject);
+                    o["memory"] = mem;
+                    // the panel's hand-off and context tell Claude where the project stands
+                    if (mem != null) o["memoryLine"] = "Project memory: " + Json.AsInt(mem["count"], 0) + " entries" + (Json.AsInt(mem["open"], 0) > 0 ? ", " + Json.AsInt(mem["open"], 0) + " open" : "") + " (job_memory read).";
+                }
+                catch (Exception ex) { Log.Write("Memory summary: " + ex.Message); }
             }
             if (full)
             {

@@ -32,7 +32,7 @@ only; "(inferred)" means neither says it, so check it on the target camera, Onli
   store the value after it is updated on the event; `ClockedSum`, `Maximum` and `Minimum` sample it before, so they see
   the previous value. `Accumulate` and `ClockedSum` are swapped compared with In-Sight Explorer: the Job Converter
   handles that, hand-copied formulas do not.
-- Reference the event source itself (`$A$0` or the Event cell). Known issue ISPROD-13815: a cell does not update when
+- Reference the event source itself (`$A$0` or the Event cell). Known issue ISPROD-13536: a cell does not update when
   it references an image (event) indirectly. The stock snippets pass an alias cell (`T38 $A$0`) as the WriteImage
   event; use `$A$0` directly (inferred).
 - To switch an event source on or off, put a cell state on its Event cell. The stock serial snippet does
@@ -92,7 +92,7 @@ Events and time:
 - **`Trigger(Event, Number of acquisitions, Interval ms)`:** up to 30 images, up to 10000 ms apart; Online only.
 - **`Sleep(Duration ms, Cell, ...)`:** pauses 5-5000 ms (default 100) after the last referenced cell updated. It does
   nothing if none of them updated.
-- **`Now(Event)`:** returns a Time structure. Event must be `$A$0` or a Button. Known issue ISPROD-13149: Now can
+- **`Now(Event)`:** returns a Time structure. Event must be `$A$0` or a Button. Known issue ISPROD-12592: Now can
   report a time that differs from the set time zone.
 - **`GetClock(Time, Format[, Local/GMT])`:** format codes `%Y %m %d %H %M %S %3N %6N %9N` (`%y` also works; the stock
   snippet uses it). Local/GMT: 0 local with daylight saving (default), 1 UTC, 2 local standard time. All 61 calls in
@@ -105,7 +105,7 @@ Events and time:
 - **`GetTime(Cell1[, Cell2, ...])` and `GetAllTime($A$0)`** (the timing of jobs before 26.1; 62 of 85 field jobs run
   24.4-25.3): GetTime returns the ms the listed cells take (summed), GetAllTime the ms from acquisition start to the end
   of the job. GetAllTime must be alone in its cell; its first value after a load is large and it reads higher Offline.
-  Both return fractions of a millisecond. Known issue ISPROD-27560: `GetTime(A0)` and GetTime of a range containing A0
+  Both return fractions of a millisecond. Known issue ISPROD-27330: `GetTime(A0)` and GetTime of a range containing A0
   differ.
 - **`GetOnline(Event)`:** 1 when Online. Reference an `Event(33)` cell to update at once; with `$A$0` it updates only
   on the next image.
@@ -134,7 +134,7 @@ Registers and counters (kept between images):
 - **`StoreData(Event, Data, Steps 1-5000, Reset)`:** newest value at index 0; emptied on every job load.
 - **`Repeat(Event, Iterations 0-5000, Cells)`** runs the cells Iterations + 1 times; **`RepeatUntil(Event, Exit, Max,
   Cells)`** stops on the exit condition or after Max. `GetLoopCount` and `GetLoopReset` must sit inside the loop. Known
-  issue ISPROD-2160: cells that reference a looped cell may run too early. Repeat is used in 0 of 85 field jobs: per-part
+  issue ISPROD-31711: cells that reference a looped cell may run too early. Repeat is used in 0 of 85 field jobs: per-part
   work goes in table rows instead.
 - **`OneShot(Value)`:** 1 only when the value went from 0 to non-zero since its previous evaluation.
 
@@ -196,7 +196,7 @@ or exposure per image) and waits for the result. Each step must start only after
 
 ```text
 B2  Event(101)                          rising edge on IN1 = "prepare"
-B3  ReadDiscrete(B2,1,2)                recipe bits IN1-IN2 (0-3), read on that edge
+B3  ReadDiscrete(B2,2,2)                recipe bits IN2-IN3 (0-3), read on that edge (IN1 is the event line)
 B9  Choose(B3,Setting_Exp0,Setting_Exp1,Setting_Exp2,Setting_Exp3)   exposure in ms (a nested If works too)
 B12 ApplyAcquisitionSettings(1,B9)      as Vision Suite stores it; create it by dragging Exposure from the AcquireImage sheet
 B10 AutoFocus($A$0,X,Y,W,H,B2,0)        focus on the same edge (Image, X, Y, Width, Height, Event, Show)
@@ -212,7 +212,7 @@ B26 WriteDiscrete(B15,1,1,B25)          pass on OUT1 after the whole job has run
 - **AutoFocus.** Its Event must not be AutoFocus Complete or the acquisition, or it loops forever. Online, AutoFocus
   does not trigger an image by itself (Offline it does), hence `Event(3)` feeding `Trigger`. AutoFocus blocks the
   sheet, and triggers that arrive meanwhile are missed.
-- **Exposure switching.** Known issue ISPROD-23408: ApplyAcquisitionSettings may not update the exposure while Online.
+- **Exposure switching.** Known issue ISPROD-7167: ApplyAcquisitionSettings may not update the exposure while Online.
   With Apply Immediately, a change restarts acquisition and can drop a trigger (the Acquisition ID jumps). Test the
   switch Online on the target.
 - **Online only.** Trigger and WriteDiscrete run only Online; Offline the emulator shows "#ERR Discrete output
@@ -410,7 +410,7 @@ K5  If(K1>Setting_MaxGapMs,1,0)           line stopped or part missing (inferred
 
 **Gotchas:**
 
-- **Known issue ISPROD-27560.** `GetTime(A0)` and GetTime of a range containing A0 differ.
+- **Known issue ISPROD-27330.** `GetTime(A0)` and GetTime of a range containing A0 differ.
 - **GetAllTime limits.** It cannot be used inside a formula, and it starts large after a load.
 - **Emulator time.** Times measured on the PC are not camera times; quote them as emulator time.
 - **Trigger interval.** Keep it at least 1.5 times the job time.
@@ -441,8 +441,8 @@ form directly instead, for example `GetClock(V41,"%Y%m%d_%H%M%S_%3N")` (inferred
   the two.
 - **MaxAppend.** `-1` adds no counter; use it when the time stamp already makes names unique.
 - **Failed writes.** WriteImage returns #ERR when the file queue is full. Count failed sends with `Event(22)`.
-- **Time zone.** Known issue ISPROD-13149: compare Now with the PC clock once.
-- **BMP over SFTP.** Known issue ISPROD-31711: BMP files over 64 KB are corrupted over SFTP on the 3900 and 6900. Use
+- **Time zone.** Known issue ISPROD-12592: compare Now with the PC clock once.
+- **BMP over SFTP.** Known issue ISPROD-31698: BMP files over 64 KB are corrupted over SFTP on the 3900 and 6900. Use
   PNG or JPEG there.
 
 ## P10 Output timing

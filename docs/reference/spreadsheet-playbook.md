@@ -192,8 +192,9 @@ The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most
   Gradient images are colour and brightness independent enough for this (inferred).
 - **Colour cameras:** convert with `ColorToGreyscaleFilter` (intensity) or `GreyscaleDistance` only if colour helps;
   otherwise work on intensity so colour changes do not matter.
-- **Edge AI alternative:** `EdgeAIClassify` with classes Forward and Backward, trained with every colour present in the
-  training set. Choose it when the difference is subtle, the part is deformable or there are many colour variants.
+- **Edge AI, as a hybrid:** only when two PatMax models cannot tell the orientations apart (a deformable or textured
+  part, many colour variants): PatMax RedLine locates the part, then `EdgeAIClassify` with classes Forward and Backward
+  runs in a small region fixtured to it, trained with every colour present. Measure the time it adds.
 
 ### Counting
 
@@ -202,11 +203,11 @@ The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most
 - Touching or textured objects with a defined shape: `FindPatMaxRedLine` with Number to Find above the maximum count
   and XY Overlap set for how close they sit; count with `GetNFound`.
 - Items on a line (teeth, pins): `Caliper` edge pairs or `FindMultiLine`; count edges with `GetNFound`.
-- Inspect each counted item: `Repeat` loop (Cognex sample job "demo connector pin inspection"):
-  `A6 DetectBlobs($A$0,0,0,0,0,0,640,480,0,0,0,500,-1,0,1,2,1,10,100000,0)`, `A7 SortBlobs($A$6,500,5,0,0,0,0)`,
-  `B13 Repeat($A$0,D6,D13:S15)`, `D13 GetLoopCount(B13)`, `F13 GetX($A$7,$D$13)`,
-  `G13 Caliper($A$0,$F$13,$E$13,0,-10.886,-3.557,23,7,0,0,2,1,5,5,2,3,3,9,0)`, `K13 StoreData($A$0,J13,$D$6,$D$14)`,
-  `A19 PlotData(K13)`. Loops cost time per item; known issue: cells referencing a looped cell can run too early.
+- Inspect each counted item in **one table row per item** (layout `tables`, rows up to the largest count), each row
+  enabled on its `{c:Found?}` column (`{c:Item #}<{Count}`): X and Y from the finder (`GetX(Find,{c:Item #})`), the
+  item's own tool and its PASS/FAIL, as the presence `many_parts` starter does. Never a `Repeat` loop: it is used in 0 of
+  85 field jobs, costs time per item, and cells referencing a looped cell can run too early (known issue).
+- Compare the count with the expected number (`Setting_Expected`): PASS only when it is exactly that.
 - Pitfall: blobs touching the region border are counted unless Boundary Blobs = 0.
 
 ### Gauging and measurement
@@ -245,8 +246,10 @@ The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most
   circle Add, inner circle Subtract) with a histogram or blob tool.
 - **Golden template:** `CompareImage` (white where the region differs from the trained template) after fixturing; good
   for print and assembly with little natural variation.
-- **Variable or textured surfaces, natural products, cosmetic grading:** `EdgeAIAnomalyDetect` (train on good and a
-  few bad) or `EdgeAISegment` (paint the defects, get area and count).
+- **Variable or textured surfaces, natural products, cosmetic grading** (when the rules above need constant tuning):
+  a hybrid, with the part located by PatMax RedLine and the Edge AI tool in a small fixtured region:
+  `EdgeAIAnomalyDetect` (train on good and a few bad) or `EdgeAISegment` (paint the scratches, then blob and
+  measurement tools size them). Measure the time it adds.
 
 ### Alignment and position (guidance, pick and place)
 
@@ -314,8 +317,10 @@ The FindPatMaxRedLine Timeout argument is their only time limit: 5000 ms in most
 
 - L38 jobs start from the point cloud in A0. Locate with `TrainPatMax3D` / `FindPatMax3D`, or fit a reference plane
   with `ExtractPlane3D`, then measure relative to it so tilt and stand-off cancel (inferred).
-- Heights and profiles: cross sections and `ProfileExtractPoint3D`; volume, area and height per region with
-  `EdgeAISegment3D`; a class with `EdgeAIClassify3D` (licence).
+- Heights and profiles: cross sections and `ProfileExtractPoint3D`. Volume, area and height per region with
+  `ExtractBlob3D` above or below the reference plane (`GetVolume`, `GetHeight`, `GetBoundingBox`), rule-based.
+  `EdgeAISegment3D` and `EdgeAIClassify3D` (licence) only in a hybrid where the variation is too high for rules, with
+  the time they add measured.
 - The field 3D jobs are proofs of concept without a decision: add a `Result_Pass` and limits as for any job. Timing,
   scan length and motion settings are in the `l38` card.
 

@@ -36,7 +36,9 @@ resolved = spine + type overlay + variant + blocks (alphabetical) + approvals fr
 - The overlay can append to a node's `do` list, add gates or replace the parameters of a spine gate of the same
   `kind`, and set `fragment`, `verify`, `on_fail`, `say`, `calibrate` and `accept_rate`.
 - A variant's `nodes` are merged the same way after the type's, and its `patch` changes the fragment (for example
-  `{"settings": {"TrainBack": {"build_trigger": false}}}`).
+  `{"settings": {"TrainBack": {"build_trigger": false}}}`). Checks that only one variant can pass (the two-model
+  `design_has`, `verify` and `run_value` of orientation) belong in that variant's `nodes`, because a merge cannot take a
+  gate away.
 - A block adds its fragment's settings, steps and results to the starter design and its `camera_checks` to project
   memory.
 - The resolved graph, the ids, versions and a content hash are frozen in plan.json. A new exe never changes a running
@@ -51,7 +53,7 @@ resolved = spine + type overlay + variant + blocks (alphabetical) + approvals fr
 | `strategy` | user | the user approved the strategy |
 | `design` | auto | the dry run has the type's functions, results and settings, timed rows, 0 errors, a preview of the same design, and (if asked for) the user's approval |
 | `build` | auto | a live build of that design passed verify |
-| `train_run` | auto | the training set ran on the built design with no #ERR |
+| `train_run` | auto | the training set ran on the built design with no #ERR in a result |
 | `evaluate` | auto | every training image decided as labelled, margins positive, time within the budget |
 | `refine` | judge | Claude changed the design (back to `design`; at most 5 loops) |
 | `test_run` | auto | the held-back test set ran once on the current design |
@@ -61,6 +63,21 @@ resolved = spine + type overlay + variant + blocks (alphabetical) + approvals fr
 Node kinds: `auto` advances by itself when all its gates pass on recorded evidence; `user` waits for an approval (from
 the panel, or from the chat with the user's own words) and is skipped when the approval is not in the plan's list
 (default: `strategy` and `test_result`); `judge` advances when Claude calls `job_plan complete` with a note.
+
+Going back and leaving out: `job_plan back node=...` starts that step and every later one again. Only evidence from
+then on counts for them, and their approvals are asked again. `job_plan skip node=...` leaves out the current step or a
+later one (not refine); the plan moves past it when it gets there, and going back keeps it skipped.
+
+**The held-back test set.** Every run that shows test images counts: the test run itself, an `all` run, a mix or test
+files named one by one, and runs before the plan (adopted from the pre-plan buffer) or before a restart. Any of them
+before the test run is flagged, and the test run after one is a flagged re-run. When test images that were run move
+into the training set (`image_sets move`), a new baseline starts: the earlier test runs are set aside, the plan goes
+back to the training run, and the next test run counts as the first of the baseline.
+
+**One job per plan.** The plan follows the job it is built as (the starter design's `save_as`; the first build's job
+when there is no starter). A dry run or build of another job (another station's design) is recorded and named in the
+Plan line, but it never moves the plan. When the design goes back to one the job on disk was already built from, that
+build counts again.
 
 `rules`: a failed test goes to the user (`test_failure: to_user`), the loop cap goes to the user, and the calibration
 run does not count as a refine.
@@ -78,12 +95,12 @@ Gates read only evidence the connector recorded from its own tools, and only `Re
 | `timed` | | `Speed_TotalMs` exists and every vision step has a timed row (or is a timed step) |
 | `dry_run` | `errors` | the latest dry run is of this design, with at most `errors` errors |
 | `verified` | | a live build of that design passed verify |
-| `run` | `set`, `max_errors` | the set ran on the built design with at most `max_errors` #ERR (communication cells excluded) |
-| `labels_match` | `result`, `map`, `min_rate` | the share of images whose `result` maps to their label (default `Result_Pass`, good 1, bad 0) |
+| `run` | `set`, `max_errors` | the set ran on the built design with at most `max_errors` images with #ERR in a result (communication cells excluded; #ERR only in working cells, such as a getter on a part that is not there, is reported, not counted) |
+| `labels_match` | `result`, `map`, `alias`, `show`, `min_rate` | the share of images whose `result` maps to their label (default `Result_Pass`, good 1, bad 0, none 0); `alias` maps a class to a map key (orientation: good counts as forward), `show` names extra cells shown with a mismatch |
 | `margin` | `result`, `sign`, `min`, `comfort` | the lowest `result` x `sign[label]` is at least `min`; images below `comfort` are listed as fragile |
-| `run_value` | `result`, `equals` or `range` | the value holds on every image |
-| `speed` | `default_budget_ms` | max `Speed_TotalMs` within the budget (project memory `processing_budget_ms`, else this default); reported as emulator time |
-| `test_once` | | the test set ran on the current design; a second run is flagged |
+| `run_value` | `result`, `equals` or `range`, `wait`, `wait_note` | the value holds on every image; with `wait` a miss waits (with the note) instead of counting a refine, for a value the user sets by hand |
+| `speed` | `default_budget_ms` | max `Speed_TotalMs` within the budget (project memory `processing_budget_ms`, else the part cycle at `line_rate_ppm`, else this default); reported as emulator time |
+| `test_once` | | the test set ran on the current design; a re-run (or a run after the test images were seen) is flagged |
 | `documented` | `application` | document_job ran (with an application block) |
 
 ## A type overlay
@@ -101,7 +118,7 @@ Gates read only evidence the connector recorded from its own tools, and only `Re
 | `summary`, `evidence` | One line each for the brief. Evidence gives counts only ("4 field application families"). |
 | `playbook` | A `###` heading of the `spreadsheet-playbook` card (matched from its start); its section goes into the brief. |
 | `route` | As in `types.json` (below). When present it replaces the index entry's route, so keep the two the same. |
-| `variants` | `id`, `default`, `fragment` (a key of `fragments`, or null when the user builds it in Vision Suite), `when`, `patch`, `nodes`, `requires` (for example `{"edge_ai_key": true}`: unavailable without the key) and `build_note`. |
+| `variants` | `id`, `default`, `fragment` (a key of `fragments`, or null when the user builds it in Vision Suite), `when`, `patch`, `nodes`, `requires` (for example `{"edge_ai_key": true}`: unavailable without the key), `build_note`, `summary` (replaces the type's "How" when the variant works differently) and `prefer_when` (a router signal, e.g. `multi_blob`: the variant is chosen when the signal is on and Claude names none). |
 | `functions` | `name`, `note` (proven settings) and `seen` (counts from field jobs). |
 | `nodes` | Per spine node: `do` (steps added to the brief), `say` (the strategy text), `gates`, `fragment`, `verify` (the build check, as in a design), `calibrate`, `on_fail` (a hint per gate kind), `accept_rate` (test run) and `findings_hint` (report). |
 | `pitfalls` | `id`, `text`, `seen`. |
@@ -139,6 +156,12 @@ A fragment is a `layout` object of the design-file schema (`read_guide design-fi
   `fixture_at`) may be `{"img": "w" | "h", "f": 0.3}`: a fraction of the image width or height. Plans.cs resolves
   them from the `images.json` size before the layout is compiled. Claude then moves the regions to the measured
   positions.
+- **`ErrFree` takes a cell, never a formula**: Vision Suite refuses `ErrFree(GetScore(...))` at paste time. A getter
+  that can fail (`GetScore`, `HistMean` in a window that follows a part that is not there) sits in its own cell and the
+  decision reads `If(GetNFound(f)>0,ErrFree(<that cell>),0)`. Such working cells show #ERR on a missing part, as in
+  field jobs; the training run counts only #ERR in a result.
+- **Values from the measurements.** A setting with `"value_from": "part_count"` gets the count analyze_image found on
+  the passing images (the most frequent one), and `verify_result` names the result the build then checks against it.
 - **Real argument counts**, as Vision Suite stores them: `FindPatMaxRedLine` 27, `TrainPatMaxRedLine` 22,
   `ExtractHistogram` 12 (External Region 11th). Copy a working formula; `lookup_function` gives the syntax.
 - **Names are unique** across settings, step rows, results and blocks, because `{Name}` must resolve to one cell. A
@@ -195,8 +218,8 @@ two types goes to the user. A `type` given by Claude skips the scoring.
 
 **Blocks.** P01-P15 are the patterns of the `events-registers` card. `name` is the block name used in
 `job_plan blocks=[...]` (the P id works too); `fragment` names a `block-<name>.json` file, or is null when the card
-section is the recipe; `online_only` lists the functions that run only on a camera that is Online, which become camera
-checks in project memory. `triggers` are scored like keywords; blocks scoring 3 or more are suggested at the strategy
+section is the recipe; `online_only` lists the functions that behave differently Offline and in the emulator (they run,
+fire or read 1 only Online), which become camera checks in project memory. `triggers` are scored like keywords; blocks scoring 3 or more are suggested at the strategy
 step, never added silently.
 
 ## Add-on blocks: `block-<name>.json`
@@ -215,8 +238,19 @@ The fragment's settings go to STEP 1, its steps after the type's steps, its resu
 
 Every image of a plan is labelled (`image_sets labels`): `forward` / `backward` / `none` for orientation, `good` /
 `bad` (and `none` for an empty station) for presence and most rule-based checks, and the class names of an Edge AI
-tool. A label is proposed from folder and file names (ok, ng, good, bad, fwd, bwd, none, empty), and Claude confirms
-it with the user before it counts.
+tool. A label is proposed from folder and file names (ok, ng, good, bad, fwd, bwd, none, empty, present, missing,
+flipped, gap ...), and Claude confirms it with the user before it counts.
+
+One table of words (`PlansLabels.cs`) serves image_sets, the router and the checks:
+
+- **Stored as the class:** ok and pass (good), ng, nok and fail (bad), fwd (forward), bwd (backward), empty (none).
+  Other words stay as the user said them, because they also tell the router the type (present/missing: presence).
+- **Read as the class by the checks:** present, full, complete, read, lit, on, straight (good); missing, absent,
+  short, scratch, dent, gap, off, skewed and other defect words (bad); up, normal (forward); down, flipped, reversed
+  (backward).
+- **Any other class** (an Edge AI class name) counts as FAIL in a pass/fail check and is named in the result. A label
+  that fits no class of the check (forward on a presence plan) makes the measure step wait and the decisions fail until
+  it is relabelled; `job_plan start` says so. Nothing is skipped as unlabelled.
 
 ## Adding a type
 
@@ -239,7 +273,7 @@ it with the user before it counts.
 
 1. Write the pattern's cells in the `events-registers` card first (one `## Pnn` section).
 2. Create `block-<name>.json` with a fragment that uses only `{Result_*}` names every type has, and `camera_checks` for
-   anything inferred or Online only.
+   anything inferred or to check Online on the camera.
 3. Set `"fragment": "<name>"` on the block's entry in `types.json`.
 
 ## Rules for embedded content

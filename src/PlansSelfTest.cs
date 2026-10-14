@@ -51,7 +51,22 @@ namespace IsvsMcp
             new[] { "test_rerun_flagged", "a test re-run is flagged" },
             new[] { "build_without_dry_run", "a build without a dry run of its design leaves design not done" },
             new[] { "none_negative_margin_passes", "an image labelled none with a negative margin passes" },
-            new[] { "long_task_observed_once", "a long task's result is recorded once, with one Plan line" }
+            new[] { "long_task_observed_once", "a long task's result is recorded once, with one Plan line" },
+            // what the 1.2 reviews found and the fixes keep
+            new[] { "test_exposure_flagged", "any run that shows the test images (all, named files, before the plan) is flagged; the test run after it is a re-run" },
+            new[] { "new_baseline", "test images moved into training start a new baseline: the next test run is not a re-run" },
+            new[] { "unknown_label_fails", "a label the check does not know counts as FAIL and is named, never skipped" },
+            new[] { "label_words_fit", "label words the router rewards (present/missing, ok/flipped) pass the measure step" },
+            new[] { "skip_future_holds", "a later step left out with job_plan skip stays left out" },
+            new[] { "back_asks_again", "going back to a step asks its approval again" },
+            new[] { "done_new_design", "a new design after the report reopens the design step" },
+            new[] { "other_job_recorded", "a dry run of another job is recorded and never moves the plan; the built design counts again" },
+            new[] { "refine_rejudge", "at refine, a training run is judged again only when the labels or the budget changed" },
+            new[] { "variant_checks", "each orientation and presence variant has checks it can pass" },
+            new[] { "unconfirmed_project_untouched", "a project not chosen in this session gets no evidence and no memory" },
+            new[] { "jobs_keep_their_decisions", "a second job in the project keeps its own folder, plan and decisions" },
+            new[] { "loop_cap_line", "the Plan line at the loop cap still names the failing checks" },
+            new[] { "long_task_keeps_its_job", "a long task's result goes to the job it started on, even when the user picks another job meanwhile" }
         };
 
         const string TestDataPrefix = "IsvsMcp.plantests.";
@@ -312,6 +327,9 @@ namespace IsvsMcp
                                     .Concat(Objs(layout["steps"]).SelectMany(s => Objs(s["rows"]))).Select(x => x.Str("name")).Where(x => x != null).ToList();
                                 foreach (var d in names.GroupBy(x => x, StringComparer.OrdinalIgnoreCase).Where(x => x.Count() > 1)) problems.Add(at + ": name " + d.Key + " is used twice");
                                 var lay = JobLayout.Expand(layout, size[0], size[1]);
+                                // ErrFree takes a cell, never a formula: Vision Suite refuses ErrFree(GetScore(...)) at paste time
+                                foreach (var bad in lay.Cells.OfType<JsonObject>().SelectMany(x => ErrFreeOnFormulas(x.Str("formula") ?? "")).Distinct().Take(3))
+                                    problems.Add(at + ": " + bad + " (ErrFree takes a cell: put the formula in its own cell)");
                                 var res = JobBuilder.BuildBlank(Json.Obj("cells", lay.Cells, "then", lay.Then), isKnown, null, documented, "IS3905M");
                                 var errors = res.Issues.Where(i => i.Severity == "error").ToList();
                                 int warnings = res.Issues.Count(i => i.Severity == "warning");
@@ -340,6 +358,26 @@ namespace IsvsMcp
                     }
             if (runs == 0) c.Check(false, "no fragment variants to compile");
             if (!help) c.Note("the In-Sight 26.2 help is not installed here: names and argument counts were checked against the catalogue and the validator's own table only");
+        }
+
+        static readonly Regex ErrFreeArgRx = new Regex(@"^(\$?[A-Za-z]{1,2}\$?\d+(\s*:\s*\$?[A-Za-z]{1,2}\$?\d+)?|[A-Za-z_][A-Za-z0-9_.]*)$", RegexOptions.CultureInvariant);
+
+        /// <summary>The ErrFree calls of a formula whose argument is not a cell, a range or a cell name.</summary>
+        static IEnumerable<string> ErrFreeOnFormulas(string formula)
+        {
+            int i = 0;
+            while ((i = formula.IndexOf("ErrFree(", i, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                int start = i + 8, depth = 1, j = start;
+                for (; j < formula.Length && depth > 0; j++)
+                {
+                    if (formula[j] == '(') depth++;
+                    else if (formula[j] == ')') depth--;
+                }
+                var arg = formula.Substring(start, Math.Max(0, j - 1 - start)).Trim();
+                if (!ErrFreeArgRx.IsMatch(arg)) yield return "ErrFree(" + arg + ")";
+                i = start;
+            }
         }
 
         /// <summary>Function names the catalogue lists: the head of each "- Name ... - what it does" line, and every

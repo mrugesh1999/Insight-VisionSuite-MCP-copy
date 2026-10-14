@@ -199,8 +199,7 @@ namespace IsvsMcp
             var kind = e.Str("kind");
             if (string.IsNullOrEmpty(key) || kind == "attempt" || kind == "outcome" || kind == "question") return null;
             var notes = new List<string>();
-            foreach (var old in entries.Where(x => IsActive(x) && Family(x.Str("kind")) == Family(kind) && x.Str("key") == key &&
-                                                   (kind != "threshold" || x.Str("job") == e.Str("job"))))
+            foreach (var old in entries.Where(x => IsActive(x) && Family(x.Str("kind")) == Family(kind) && x.Str("key") == key && SameJob(kind, x, e)))
             {
                 old["status"] = "superseded";
                 old["superseded_by"] = e.Str("id");
@@ -212,6 +211,22 @@ namespace IsvsMcp
                     : key + " replaced (" + old.Str("id") + " → " + e.Str("id") + ")");
             }
             return notes.Count == 0 ? null : string.Join("; ", notes.ToArray());
+        }
+
+        /// <summary>A job's own facts (its thresholds and decisions, such as its application type or a setting) never
+        /// replace another job's in the same project; the user's requirements and preferences hold for the project.</summary>
+        static bool SameJob(string kind, JsonObject old, JsonObject e)
+        {
+            if (kind == "threshold") return old.Str("job") == e.Str("job");
+            if (kind != "decision") return true;
+            var a = old.Str("job");
+            var b = e.Str("job");
+            return a == null || b == null || string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool ForJob(JsonObject e, string job)
+        {
+            return job == null || e.Str("job") == null || string.Equals(e.Str("job"), job, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>An entry the connector writes by itself (application type, attempt, threshold, outcome, camera
@@ -379,7 +394,7 @@ namespace IsvsMcp
             if (active.Count == 0) return "Project memory: empty.";
             var head = "Project memory (" + active.Count + " active): ";
             var user = active.Where(e => e.Str("kind") == "requirement" || e.Str("kind") == "preference").Select(e => Describe(e, 70)).ToList();
-            var decisions = active.Where(e => e.Str("kind") == "decision").GroupBy(e => e.Str("param") ?? e.Str("key") ?? e.Str("id"))
+            var decisions = active.Where(e => e.Str("kind") == "decision").GroupBy(e => (e.Str("job") ?? "") + "|" + (e.Str("param") ?? e.Str("key") ?? e.Str("id")))
                                   .Select(g => g.OrderByDescending(At).First()).Select(e => Describe(e, 70)).ToList();
             var outcomes = active.Where(e => e.Str("kind") == "outcome").GroupBy(e => e.Str("job") ?? "")
                                  .Select(g => g.OrderByDescending(At).First()).Select(e => (e.Str("job") != null ? e.Str("job") + ": " : "") + Clip(e.Str("text") ?? "", 80)).ToList();
@@ -446,11 +461,6 @@ namespace IsvsMcp
             }
         }
 
-        static JsonObject Latest(JsonObject doc, string kind, string key)
-        {
-            return Entries(doc).Where(e => IsActive(e) && e.Str("kind") == kind && e.Str("key") == key).OrderByDescending(At).FirstOrDefault();
-        }
-
         /// <summary>A number the user gave, e.g. processing_budget_ms; null when there is none.</summary>
         public static double? UserNumber(JsonObject doc, string key)
         {
@@ -463,7 +473,13 @@ namespace IsvsMcp
         /// <summary>The application type of the project's latest plan ("orientation"), for routing a resumed project.</summary>
         public static string ApplicationType(JsonObject doc)
         {
-            var e = Latest(doc, "decision", "application_type");
+            return ApplicationType(doc, null);
+        }
+
+        /// <summary>The application type of this job's latest plan (another job in the project may have another type).</summary>
+        public static string ApplicationType(JsonObject doc, string job)
+        {
+            var e = Entries(doc).Where(x => IsActive(x) && x.Str("kind") == "decision" && x.Str("key") == "application_type" && ForJob(x, job)).OrderByDescending(At).FirstOrDefault();
             var v = e == null ? null : Show(e["value"]);
             return string.IsNullOrEmpty(v) ? null : v.Split('/')[0].Trim();
         }
@@ -492,7 +508,7 @@ namespace IsvsMcp
                     list.AddRange(active.Where(e => e.Str("kind") == "requirement"));
                     list.AddRange(active.Where(e => e.Str("kind") == "threshold" && (job == null || e.Str("job") == job)).OrderByDescending(At).Take(1));
                     list.AddRange(active.Where(e => e.Str("kind") == "attempt" && (job == null || e.Str("job") == job)).OrderByDescending(At).Take(2));
-                    list.AddRange(active.Where(e => e.Str("kind") == "decision" && e.Str("param") != null));
+                    list.AddRange(active.Where(e => e.Str("kind") == "decision" && e.Str("param") != null && ForJob(e, job)));
                     break;
                 case "evaluate":
                 case "train_run":

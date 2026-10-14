@@ -61,10 +61,12 @@ Claude --job_plan / job_memory--> ToolboxPlan.cs --> Plans.cs (router, plan.json
   with versions and a hash), the step, the loop count and a ledger of evidence. Evidence recorded before a plan
   exists waits in a buffer per project (200 entries) and is adopted at `job_plan start`. Writes are atomic
   (`MoveFileEx`); a writer that is behind merges the other chat's ledger entries.
-- **Evidence** comes only from the connector's own code paths: the dry run's and build's design hash and facts, the
-  verify result, per-image `Result_*` and `Speed_*` values of a run with each image's label, the preview's hash, the
-  report's application block. Gates read nothing else. Long tasks are observed once, in the task thread; the
-  "still working" reply and `wait_for_task` set `PlanObserved`, so nothing is counted twice.
+- **Evidence** comes only from the connector's own code paths: the dry run's and build's design hash, job name and
+  facts, the verify result, per-image `Result_*` and `Speed_*` values of a run with each image's label and set, the
+  preview's hash, the report's application block. Gates read nothing else. Long tasks are observed once, in the task
+  thread, for the job folder they started on; the "still working" reply and `wait_for_task` set `PlanObserved`, so
+  nothing is counted twice. A project the user has not chosen in this session (a fresh Quick Start only suggests last
+  time's) gets no evidence at all, and a plan.json another program holds for a moment is left as it is.
 - **Gates** (14 kinds, `Plans.GateKinds`) are advisory in 1.2: a failed gate is reported in the `Plan:` line,
   nothing is refused. The calibration run of a threshold type is reported but not counted; the loop cap and a
   failed test go to the user.

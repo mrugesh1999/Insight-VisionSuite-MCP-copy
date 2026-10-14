@@ -87,6 +87,19 @@ namespace IsvsMcp
                 return null;
             }
 
+            /// <summary>"train", "test" or null for an image given by file name, with or without its extension (a run
+            /// reports images by name).</summary>
+            public string SetOfName(string name)
+            {
+                if (string.IsNullOrEmpty(name)) return null;
+                var n = Path.GetFileName(name);
+                Func<string, bool> same = f => string.Equals(Path.GetFileName(f), n, StringComparison.OrdinalIgnoreCase) ||
+                                               string.Equals(Path.GetFileNameWithoutExtension(f), n, StringComparison.OrdinalIgnoreCase);
+                if (Train.Any(same)) return "train";
+                if (Test.Any(same)) return "test";
+                return null;
+            }
+
             /// <summary>The key an image has in images.json: its path relative to Source.</summary>
             public string Key(string file)
             {
@@ -123,7 +136,10 @@ namespace IsvsMcp
             {
                 var o = Json.Parse(File.ReadAllText(p, Encoding.UTF8)) as JsonObject;
                 if (o == null) return null;
-                var s = new ImageSets { Folder = jobFolder, Source = o.Str("source"), Created = o.Str("created"), Note = o.Str("note") };
+                // one spelling of the source folder, so the image keys and labels match whatever slashes the file has
+                var source = o.Str("source");
+                if (!string.IsNullOrEmpty(source) && Path.IsPathRooted(source)) source = Path.GetFullPath(source);
+                var s = new ImageSets { Folder = jobFolder, Source = source, Created = o.Str("created"), Note = o.Str("note") };
                 Func<string, string> full = f => Path.IsPathRooted(f) ? f : Path.GetFullPath(Path.Combine(s.Source ?? jobFolder, f));
                 s.Train = (o.Arr("train") ?? new List<object>()).Select(x => full(Json.AsString(x))).ToList();
                 s.Test = (o.Arr("test") ?? new List<object>()).Select(x => full(Json.AsString(x))).ToList();

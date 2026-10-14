@@ -1,0 +1,34 @@
+{"comment": "Privacy and jobs: a project not chosen in this session gets nothing, a held plan.json is never renamed, a second job keeps its own plan and decisions, a long task stays with its job"}
+{"setup": {"project": "{temp}/ProjA", "job_folder": "{temp}/ProjA/Caps-Claude-0101-0000", "model": "IS3905M", "images_json": {"source": "{temp}/ProjA/images", "size": [1920, 1200], "train": ["f01.png", "f02.png", "f03.png", "f04.png", "f05.png", "f06.png", "b07.png", "b08.png", "b09.png", "b10.png", "b11.png", "n12.png"], "test": ["f13.png", "f14.png", "b15.png", "n16.png"], "labels": {"f01.png": "forward", "f02.png": "forward", "f03.png": "forward", "f04.png": "forward", "f05.png": "forward", "f06.png": "forward", "b07.png": "backward", "b08.png": "backward", "b09.png": "backward", "b10.png": "backward", "b11.png": "backward", "n12.png": "none", "f13.png": "forward", "f14.png": "forward", "b15.png": "backward", "n16.png": "none"}, "classes": ["forward", "backward", "none"]}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "f01.png"}}
+{"tool": "analyze_image", "args": {"path": "f01.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "b07.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "n12.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "type": "orientation", "request": "caps face forward"}, "expect": {"node": "strategy"}}
+{"comment": "A fresh Quick Start only suggests this project: nothing lands in it until the user picks it"}
+{"setup": {"confirmed": false}}
+{"tool": "view_image", "args": {"path": "{temp}/Elsewhere/another-customer-07.png"}, "expect": {"ledger_lacks": "another-customer-07", "case": "unconfirmed_project_untouched"}}
+{"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "design": "zz", "errors": 0, "warnings": 0, "facts": {"functions": {"WriteDiscrete": 1}, "results": [], "settings": [], "timed": true, "untimed": [], "online_only": ["WriteDiscrete"]}}, "expect": {"memory_lacks": ["online:WriteDiscrete"], "ledger_lacks": "\"zz\"", "case": "unconfirmed_project_untouched"}}
+{"setup": {"confirmed": true}}
+{"comment": "plan.json changed and held for a moment by another program: left as it is, never renamed .bad"}
+{"tool": "view_image", "args": {"path": "f02.png"}, "hold_plan": true, "expect": {"bad_files": 0, "node": "strategy"}}
+{"tool": "view_image", "args": {"path": "f03.png"}, "expect": {"bad_files": 0, "node": "strategy", "ledger_has": "f03.png"}}
+{"comment": "A second job: start with another job name does not resume this folder's plan"}
+{"call": "job_memory", "args": {"action": "remember", "kind": "decision", "param": "Setting_MinScore", "value": 40, "why": "Caps calibration."}, "expect": {"contains": ["Remembered"]}}
+{"call": "job_plan", "args": {"action": "start", "type": "orientation", "job_name": "Lids", "request": "lids face forward"}, "expect": {"contains": ["This job folder holds the plan of Caps", "not of Lids"], "case": "jobs_keep_their_decisions"}}
+{"setup": {"job_folder": "{temp}/ProjA/Lids-Claude-0101-0000", "images_json": {"source": "{temp}/ProjA/images", "size": [1920, 1200], "train": ["f01.png", "f02.png", "f03.png", "f04.png", "f05.png", "f06.png", "b07.png", "b08.png", "b09.png", "b10.png", "b11.png", "n12.png"], "test": ["f13.png", "f14.png", "b15.png", "n16.png"], "labels": {"f01.png": "forward", "f02.png": "forward", "f03.png": "forward", "f04.png": "forward", "f05.png": "forward", "f06.png": "forward", "b07.png": "backward", "b08.png": "backward", "b09.png": "backward", "b10.png": "backward", "b11.png": "backward", "n12.png": "none", "f13.png": "forward", "f14.png": "forward", "b15.png": "backward", "n16.png": "none"}, "classes": ["forward", "backward", "none"]}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "f01.png"}}
+{"call": "job_plan", "args": {"action": "start", "type": "orientation", "request": "lids face forward"}, "expect": {"node": "measure", "plan": {"job": "Lids"}}}
+{"tool": "analyze_image", "args": {"path": "f01.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "b07.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "n12.png", "mode": "stats"}}
+{"call": "job_memory", "args": {"action": "remember", "kind": "decision", "param": "Setting_MinScore", "value": 30, "why": "Lids calibration."}, "expect": {"lacks": ["Changed:"], "memory_lacks": ["superseded"], "case": "jobs_keep_their_decisions"}}
+{"call": "job_plan", "args": {"action": "approve", "user_words": "yes"}, "expect": {"node": "design"}}
+{"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "l1"}}
+{"tool": "preview_sheet", "args": {}, "evidence": {"design": "l1"}, "expect": {"node": "build"}}
+{"comment": "A long build: the user picks another job meanwhile; the result still goes to the job it started on"}
+{"long_task": "import_to_vision_suite", "args": {"spec_file": "Claude-Designs/Lids.design.json"}, "evidence": {"kind": "build", "design": "l1", "verify": "passed"}, "text": "Built Lids.jobx; verify passed.", "work_ms": 600, "wait_ms": 50, "switch_job_folder": "{temp}/ProjA/Other-Claude-0101-0000", "expect": {"no_plan": true, "case": "long_task_keeps_its_job"}}
+{"setup": {"job_folder": "{temp}/ProjA/Lids-Claude-0101-0000"}}
+{"call": "job_plan", "args": {"action": "status"}, "expect": {"node": "train_run", "case": "long_task_keeps_its_job"}}

@@ -2,7 +2,7 @@
 # One line per graph file: file, version, content hash (first 8 hex of SHA-1 over the file with LF line endings).
 # Change a graph only with a version bump, then put its new line here (the self-test prints the lines).
 block-counters_reset.json 1.0.0 50bbee88
-orientation.json 1.0.0 936d5271
-presence.json 1.0.0 3ba67311
+orientation.json 1.0.1 7e7384f2
+presence.json 1.0.1 2acb4f0a
 spine.json 1.0.0 eea9e64d
-types.json 1.0.0 7895996e
+types.json 1.0.1 f0aea113

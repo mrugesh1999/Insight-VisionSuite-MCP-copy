@@ -13,6 +13,8 @@ namespace IsvsMcp
         public string Tool;
         /// <summary>The arguments of the tool call that started the task, for the application plan.</summary>
         public JsonObject Args;
+        /// <summary>The job folder and project when the task started: its result goes to that job's plan.</summary>
+        public Plans.PlanTarget Plan;
         public readonly DateTime Started = DateTime.Now;
         public volatile string Step = "starting";
         public ToolResult Result;
@@ -56,6 +58,12 @@ namespace IsvsMcp
 
         public static LongTask Current { get { lock (Gate) return _running != null && !_running.Finished ? _running : null; } }
 
+        static Plans.PlanTarget PlanTarget()
+        {
+            try { return Plans.Target(); }
+            catch (Exception ex) { Log.Write("Plan target: " + ex.Message); return null; }
+        }
+
         /// <summary>Starts <paramref name="work"/> in the background (one at a time) and waits for it as long as the
         /// client allows. <paramref name="work"/> receives a callback to report the current step.</summary>
         public static ToolResult Run(string tool, Func<Action<string>, ToolResult> work, bool exclusive = true)
@@ -66,7 +74,7 @@ namespace IsvsMcp
                 if (exclusive && _running != null && !_running.Finished)
                     return ToolResult.Error("Vision Suite is busy with '" + _running.Tool + "' (task " + _running.Id + ", " + (int)_running.Seconds +
                                             " s, now: " + _running.Step + "). Call wait_for_task with task_id \"" + _running.Id + "\" first.");
-                t = new LongTask { Id = "task-" + (++_next), Tool = tool, Args = McpServer.CurrentArgs };
+                t = new LongTask { Id = "task-" + (++_next), Tool = tool, Args = McpServer.CurrentArgs, Plan = PlanTarget() };
                 All[t.Id] = t;
                 if (exclusive) _running = t;
                 foreach (var old in All.Values.Where(x => x.Finished && (DateTime.Now - x.Started).TotalHours > 6).Select(x => x.Id).ToList()) All.Remove(old);
@@ -87,7 +95,7 @@ namespace IsvsMcp
                 {
                     if (t.Result == null) t.Result = ToolResult.Error(tool + " ended without a result.");
                     // the plan sees the result here, once, before wait_for_task can hand it out (with its Plan: line)
-                    try { Plans.AfterTool(tool, t.Args, t.Result); }
+                    try { Plans.AfterTool(tool, t.Args, t.Result, t.Plan); }
                     catch (Exception ex) { Log.Write("Plan update after " + tool + " failed: " + ex.Message); }
                     t.Result.PlanObserved = true;
                     t.Done.Set();

@@ -141,9 +141,11 @@ namespace IsvsMcp
                         var files = Directory.GetFiles(source).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
                         if (files.Count < 2) throw new ToolException("Need at least 2 images in " + Cfg.Display(source) + " to make a training and a test set.");
                         var folder = Cfg.JobFolder;
-                        if (folder == null || !Directory.Exists(folder) || !Setup.IsInside(folder, Cfg.DefaultProject))
+                        var name = args.Str("name");
+                        // another job's name: its own folder, so its labels, plan and builds never mix with the job before
+                        bool otherJob = !string.IsNullOrWhiteSpace(name) && folder != null && !SameJobName(folder, name);
+                        if (folder == null || !Directory.Exists(folder) || !Setup.IsInside(folder, Cfg.DefaultProject) || otherJob)
                         {
-                            var name = args.Str("name");
                             if (string.IsNullOrWhiteSpace(name)) throw new ToolException("Give the application / job name (name), e.g. 'Cap-Orientation': it names the new job folder.");
                             folder = JobFolders.Create(Cfg.DefaultProject, name);
                             Cfg.JobFolder = folder;
@@ -209,6 +211,14 @@ namespace IsvsMcp
             }
         }
 
+        /// <summary>True when a job folder (&lt;Name&gt;-Claude-&lt;MMdd-HHmm&gt;) is the folder of the job named <paramref name="name"/>.</summary>
+        private static bool SameJobName(string folder, string name)
+        {
+            var f = Path.GetFileName(folder.TrimEnd('\\'));
+            int i = f.IndexOf(JobFolders.Marker, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(i > 0 ? f.Substring(0, i) : f, JobFolders.Slug(name), StringComparison.OrdinalIgnoreCase);
+        }
+
         private static readonly System.Text.RegularExpressions.Regex NumberRangeRx = new System.Text.RegularExpressions.Regex(@"^(\d+)\s*-\s*(\d+)$");
 
         /// <summary>Matches names, paths, 1-based numbers or ranges of numbers ("1-12") against a list of files.</summary>
@@ -260,7 +270,9 @@ namespace IsvsMcp
                               "then image_sets action='label' labels=" + Json.Write(ProposalJson(all, proposed)));
             else if (unlabelled.Count > 0 && s.Labels.Count == 0)
                 sb.AppendLine("No labels yet: label every image with the user (image_sets action='label' labels={\"good\": [\"1-6\"], \"bad\": [\"7-12\"]}, numbers as in a contact sheet of 'all').");
-            sb.AppendLine("Next: build on a training image (import_to_vision_suite image=<one of them>), run images='train' while improving, then images='test' once to measure.");
+            // with a plan, its Plan: line says what is next; without one, the plan comes first
+            if (!Plans.HasPlan())
+                sb.AppendLine("Next: confirm the labels with the user, then job_plan start request=<the user's goal, PASS/FAIL rule and line rate>: it picks the application graph and each later result names the next step.");
             var r = new ToolResult().Text(sb.ToString().TrimEnd());
             r.Structured = Json.Obj("folder", s.Folder, "train", s.Train.Cast<object>().ToList(), "test", s.Test.Count,
                                     "classes", s.Classes.Cast<object>().ToList(), "labels", LabelCountJson(s), "unlabelled", unlabelled.Count,
@@ -299,9 +311,8 @@ namespace IsvsMcp
             {
                 var cls = (kv.Key ?? "").Trim().ToLowerInvariant();
                 if (!ClassRx.IsMatch(cls)) throw new ToolException("Label '" + kv.Key + "' is not a usable class name: letters, digits, space, _ or -, at most 40 characters.");
-                // the plan's checks speak good/bad/none and forward/backward: ok, ng, fwd ... are the same classes
-                string same;
-                if (LabelWords.TryGetValue(cls, out same)) cls = same;
+                // the plan's checks speak good/bad/none and forward/backward: ok, ng, fwd ... are stored as those classes
+                cls = Plans.StoredLabel(cls);
                 var specs = kv.Value is string ? new List<string> { (string)kv.Value } : (kv.Value as List<object> ?? new List<object>()).Select(Json.AsString).ToList();
                 foreach (var f in Pick(numbering, specs))
                 {
@@ -338,21 +349,14 @@ namespace IsvsMcp
             return s.Classes.Concat(s.Labels.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        // words in file and folder names that name a class (whole words only: "background" is not "back")
-        private static readonly Dictionary<string, string> LabelWords = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            { "ok", "good" }, { "good", "good" }, { "pass", "good" },
-            { "ng", "bad" }, { "nok", "bad" }, { "bad", "bad" }, { "fail", "bad" },
-            { "fwd", "forward" }, { "forward", "forward" }, { "bwd", "backward" }, { "backward", "backward" },
-            { "none", "none" }, { "empty", "none" }
-        };
+        // words in file and folder names (whole words only: "background" is not "back")
         private static readonly System.Text.RegularExpressions.Regex WordRx = new System.Text.RegularExpressions.Regex("[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+");
 
         /// <summary>The class a name points to, or null when it names none or several.</summary>
         private static string ClassOfName(string name)
         {
             var hits = WordRx.Matches(name ?? "").Cast<System.Text.RegularExpressions.Match>()
-                .Select(m => { string c; return LabelWords.TryGetValue(m.Value, out c) ? c : null; }).Where(c => c != null).Distinct().ToList();
+                .Select(m => Plans.ProposedLabel(m.Value)).Where(c => c != null).Distinct().ToList();
             return hits.Count == 1 ? hits[0] : null;
         }
 

@@ -924,13 +924,18 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     }
     if (S.page === "dash") startInChat();
   });
+  // where the project stands: a plan already under way is continued, not started again
+  function standing() {
+    var se = S.session || {};
+    return (se.planLine ? " " + se.planLine + "." : "") + (se.memoryLine ? " " + se.memoryLine : "");
+  }
   function startInChat() {
-    var c = choices(), d = S.data || {}, img = d.images;
+    var c = choices(), d = S.data || {}, img = d.images, se = S.session || {};
     var text = "Quick Start is done: camera " + (c.emulatorModel || "?") + " (In-Sight " + (c.emulatorVersion || "26.2.0") + " emulator)" +
       (c.projectFolder ? ", project folder " + c.projectFolder : "") +
       (c.newJob ? ", a new job built from scratch in its own folder" : c.jobFile ? ", job " + c.jobFile : "") +
       (c.imageFolder ? ", test images " + c.imageFolder + (img ? " (" + img.count + " images, " + img.width + " x " + img.height + ")" : "") : "") +
-      ". Vision Suite is " + (ready() ? "connected and Offline" : "not fully ready") + ". Let's build the job.";
+      ". Vision Suite is " + (ready() ? "connected and Offline" : "not fully ready") + "." + (se.planLine ? " Let's continue the job." : " Let's build the job.") + standing();
     if (!hostOk) { status("This is a preview. In the Claude desktop app this sends the setup to the chat.", false); return; }
     setup({ action: "start" }, "Starting").then(function () {
       return request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
@@ -950,7 +955,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     var t = (S.page === "dash" ? "Quick Start is done; the panel is now a live dashboard of your steps. Changes within this project: use workspace_setup from the user's words, never quick_start again. A new project: recommend Quick Start or a fresh session. Setup: camera "
                                : "Quick Start panel (the user is setting up here; do not ask for these in the chat): camera ") + (c.emulatorModel || "not chosen yet") +
       ", project folder " + (c.projectFolder || "not chosen yet") + ", job " + (c.newJob ? "new (own folder)" : c.jobFile || "-") +
-      ", test images " + (c.imageFolder || "-") + ", workspace " + (ready() ? "ready" : "not ready yet") + ".";
+      ", test images " + (c.imageFolder || "-") + ", workspace " + (ready() ? "ready" : "not ready yet") + "." + (S.page === "dash" ? standing() : "");
     if (t === lastContext) return;
     lastContext = t;
     request("ui/update-model-context", { content: [{ type: "text", text: t }] }, 5000).then(function () {}, function () {});

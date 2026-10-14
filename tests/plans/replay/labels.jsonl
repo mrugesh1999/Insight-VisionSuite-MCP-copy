@@ -1,0 +1,55 @@
+{"comment": "Labels by meaning: defect words count as FAIL, an unknown class counts as FAIL and is named, present/missing and ok/flipped pass the measure step, a label that fits no class waits"}
+{"setup": {"project": "{temp}/P-surface", "job_folder": "{temp}/P-surface/Housing-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/P-surface/images", "size": [2048, 1536], "train": ["g1.png", "g2.png", "g3.png", "s1.png", "s2.png", "d1.png"], "test": ["g4.png", "s3.png"], "labels": {"g1.png": "good", "g2.png": "good", "g3.png": "good", "s1.png": "scratch", "s2.png": "scratch", "d1.png": "dent", "g4.png": "good", "s3.png": "scratch"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "g1.png"}}
+{"tool": "analyze_image", "args": {"path": "g1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "s1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "d1.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "type": "surface_defects", "request": "find scratches and dents on the housing"}, "expect": {"node": "strategy"}}
+{"call": "job_plan", "args": {"action": "approve", "user_words": "ok"}, "expect": {"node": "design"}}
+{"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "design": "x1", "errors": 0, "warnings": 0, "facts": {"functions": {"FindPatMaxRedLine": 1, "DetectBlobs": 1}, "results": ["Result_Pass", "Result_Margin"], "settings": [], "timed": true, "untimed": [], "online_only": []}}}
+{"tool": "preview_sheet", "args": {}, "evidence": {"design": "x1"}}
+{"tool": "import_to_vision_suite", "args": {}, "evidence": {"kind": "build", "design": "x1", "verify": "passed", "errors": 0}, "expect": {"node": "train_run"}}
+{"tool": "vision_suite_run_images", "args": {"images": ["train"]}, "evidence": {"set": "train", "design": "x1", "n": 6, "pass": 6, "fail": 0, "errors": 0, "max_ms": 40, "images": [{"name": "g1.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "g2.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "g3.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "s1.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "s2.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "d1.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}]}, "expect": {"node": "refine", "contains": ["✗ decisions 3/6 (s1 scratch → GOOD, s2 scratch → GOOD, d1 dent → GOOD)"], "case": "unknown_label_fails"}}
+{"comment": "At refine: approve without a node does not raise the cap"}
+{"call": "job_plan", "args": {"action": "approve", "user_words": "looks fine to me"}, "expect": {"contains": ["ERROR", "nothing to approve here", "test result (accept)"], "loop": 1}}
+{"setup": {"project": "{temp}/P-ai", "job_folder": "{temp}/P-ai/Casting-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/P-ai/images", "size": [2048, 1536], "train": ["k1.png", "k2.png", "k3.png", "p1.png", "p2.png", "p3.png"], "test": ["k4.png", "p4.png"], "labels": {"k1.png": "good", "k2.png": "good", "k3.png": "good", "p1.png": "porosity", "p2.png": "porosity", "p3.png": "porosity", "k4.png": "good", "p4.png": "porosity"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "k1.png"}}
+{"tool": "analyze_image", "args": {"path": "k1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "p1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "k2.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "type": "edge_ai", "request": "classify porosity on the castings"}, "expect": {"node": "strategy", "contains": ["label 'porosity' is not a known class: the checks count it as FAIL"], "case": "unknown_label_fails"}}
+{"call": "job_plan", "args": {"action": "approve", "user_words": "ok"}, "expect": {"node": "design"}}
+{"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "design": "a1", "errors": 0, "warnings": 0, "facts": {"functions": {"FindPatMaxRedLine": 1, "EdgeAIClassify": 1}, "results": ["Result_Pass", "Result_Margin"], "settings": [], "timed": true, "untimed": [], "online_only": []}}}
+{"tool": "preview_sheet", "args": {}, "evidence": {"design": "a1"}}
+{"tool": "import_to_vision_suite", "args": {}, "evidence": {"kind": "build", "design": "a1", "verify": "passed", "errors": 0}, "expect": {"node": "train_run"}}
+{"tool": "vision_suite_run_images", "args": {"images": ["train"]}, "evidence": {"set": "train", "design": "a1", "n": 6, "pass": 3, "fail": 3, "errors": 0, "max_ms": 40, "images": [{"name": "k1.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "k2.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "k3.png", "pass": 1, "ms": 40, "values": {"Result_Pass": 1, "Result_Margin": 10, "Speed_TotalMs": 40}}, {"name": "p1.png", "pass": 0, "ms": 40, "values": {"Result_Pass": 0, "Result_Margin": -12, "Speed_TotalMs": 40}}, {"name": "p2.png", "pass": 0, "ms": 40, "values": {"Result_Pass": 0, "Result_Margin": -12, "Speed_TotalMs": 40}}, {"name": "p3.png", "pass": 0, "ms": 40, "values": {"Result_Pass": 0, "Result_Margin": -12, "Speed_TotalMs": 40}}]}, "expect": {"node": "test_run", "contains": ["decisions 6/6; 'porosity' counted as FAIL"], "case": "unknown_label_fails"}}
+{"setup": {"project": "{temp}/P-pres", "job_folder": "{temp}/P-pres/Cap-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/P-pres/images", "size": [2048, 1536], "train": ["c1.png", "c2.png", "c3.png", "m1.png", "m2.png", "m3.png"], "test": ["c4.png", "m4.png"], "labels": {"c1.png": "present", "c2.png": "present", "c3.png": "present", "m1.png": "missing", "m2.png": "missing", "m3.png": "missing", "c4.png": "present", "m4.png": "missing"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "c1.png"}}
+{"tool": "analyze_image", "args": {"path": "c1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "m1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "c2.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "request": "is the cap present or missing"}, "expect": {"node": "strategy", "contains": ["Route: confident - presence 10", "labels present/missing +4"], "case": "label_words_fit"}}
+{"setup": {"project": "{temp}/P-or", "job_folder": "{temp}/P-or/Clip-Claude-0101-0000", "model": "IS3905M", "images_json": {"source": "{temp}/P-or/images", "size": [1920, 1200], "train": ["o1.png", "o2.png", "o3.png", "x1.png", "x2.png", "x3.png"], "test": ["o4.png", "x4.png"], "labels": {"o1.png": "good", "o2.png": "good", "o3.png": "good", "x1.png": "flipped", "x2.png": "flipped", "x3.png": "flipped", "o4.png": "good", "x4.png": "flipped"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "o1.png"}}
+{"tool": "analyze_image", "args": {"path": "o1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "x1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "o2.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "request": "reject the clip when it is flipped or reversed"}, "expect": {"node": "strategy", "contains": ["Route: confident - orientation", "labels flipped +4"], "case": "label_words_fit"}}
+{"setup": {"project": "{temp}/P-wrong", "job_folder": "{temp}/P-wrong/Seal-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/P-wrong/images", "size": [2048, 1536], "train": ["e1.png", "e2.png", "e3.png", "e4.png", "e5.png", "e6.png"], "test": ["e7.png"], "labels": {"e1.png": "forward", "e2.png": "forward", "e3.png": "forward", "e4.png": "backward", "e5.png": "backward", "e6.png": "backward", "e7.png": "forward"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "e1.png"}}
+{"tool": "analyze_image", "args": {"path": "e1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "e4.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "e2.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "type": "presence", "request": "the seal must be there"}, "expect": {"node": "measure", "contains": ["label 'forward', 'backward' fits no class of this check (good, bad, none)", "fits no class of this check: relabel", "Next: relabel the images labelled 'forward', 'backward' with the user (image_sets action='label'): this check knows good, bad, none."], "case": "unknown_label_fails"}}
+{"setup": {"project": "{temp}/P-few", "job_folder": "{temp}/P-few/Tray-Claude-0101-0000", "model": "IS3805M", "images_json": {"source": "{temp}/P-few/images", "size": [2048, 1536], "train": ["r1.png", "r2.png", "r3.png"], "test": ["r4.png"], "labels": {"r1.png": "good", "r2.png": "good", "r3.png": "bad", "r4.png": "bad"}}}}
+{"tool": "contact_sheet", "args": {"images": ["all"]}}
+{"tool": "view_image", "args": {"path": "r1.png"}}
+{"tool": "analyze_image", "args": {"path": "r1.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "r3.png", "mode": "stats"}}
+{"tool": "analyze_image", "args": {"path": "r2.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "start", "type": "presence", "request": "every ring must be complete"}, "expect": {"node": "measure", "contains": ["only 4 image(s): ask the user for more, or job_plan skip note=<why>", "Next: only 4 image(s) for a training and a test set: ask the user for more images, or job_plan skip note=<why>."]}}

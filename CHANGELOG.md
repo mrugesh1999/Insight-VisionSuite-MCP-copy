@@ -7,17 +7,27 @@
   goal, the PASS/FAIL rule, the line rate). The connector routes the request to one of 14 application types
   (orientation, presence, counting, gauging, surface defects, Edge AI, colour, ID, OCR, LED, label, assembly, robot
   pick, 3D) by keywords, image labels, the camera and project memory, the same way on every PC. When the type is
-  unclear it asks one question instead of guessing.
+  unclear it asks one question instead of guessing, and each answer names the type it leads to. The plan keeps your
+  goal and shows it in every brief.
 - **Eleven steps, one bounded loop**: study, measure and label, agree the strategy, design (dry run and preview),
   build with verify, run the training images, evaluate against the labels, refine (at most 5 times, then Claude stops
   and asks you), run the test images once, your acceptance, the report. A failed test comes back to you; it never
   goes into tuning.
-- **Checked from real results.** Every tool result ends with one `Plan:` line: the step, what passed or failed and
-  what comes next. The checks read only what the connector's own tools recorded (dry runs, builds, image runs with
-  the labels), never Claude's words. In 1.2 they advise; nothing is refused.
+- **Checked from real results.** Once a plan exists, every dry run, build, preview, image run and report ends with one
+  `Plan:` line (so does any result that moves the plan): the step, what passed or failed and what comes next. The
+  checks read only what the connector's own tools recorded (dry runs, builds, image runs with the labels), never
+  Claude's words. In 1.2 they advise; nothing is refused.
+- **The test set stays honest.** Every run that shows held-back test images counts, whatever it is called (`all`,
+  a mix, files named one by one, runs before the plan or before a restart): the test run after one is a flagged
+  re-run. Moving failing test images into the training set starts a new baseline instead.
+- **One job per plan.** A dry run of another station's design is recorded but never moves the plan, and a design that
+  comes back to the one already built does not need a new build. A second job in the same project gets its own job
+  folder, plan and decisions.
 - **Starter designs** for orientation (two PatMax RedLine models with a margin) and presence (one station, per region,
-  or many parts in a tray), sized to your images, plus a **calibration build** for threshold types: the first
-  training run proposes the thresholds from the score gap between good and bad images.
+  or many parts in a tray with the expected count), sized to your images, plus a **calibration build** for threshold
+  types: the first training run proposes the thresholds from the score gap between good and bad images. A missing
+  part no longer stops the training run: only #ERR in a result counts, and the starters read scores and grey levels
+  through `ErrFree` on a cell (Vision Suite refuses `ErrFree` of a formula).
 - **Add-on blocks** for counters with a reset, and recipes for 14 more event patterns (image sequences, previous
   against current result, PLC commands, reject tracking, logging, timers) in the new **events and registers** card
   (`camera_reference topic='events-registers'`). They are suggested when your words match, never added silently.
@@ -29,22 +39,26 @@
   why, open questions and camera checks in `Claude-Memory.json` in the project folder. Plain JSON: read, edit or
   delete it. It never leaves the folder.
 - The connector adds what it measured by itself: refine attempts, the thresholds that passed, test outcomes and
-  camera checks for Online-only functions (Timer, Trigger, WriteDiscrete, SetEvent, GetOnline). The file prunes
-  itself and stays small.
+  camera checks for functions that behave differently Offline and in the emulator (Timer, Trigger, WriteDiscrete,
+  SetEvent, GetOnline). The file prunes itself and stays small. A project you have not picked in this session (a fresh
+  Quick Start only suggests last time's) gets nothing.
 - The report pre-fills your stated requirements and lists open questions and camera checks under next steps.
 
 ### Labels and the dashboard
 - **`image_sets` labels** every image (forward / backward / none, good / bad, or Edge AI class names), on create, on
   move or with the new `label` action, with numbers and ranges from the contact sheet. Labels are proposed from file
-  and folder names for you to confirm.
+  and folder names for you to confirm. One table of words serves the labels, the router and the checks (present counts
+  as good, flipped as backward); a class the checks do not know counts as FAIL and is named, never skipped.
 - The Quick Start dashboard shows the plan in one line ("Plan · Orientation · 8/11 · evaluate failed · refine 1/5")
-  and every step change as a row; `quick_start` and `workspace_setup` show the plan and the project memory.
+  and every step change as a row; `quick_start` and `workspace_setup` show the plan and the project memory (also for
+  last time's project before you pick it), and the panel's hand-off tells Claude where the plan stands.
 - Every dry run, build and preview prints the **design hash** with what the design contains, so a run is always
   tied to the design it ran.
 
 ### For contributors
 - `docs/reference/graphs` (embedded) and `read_guide application-graphs`: the graph schema and how to add a type or a
   block. The server instructions, the workflow guide and the `design_inspection_job` prompt follow the plan.
+- The demo ring check has ten images, enough for a training set and a held-back test set.
 - `isvs-mcp.exe --selftest plans` (also in CI): graph schema and references, functions against the catalogue, every
   starter fragment compiled at two image sizes, 33 router golden cases, plan replays of the nine key scenarios,
   project memory cases, a privacy scan of the embedded content and graph version discipline

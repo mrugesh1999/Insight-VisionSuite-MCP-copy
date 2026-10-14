@@ -21,26 +21,105 @@ namespace IsvsMcp
             switch (p.Node)
             {
                 case "study": return "contact_sheet and view_image the images, then job_plan complete note=<what decides PASS or FAIL>.";
-                case "measure": return "analyze_image on 3 or more images; label every image (image_sets) with 5 or more training images.";
+                case "measure":
+                    return FewImages(p) ?? RelabelNext(p) ?? "analyze_image on 3 or more images; label every image (image_sets) with 5 or more training images.";
                 case "strategy": return "explain the strategy; when the user agrees, job_plan approve user_words=<their words>.";
-                case "design":
-                    var cal = p.O.Obj("calibration");
-                    if (cal != null && cal.Bool("pending"))
-                        return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, preview_sheet and build.";
-                    return "edit " + (starter ?? "the design") + ", import_to_vision_suite dry_run=true, then preview_sheet of the same design.";
+                case "design": return DesignNext(p, starter);
                 case "build": return "import_to_vision_suite start_from='blank' with verify, the design of the dry run.";
                 case "train_run": return "vision_suite_run_images images='train'.";
                 case "evaluate": return "vision_suite_run_images images='train' (judged against the labels).";
                 case "refine":
                     return p.State("refine").Str("state") == "needs_user"
-                        ? "stop and ask the user: a new strategy (job_plan back node=strategy), relabel the images, or raise the cap (job_plan approve node=refine)."
+                        ? "loop cap " + Json.AsInt(p.Loop["cap"], 5) + " reached: stop and ask the user: a new strategy (job_plan back node=strategy), relabel the images, or raise the cap (job_plan approve node=refine)."
                         : "edit, dry_run, preview, import. Test set stays closed.";
                 case "test_run": return "vision_suite_run_images images='test', once.";
-                case "accept": return "show the user the test result; job_plan approve node=accept user_words=<their words>.";
+                case "accept":
+                    return TestBelow(p)
+                        ? "show the user the result: job_plan approve node=accept user_words=<their words>; or back node=strategy; or move failing images into training (new baseline)."
+                        : "show the user the test result; job_plan approve node=accept user_words=<their words>.";
                 case "document": return "document_job with the application block.";
                 case "done": return "the plan is complete.";
             }
             return "job_plan for the brief.";
+        }
+
+        /// <summary>The design step's Next: the first thing still missing (the calibration values, a dry run, its errors,
+        /// what the design lacks, the timing, a preview of this design, the user's approval).</summary>
+        static string DesignNext(PlanDoc p, string starter)
+        {
+            var cal = p.O.Obj("calibration");
+            if (cal != null && cal.Bool("pending"))
+            {
+                var proposed = cal.Obj("proposed");
+                if (proposed != null && proposed.Count > 0)
+                    return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, preview_sheet and build.";
+                return "no level separates the labels yet (see the calibration): change the regions, the light or the labels, then dry_run, preview_sheet and build.";
+            }
+            var edit = "edit " + (starter ?? "the design");
+            foreach (var g in Objs(p.State("design")["gates"]).Where(x => !x.Bool("ok")))
+            {
+                bool pending = g.Bool("pending");
+                switch (g.Str("kind"))
+                {
+                    case "dry_run": return pending ? edit + ", then import_to_vision_suite dry_run=true." : "fix the dry run's errors, then import_to_vision_suite dry_run=true again.";
+                    case "design_has": if (!pending) return "put back what the design lacks (see the check), then import_to_vision_suite dry_run=true again."; break;
+                    case "timed": if (!pending) return "mark every vision row \"timed\": true, then import_to_vision_suite dry_run=true again."; break;
+                    case "evidence":
+                        var d = CurrentDesign(p);
+                        return "preview_sheet of the same design" + (d != null ? " (" + d + ")" : "") + ", then import_to_vision_suite start_from='blank' with verify.";
+                    case "user": return "show the user the preview; job_plan approve node=design user_words=<their words>.";
+                }
+            }
+            return edit + ", import_to_vision_suite dry_run=true, then preview_sheet of the same design.";
+        }
+
+        /// <summary>The design hash of the latest import of this plan's job since the design step started.</summary>
+        static string CurrentDesign(PlanDoc p)
+        {
+            int since = Json.AsInt(p.O["since"], 0);
+            var e = p.Ledger.OfType<JsonObject>().LastOrDefault(x => N(x) > since && IsImport(x));
+            return e == null ? null : e.Str("design");
+        }
+
+        /// <summary>The latest test run of this baseline is below the accept rate.</summary>
+        static bool TestBelow(PlanDoc p)
+        {
+            var t = Objs(p.O["test_runs"]).LastOrDefault(x => x["set_aside"] == null);
+            if (t == null || t["rate"] == null) return false;
+            var def = p.Def("test_run");
+            return Json.AsDouble(t["rate"], 1) < (def == null ? 1.0 : def.Num("accept_rate", 1.0)) - 1e-9;
+        }
+
+        /// <summary>The measure step's Next when the images cannot make the training set and a test set: ask for more, or
+        /// skip with a reason. Null when there are enough (or not every image is labelled yet).</summary>
+        static string FewImages(PlanDoc p)
+        {
+            var def = p.Def("measure");
+            var g = def == null ? null : Objs(def["gates"]).FirstOrDefault(x => x.Str("kind") == "sets");
+            var sets = g == null ? null : JobFolders.Load(p.Folder);
+            if (sets == null) return null;
+            var all = sets.All;
+            int minTrain = Json.AsInt(g["min_train"] ?? 0, 0), per = Json.AsInt(g["min_per_class"] ?? 1, 1);
+            JsonObject alias;
+            var map = LabelMap(p, out alias);
+            Func<string, int> total = k => all.Count(f => { bool guess; var l = sets.LabelOf(f); return l != null && ExpectKey(map, alias, l, out guess) == k; });
+            // the class counts tell only once every image has a label the check can use
+            List<string> unmapped, assumed;
+            LabelFit(p, sets, out unmapped, out assumed);
+            bool labelled = all.All(f => sets.LabelOf(f) != null) && unmapped.Count == 0;
+            bool few = all.Count < minTrain + 1 || (labelled && Strs(g["classes"]).Any(k => total(k) < per));
+            return few ? "only " + all.Count + " image(s) for a training and a test set: ask the user for more images, or job_plan skip note=<why>." : null;
+        }
+
+        /// <summary>The measure step's Next when some labels fit no class of the check: relabel them first.</summary>
+        static string RelabelNext(PlanDoc p)
+        {
+            List<string> unmapped, assumed;
+            LabelFit(p, JobFolders.Load(p.Folder), out unmapped, out assumed);
+            if (unmapped.Count == 0) return null;
+            JsonObject alias;
+            return "relabel the images labelled " + Quoted(unmapped) + " with the user (image_sets action='label'): this check knows " +
+                   string.Join(", ", LabelMap(p, out alias).Keys.ToArray()) + ".";
         }
 
         static string WherePath(PlanDoc p, Step st)
@@ -67,6 +146,14 @@ namespace IsvsMcp
             if (st.Failed)
             {
                 var hint = st.Hint == null ? null : "Hint: " + Clip(st.Hint, 150);
+                // the first failed check always shows (up to 120 characters): the hint gives way first
+                var first = parts.FirstOrDefault(x => x.StartsWith("✗ ", StringComparison.Ordinal)) ?? (parts.Count > 0 ? parts[0] : "");
+                int need = head.Length + 2 + Math.Min(first.Length, 120) + 1;
+                if (hint != null && LineLimit - next.Length - 1 - hint.Length - 1 < need)
+                {
+                    int left = LineLimit - next.Length - 1 - need - 1;
+                    hint = left >= 60 ? Clip(hint, left) : null;
+                }
                 int room = LineLimit - next.Length - 1 - (hint == null ? 0 : hint.Length + 1);
                 return Fit(head, parts, room) + "\n" + (hint != null ? hint + "\n" : "") + next;
             }
@@ -130,8 +217,9 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// The brief for job_plan (at most 2,200 characters): where the plan is, what to do now and the checks, then (in
-        /// full) the type's summary, proven functions, pitfalls, variants, add-on blocks and playbook recipe, as room allows.
+        /// The brief for job_plan (at most 2,200 characters): where the plan is, the user's goal, what to do now and the
+        /// checks, then (in full) the type's summary, the chosen blocks, proven functions, pitfalls, variants (until the
+        /// strategy is agreed), blocks that fit and the playbook recipe, as room allows.
         /// </summary>
         static string Brief(PlanDoc p, bool full, string project, List<string> lead)
         {
@@ -147,6 +235,7 @@ namespace IsvsMcp
             must.Add("Plan: " + r.Str("title") + " (" + r.Str("type") + (variant != null ? "/" + variant.Str("id") : "") +
                      (r.Obj("secondary") != null ? " + " + r.Obj("secondary").Str("type") : "") + "), step " + idx + "/" + order.Count + ": " +
                      (def != null ? def.Str("title") : "complete") + (def != null ? " [" + p.State(node).Str("state") + "]" : "") + ".");
+            if (p.O.Str("request") != null) must.Add("Goal: " + Clip(p.O.Str("request"), 240));
             if (lead != null) must.AddRange(lead);
             must.Add("Steps: " + string.Join(", ", order.Select(id => id == node ? "[" + id + "]" : id + Mark(p.State(id).Str("state")) +
                                                                 (id == "refine" ? " " + Json.AsInt(loop["count"], 0) + "/" + Json.AsInt(loop["cap"], 5) : "")).ToArray()) + ".");
@@ -172,11 +261,26 @@ namespace IsvsMcp
                 must.Add(now.ToString());
             }
             var cal = p.O.Obj("calibration");
-            if (cal != null && cal.Bool("pending") && node == "design" && cal.Obj("proposed") != null && cal.Obj("proposed").Count > 0)
-                must.Add("Calibration: " + string.Join("; ", Strs(cal["lines"]).ToArray()) + ". Proposed: " +
-                         string.Join(", ", cal.Obj("proposed").Select(kv => kv.Key + " " + Json.AsString(kv.Value)).ToArray()) + ".");
-            if (p.O.Str("starter_design") != null && p.Index(node) <= p.Index("build"))
-                must.Add("Starter design: " + p.O.Str("starter_design") + " (spec_file for import_to_vision_suite dry_run=true and preview_sheet).");
+            if (cal != null && cal.Bool("pending") && node == "design")
+            {
+                var proposed = cal.Obj("proposed");
+                must.Add("Calibration: " + string.Join("; ", Strs(cal["lines"]).ToArray()) + ". " +
+                         (proposed != null && proposed.Count > 0 ? "Proposed: " + string.Join(", ", proposed.Select(kv => kv.Key + " " + Json.AsString(kv.Value)).ToArray()) + "."
+                                                                 : "Nothing proposed: no level separates the labelled images yet."));
+            }
+            if (p.Index(node) >= 0 && p.Index(node) <= p.Index("build"))
+            {
+                // the plan follows one job: the build's save_as names it
+                var save = "build it as save_as='" + p.O.Str("job") + ".jobx' (the job this plan follows)";
+                must.Add(p.O.Str("starter_design") != null
+                    ? "Starter design: " + p.O.Str("starter_design") + " (spec_file for import_to_vision_suite dry_run=true and preview_sheet); " + save + "."
+                    : "Design: " + save + ".");
+            }
+            if (p.Index(node) >= 0 && p.Index(node) <= p.Index("evaluate"))
+            {
+                var labels = LabelNote(p, JobFolders.Load(p.Folder));
+                if (labels != null) must.Add(labels);
+            }
             var flags = Strs(p.O["flags"]);
             if (flags.Count > 0) must.Add("Flags: " + string.Join("; ", flags.ToArray()) + ".");
             must.Add("Next: " + NextText(p));
@@ -191,20 +295,21 @@ namespace IsvsMcp
                 if (r.Str("summary") != null) extra.Add("How: " + r.Str("summary") + (r.Str("evidence") != null ? " (" + r.Str("evidence") + ")" : ""));
                 if (r.Str("note") != null) extra.Add("Note: " + r.Str("note"));
                 var chosen = Objs(r["blocks"]);
-                if (chosen.Count > 0) extra.Add("Add-on blocks: " + string.Join("; ", chosen.Select(b => b.Str("id") + " " + b.Str("name") + (b.Bool("fragment") ? " (rows in the starter design)" : " (recipe: camera_reference card='events-registers' section='" + b.Str("id") + "')")).ToArray()));
-                // blocks the request's words call for, then the ones the type suggests; never added without job_plan block
-                var sug = Objs(p.O.Obj("route") == null ? null : p.O.Obj("route")["blocks"]).Select(b => BlockEntry(b.Str("id")))
-                    .Concat(Strs(r.Obj("suggest_blocks") == null ? null : r.Obj("suggest_blocks")["suggest"]).Select(BlockEntry))
-                    .Where(b => b != null && !chosen.Any(x => x.Str("id") == b.Str("id"))).GroupBy(b => b.Str("id")).Select(g => g.First()).Take(3).ToList();
-                if (sug.Count > 0) extra.Add("Add-ons that fit (job_plan block blocks=[...]): " + string.Join("; ", sug.Select(b => b.Str("id") + " " + b.Str("name") + " (" + b.Str("seen") + ") -> camera_reference card='events-registers' section='" + b.Str("id") + "'").ToArray()) + ".");
-                var vars = Objs(r["variants"]);
-                if (vars.Count > 1)
-                    extra.Add("Variants (job_plan start restart=true variant=...): " + string.Join("; ", vars.Select(v => v.Str("id") + (variant != null && v.Str("id") == variant.Str("id") ? " (chosen)" : "") +
-                                                                                       (v.Obj("requires") != null && v.Obj("requires").Bool("edge_ai_key") ? " (needs the Edge AI key)" : "") + ": " + v.Str("when")).ToArray()));
+                if (chosen.Count > 0) extra.Add("Add-on blocks: " + string.Join("; ", chosen.Select(b => b.Str("id") + " " + b.Str("name") + (b.Bool("fragment") ? " (rows in the starter design)" : " (recipe: camera_reference topic='events-registers' section='" + b.Str("id") + "')")).ToArray()));
                 var fns = Objs(r["functions"]);
                 if (fns.Count > 0) extra.Add("Functions: " + string.Join("; ", fns.Select(f => f.Str("name") + ": " + f.Str("note") + (f.Str("seen") != null ? " (" + f.Str("seen") + ")" : "")).ToArray()));
                 var pit = Objs(r["pitfalls"]);
                 if (pit.Count > 0) extra.Add("Pitfalls: " + string.Join(" ", pit.Select(x => x.Str("id") + " " + x.Str("text")).ToArray()));
+                // the variants matter until the strategy is agreed; after that the chosen one is in the head line
+                var vars = Objs(r["variants"]);
+                if (vars.Count > 1 && p.Index(node) >= 0 && p.Index(node) <= p.Index("strategy"))
+                    extra.Add("Variants (job_plan start restart=true variant=...): " + string.Join("; ", vars.Select(v => v.Str("id") + (variant != null && v.Str("id") == variant.Str("id") ? " (chosen)" : "") +
+                                                                                       (v.Obj("requires") != null && v.Obj("requires").Bool("edge_ai_key") ? " (needs the Edge AI key)" : "") + ": " + v.Str("when")).ToArray()));
+                // blocks the request's words call for, then the ones the type suggests; never added without job_plan block
+                var sug = Objs(p.O.Obj("route") == null ? null : p.O.Obj("route")["blocks"]).Select(b => BlockEntry(b.Str("id")))
+                    .Concat(Strs(r.Obj("suggest_blocks") == null ? null : r.Obj("suggest_blocks")["suggest"]).Select(BlockEntry))
+                    .Where(b => b != null && !chosen.Any(x => x.Str("id") == b.Str("id"))).GroupBy(b => b.Str("id")).Select(g => g.First()).Take(3).ToList();
+                if (sug.Count > 0) extra.Add("Add-ons that fit (job_plan block blocks=[...]): " + string.Join("; ", sug.Select(b => b.Str("id") + " " + b.Str("name") + " (" + b.Str("seen") + ") -> camera_reference topic='events-registers' section='" + b.Str("id") + "'").ToArray()) + ".");
                 var play = PlaybookSection(r.Str("playbook"));
                 if (play != null) extra.Add("Playbook - " + r.Str("playbook") + ":\n" + play);
                 var sec = r.Obj("secondary");
@@ -300,6 +405,13 @@ namespace IsvsMcp
             }
         }
 
+        /// <summary>True when the job folder has a plan (plan.json), without reading it.</summary>
+        public static bool HasPlan()
+        {
+            var folder = JobFolderOf(Cfg);
+            return folder != null && File.Exists(Path.Combine(folder, PlanFileName));
+        }
+
         // ================================================================= job_plan actions
 
         static string JobName(Config cfg, string folder, string given)
@@ -311,6 +423,7 @@ namespace IsvsMcp
                 foreach (var ch in Path.GetInvalidFileNameChars()) n = n.Replace(ch, '-');
                 return n;
             }
+            if (folder == null) return null;
             if (cfg != null && !string.IsNullOrEmpty(cfg.DefaultJob) && cfg.DefaultJob.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase) && Setup.IsInside(cfg.DefaultJob, folder))
                 return Path.GetFileNameWithoutExtension(cfg.DefaultJob);
             var name = Path.GetFileName(folder.TrimEnd('\\'));
@@ -330,7 +443,7 @@ namespace IsvsMcp
             }
         }
 
-        static RouteInput Input(Config cfg, string request, string folder, PlanDoc p, string project)
+        static RouteInput Input(Config cfg, string request, string folder, PlanDoc p, string project, string job)
         {
             var inp = new RouteInput { Request = request ?? "", Model = cfg == null ? null : cfg.DefaultModel };
             var sets = folder == null ? null : JobFolders.Load(folder);
@@ -339,7 +452,8 @@ namespace IsvsMcp
             List<JsonObject> buf;
             if (Buffer.TryGetValue(BufferKey(project), out buf)) ledger.AddRange(buf);
             inp.MultiBlobImages = ledger.Where(e => e.Str("tool") == "analyze_image" && Json.AsInt(e["count"], 0) >= 3).Select(e => e.Str("image") ?? "").Distinct().Count();
-            if (project != null) inp.MemoryType = Memory.ApplicationType(Memory.Load(Memory.PathFor(project)));
+            // the application type this job had before (another job in the same project may have another)
+            if (project != null) inp.MemoryType = Memory.ApplicationType(Memory.Load(Memory.PathFor(project)), job);
             return inp;
         }
 
@@ -375,6 +489,7 @@ namespace IsvsMcp
             var cfg = Cfg;
             if (cfg == null) throw new ToolException("The plan tools are not ready.");
             var request = args.Str("request");
+            if (request != null && request.Trim().Length == 0) request = null;
             var type = args.Str("type");
             var blocks = Strs(args["blocks"]);
             var folder = JobFolderOf(cfg);
@@ -383,7 +498,9 @@ namespace IsvsMcp
             {
                 MemQueue.Clear();
                 var existing = LoadPlan(folder);
-                var inp = Input(cfg, request, folder, existing, project);
+                var given = args.Str("job_name");
+                var job = !string.IsNullOrWhiteSpace(given) ? JobName(cfg, folder, given) : existing != null ? existing.O.Str("job") : JobName(cfg, folder, null);
+                var inp = Input(cfg, request, folder, existing, project, job);
                 if (args.Bool("route_only"))
                 {
                     var rt = Route(inp, type);
@@ -396,6 +513,16 @@ namespace IsvsMcp
                 }
                 if (existing != null && !args.Bool("restart") && !args.Bool("upgrade"))
                 {
+                    if (!string.IsNullOrWhiteSpace(given) && !string.Equals(job, existing.O.Str("job"), StringComparison.OrdinalIgnoreCase))
+                    {
+                        // another job's name: this folder's plan belongs to its own job, so nothing is resumed or mixed
+                        var text = "This job folder holds the plan of " + existing.O.Str("job") + " (" + existing.O.Str("plan_id") + ", step " + existing.Node + "), not of " + job + ". " +
+                                   "For a new job: image_sets action='create' name='" + job + "' (its own job folder, with the images labelled again), or workspace_setup " +
+                                   "action='choose' job_file='new'; then job_plan start. To give this plan another job name: job_plan start restart=true job_name='" + job + "'.";
+                        var rx = new ToolResult().Text(text);
+                        rx.Structured = Reply("other_job", null, existing, text);
+                        return rx;
+                    }
                     var note = new List<string> { "A plan exists for this job (" + existing.O.Str("plan_id") + "): resumed. restart=true starts again and keeps the evidence; upgrade=true adopts newer graphs." };
                     var b = Brief(existing, true, project, note);
                     var rr = new ToolResult().Text(b);
@@ -409,17 +536,16 @@ namespace IsvsMcp
                 if (route.Str("status") == "ambiguous")
                 {
                     var text = RouteText(route) + "\nNo plan yet: the request fits more than one application. Ask the user: " + route.Str("ask") +
-                               "\nThen job_plan start with their answer in request, or type=<id>.";
+                               "\nThen job_plan start with their answer in request, or the type= the question names.";
                     var res1 = new ToolResult().Text(text);
                     res1.Structured = Reply("ambiguous", route, null, null);
                     return res1;
                 }
                 if (folder == null)
                 {
-                    var jn = args.Str("job_name");
-                    if (string.IsNullOrWhiteSpace(jn))
+                    if (string.IsNullOrWhiteSpace(given))
                         throw new ToolException("This job has no folder yet: give job_name (it names the new job folder), or create the image sets first (image_sets action='create' name=...).");
-                    folder = JobFolders.Create(cfg.DefaultProject, jn);
+                    folder = JobFolders.Create(cfg.DefaultProject, given);
                     cfg.JobFolder = folder;
                     cfg.DefaultJob = "new";
                     try { cfg.Save(); } catch (Exception) { }
@@ -428,7 +554,20 @@ namespace IsvsMcp
                 var notes = new List<string>();
                 var memDoc = Memory.Load(Memory.PathFor(project));
                 var approvals = Memory.Approvals(memDoc) ?? Strs(G.Spine["approvals_default"]);
-                var resolved = Resolve(route.Str("primary"), args.Str("variant"), route.Str("secondary"), blocks, approvals, notes);
+                // a variant the measurements point to (many parts per image: many_parts), unless Claude names one
+                var variantId = args.Str("variant");
+                if (string.IsNullOrEmpty(variantId))
+                {
+                    var ov = OverlayOf(route.Str("primary"));
+                    var sig = Signals(inp);
+                    var pick = ov == null ? null : Objs(ov["variants"]).FirstOrDefault(v => v.Str("prefer_when") != null && sig.ContainsKey(v.Str("prefer_when")) && sig[v.Str("prefer_when")]);
+                    if (pick != null)
+                    {
+                        variantId = pick.Str("id");
+                        notes.Add("Variant " + variantId + " (" + pick.Str("prefer_when").Replace('_', ' ') + "): " + pick.Str("when"));
+                    }
+                }
+                var resolved = Resolve(route.Str("primary"), variantId, route.Str("secondary"), blocks, approvals, notes);
                 var carried = new List<JsonObject>();
                 if (existing != null)
                 {
@@ -449,7 +588,9 @@ namespace IsvsMcp
                                         "blocks", Objs(resolved["blocks"]).Select(b => (object)b.Str("name")).ToList(), "hash", Sha1(Json.Write(resolved), 8));
                 p.O["resolved"] = resolved;
                 p.O["route"] = Json.Obj("status", route.Str("status"), "candidates", route["candidates"], "blocks", route["blocks"]);
-                p.O["job"] = JobName(cfg, folder, args.Str("job_name"));
+                p.O["job"] = JobName(cfg, folder, given);
+                if (request == null && existing != null) request = existing.O.Str("request");
+                if (request != null) p.O["request"] = Clip(request, 400);
                 p.O["approvals"] = approvals.Cast<object>().ToList();
                 p.O["approved"] = new JsonObject();
                 p.O["node"] = "study";
@@ -460,18 +601,51 @@ namespace IsvsMcp
                 p.O["test_runs"] = new List<object>();
                 p.O["overrides"] = new List<object>();
                 p.O["flags"] = new List<object>();
-                // adopt the evidence gathered before the plan (and the old plan's, on restart)
+                // adopt the evidence gathered before the plan (and the old plan's, on restart, renumbered)
                 List<JsonObject> buf;
-                if (Buffer.TryGetValue(BufferKey(project), out buf)) { carried.AddRange(buf); Buffer.Remove(BufferKey(project)); }
+                var early = new List<JsonObject>();
+                if (Buffer.TryGetValue(BufferKey(project), out buf)) { early.AddRange(buf); Buffer.Remove(BufferKey(project)); }
+                var renumbered = new Dictionary<int, int>();
                 int k = 0;
-                foreach (var e in carried) { var x = (JsonObject)Clone(e); x["n"] = ++k; p.Ledger.Add(x); }
+                foreach (var e in carried) { var x = (JsonObject)Clone(e); renumbered[N(e)] = ++k; x["n"] = k; p.Ledger.Add(x); }
+                var adopted = new List<JsonObject>();
+                foreach (var e in early) { var x = (JsonObject)Clone(e); x["n"] = ++k; p.Ledger.Add(x); adopted.Add(x); }
                 if (existing != null)
                 {
                     // a restart keeps the study and measure evidence; the design and later steps start from here
                     p.O["since"] = k;
                     if (existing.O.Str("starter_hash") != null) p.O["starter_hash"] = existing.O.Str("starter_hash");
+                    // what the held-back test set went through stays with the job
+                    foreach (var key in new[] { "flags", "test_runs", "test_seen", "test_exposures" })
+                        if (existing.O[key] != null) p.O[key] = Clone(existing.O[key]);
+                    var bl = existing.O.Obj("baseline");
+                    if (bl != null)
+                    {
+                        var nb = (JsonObject)Clone(bl);
+                        int nn;
+                        nb["n"] = renumbered.TryGetValue(Json.AsInt(bl["n"], 0), out nn) ? nn : 0;
+                        p.O["baseline"] = nb;
+                    }
                 }
-                foreach (var e in p.Ledger.OfType<JsonObject>().Where(x => x.Str("tool") == "import_to_vision_suite")) CameraChecks(e, project, p.O.Str("job"));
+                // test images run before the plan count too: the test run will be a re-run
+                var seenEarly = adopted.Where(x => x.Str("tool") == "vision_suite_run_images" && (x.Str("set") == "test" || Json.AsInt(x["test_images"], 0) > 0)).ToList();
+                if (seenEarly.Count > 0)
+                {
+                    p.O["test_exposures"] = Json.AsInt(p.O["test_exposures"], 0) + seenEarly.Count;
+                    foreach (var x in seenEarly) AddSeen(p, x);
+                    Flags(p).Add(seenEarly.Count + " run(s) with held-back test images before the plan (n " + string.Join(", ", seenEarly.Select(x => N(x).ToString(Inv)).ToArray()) + ")");
+                    notes.Add("The held-back test images already ran before the plan: the test run will be flagged as a re-run.");
+                }
+                // builds made before the plan: the plan follows their job when they all build one
+                var imported = p.Ledger.OfType<JsonObject>().Where(x => x.Str("tool") == "import_to_vision_suite" && x.Str("job") != null).Select(x => x.Str("job")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (existing == null && string.IsNullOrWhiteSpace(given) && imported.Count == 1 && !string.Equals(imported[0], p.O.Str("job"), StringComparison.OrdinalIgnoreCase))
+                {
+                    p.O["job"] = imported[0];
+                    notes.Add("The plan follows " + imported[0] + ", the job dry-run or built before the plan.");
+                }
+                foreach (var x in p.Ledger.OfType<JsonObject>().Where(x => x.Str("tool") == "import_to_vision_suite" && x.Str("job") != null && !string.Equals(x.Str("job"), p.O.Str("job"), StringComparison.OrdinalIgnoreCase)))
+                    x["other_job"] = true;
+                foreach (var e in p.Ledger.OfType<JsonObject>().Where(x => x.Str("tool") == "import_to_vision_suite")) CameraChecks(e, project, e.Str("job") ?? p.O.Str("job"));
                 Enter(p, "study", 0);
                 p.Ledger.Add(Json.Obj("n", ++k, "at", DateTime.Now.ToString("HH:mm:ss", Inv), "tool", "job_plan", "action", "start"));
                 // study is a judgement step, but evidence from before the plan completes it
@@ -481,7 +655,7 @@ namespace IsvsMcp
                 if (svs.All(v => v.Ok))
                 {
                     Complete(p, "study", k, svs, null);
-                    p.State("study")["note"] = "done before the plan (evidence adopted)";
+                    p.State("study")["note"] = request != null ? "done before the plan; the goal: " + Clip(request, 200) : "done before the plan (evidence adopted)";
                     Enter(p, NextOf(p, "study", "pass"), k);
                 }
                 else StoreGates(p, "study", svs);
@@ -501,7 +675,7 @@ namespace IsvsMcp
                 {
                     int i = 0;
                     foreach (var check in Strs(b["camera_checks"])) MemAuto(project, "camera_check", "block:" + b.Str("name") + ":" + (++i), null, check, Json.Obj("job", p.O.Str("job")));
-                    foreach (var fn in Strs(b["online_only"])) MemAuto(project, "camera_check", "online:" + fn, null, fn + " runs only when the camera is Online: check it on the camera.", Json.Obj("job", p.O.Str("job")));
+                    foreach (var fn in Strs(b["online_only"])) MemAuto(project, "camera_check", "online:" + fn, null, OnlineCheckText(fn), Json.Obj("job", p.O.Str("job")));
                 }
                 FlushMemory();
                 lead.AddRange(notes);
@@ -584,6 +758,21 @@ namespace IsvsMcp
             }
         }
 
+        /// <summary>The approvals the plan still waits for, with their step: "test result (accept)".</summary>
+        static List<string> OpenApprovals(PlanDoc p)
+        {
+            var asked = Strs(p.O["approvals"]);
+            var given = p.O.Obj("approved") ?? new JsonObject();
+            var list = new List<string>();
+            foreach (var id in p.Order.Where(x => p.State(x).Str("state") != "done"))
+                foreach (var g in Objs(p.Def(id)["gates"]).Where(x => x.Str("kind") == "user"))
+                {
+                    var name = g.Str("approval") ?? "";
+                    if (asked.Contains(name) && given.Obj(name) == null) list.Add(name.Replace('_', ' ') + " (" + id + ")");
+                }
+            return list;
+        }
+
         /// <summary>job_plan approve: an approval the user gave in the chat, with their words.</summary>
         public static ToolResult Approve(JsonObject args)
         {
@@ -593,28 +782,39 @@ namespace IsvsMcp
             lock (Gate)
             {
                 var p = Current(out project);
-                var node = args.Str("node") ?? p.Node;
+                var given = args.Str("node");
+                var node = given ?? p.Node;
                 var def = p.Def(node);
                 if (def == null) throw new ToolException("No step '" + node + "'. Steps: " + string.Join(", ", p.Order.ToArray()) + ".");
-                var e = Record(p, "approve", node, words);
                 string message;
                 if (node == "refine")
                 {
                     var loop = p.Loop;
+                    if (string.IsNullOrEmpty(given))
+                    {
+                        // the user's words may approve something else (the test result): the cap rises only when asked by name
+                        var open = OpenApprovals(p);
+                        throw new ToolException("The plan is at refine (loop " + Json.AsInt(loop["count"], 0) + "/" + Json.AsInt(loop["cap"], 5) + "): there is nothing to approve here." +
+                                                (open.Count > 0 ? " Approvals still to come: " + string.Join(", ", open.ToArray()) + "." : "") +
+                                                " To raise the refine cap: job_plan approve node='refine' user_words=<their words>.");
+                    }
+                    var er = Record(p, "approve", node, words);
                     loop["cap"] = Json.AsInt(loop["cap"], 5) + 5;
                     p.State("refine")["state"] = p.Node == "refine" ? "current" : "todo";
                     message = "The user raised the refine cap to " + Json.AsInt(loop["cap"], 0) + ": \"" + Clip(words, 120) + "\".";
+                    var str = Advance(p, er, null, project);
+                    SavePlan(p);
+                    if (str.From != str.To) SessionNote(MoveNote(p, str));
+                    return ActionResult(p, project, message, str);
                 }
-                else
-                {
-                    var gate = Objs(def["gates"]).FirstOrDefault(g => g.Str("kind") == "user");
-                    if (gate == null) throw new ToolException("Step '" + node + "' needs no approval" + (def.Str("kind") == "judge" ? ": job_plan complete note=... finishes it." : ": it moves on when its checks pass."));
-                    var name = gate.Str("approval");
-                    var approved = p.O.Obj("approved") ?? new JsonObject();
-                    approved[name] = Json.Obj("via", "chat", "words", Clip(words, 240), "at", Now(), "n", N(e));
-                    p.O["approved"] = approved;
-                    message = "Recorded the user's approval of the " + name.Replace('_', ' ') + " (chat): \"" + Clip(words, 120) + "\".";
-                }
+                var gate = Objs(def["gates"]).FirstOrDefault(g => g.Str("kind") == "user");
+                if (gate == null) throw new ToolException("Step '" + node + "' needs no approval" + (def.Str("kind") == "judge" ? ": job_plan complete note=... finishes it." : ": it moves on when its checks pass."));
+                var e = Record(p, "approve", node, words);
+                var name = gate.Str("approval");
+                var approved = p.O.Obj("approved") ?? new JsonObject();
+                approved[name] = Json.Obj("via", "chat", "words", Clip(words, 240), "at", Now(), "n", N(e));
+                p.O["approved"] = approved;
+                message = "Recorded the user's approval of the " + name.Replace('_', ' ') + " (chat): \"" + Clip(words, 120) + "\".";
                 var st = Advance(p, e, null, project);
                 SavePlan(p);
                 if (st.From != st.To) SessionNote(MoveNote(p, st));
@@ -668,7 +868,8 @@ namespace IsvsMcp
             }
         }
 
-        /// <summary>job_plan skip: leaves a step out (recorded as "skipped: reason").</summary>
+        /// <summary>job_plan skip: leaves a step out (recorded as "skipped: reason"), the current one or a later one; the
+        /// plan then moves past it when it gets there.</summary>
         public static ToolResult Skip(JsonObject args)
         {
             var note = args.Str("note");
@@ -679,6 +880,7 @@ namespace IsvsMcp
                 var p = Current(out project);
                 var node = args.Str("node") ?? p.Node;
                 if (p.Def(node) == null) throw new ToolException("No step '" + node + "'.");
+                if (node == "refine") throw new ToolException("refine is the loop back to the design and cannot be skipped: change the design, or job_plan complete note=<what changed>.");
                 var e = Record(p, "skip", node, note);
                 var s = p.State(node);
                 s["state"] = "skipped";
@@ -692,11 +894,12 @@ namespace IsvsMcp
                 st.Waiting = st2.Waiting;
                 SavePlan(p);
                 if (st.From != st.To) SessionNote("Plan: " + node.Replace('_', ' ') + " skipped → " + (p.Node == "done" ? "complete" : p.Node.Replace('_', ' ')));
-                return ActionResult(p, project, "Skipped '" + node + "': " + Clip(note, 160), st);
+                return ActionResult(p, project, "Skipped '" + node + "': " + Clip(note, 160) + (node != p.Node && p.Index(node) > p.Index(p.Node) ? " (the plan moves past it when it gets there)" : ""), st);
             }
         }
 
-        /// <summary>job_plan back: returns to an earlier step (default: the one before); it and later steps start again.</summary>
+        /// <summary>job_plan back: returns to an earlier step (default: the one before); it and later steps start again,
+        /// with evidence from now on and their approvals asked again.</summary>
         public static ToolResult Back(JsonObject args)
         {
             string project;
@@ -715,7 +918,8 @@ namespace IsvsMcp
                 st.To = node;
                 SavePlan(p);
                 SessionNote("Plan: back to " + node);
-                return ActionResult(p, project, "Back to '" + node + "': it and every later step start again" + (p.Index(node) <= p.Index("design") ? "; only evidence from now on counts for the design and later steps" : "") + ".", st);
+                return ActionResult(p, project, "Back to '" + node + "': it and every later step start again" +
+                                                (p.Index(node) <= p.Index("design") ? "; only evidence from now on counts for the design and later steps" : "; only evidence from now on counts, and their approvals are asked again") + ".", st);
             }
         }
 
@@ -755,8 +959,8 @@ namespace IsvsMcp
                 {
                     int i = 0;
                     foreach (var check in Strs(b["camera_checks"])) MemAuto(project, "camera_check", "block:" + b.Str("name") + ":" + (++i), null, check, Json.Obj("job", p.O.Str("job")));
-                    foreach (var fn in Strs(b["online_only"])) MemAuto(project, "camera_check", "online:" + fn, null, fn + " runs only when the camera is Online: check it on the camera.", Json.Obj("job", p.O.Str("job")));
-                    lines.Add(b.Str("id") + " " + b.Str("title") + ": " + (b.Bool("fragment") ? "rows added to " + (starter ?? "the starter design") : "recipe in camera_reference card='events-registers' section='" + b.Str("id") + "'"));
+                    foreach (var fn in Strs(b["online_only"])) MemAuto(project, "camera_check", "online:" + fn, null, OnlineCheckText(fn), Json.Obj("job", p.O.Str("job")));
+                    lines.Add(b.Str("id") + " " + b.Str("title") + ": " + (b.Bool("fragment") ? "rows added to " + (starter ?? "the starter design") : "recipe in camera_reference topic='events-registers' section='" + b.Str("id") + "'"));
                 }
                 FlushMemory();
                 lines.AddRange(notes);
@@ -808,9 +1012,11 @@ namespace IsvsMcp
         /// model, images_json, memory}} prepares folders under a fresh temp folder ({temp} in any string); {"call": tool,
         /// "args": {...}} calls a real tool; {"tool": name, "args": {...}, "evidence": {...}, "text": "...", "error": false}
         /// feeds a synthetic tool result to AfterTool; {"long_task": tool, "args", "evidence", "work_ms", "wait_ms"} runs it as
-        /// a long Vision Suite task collected with wait_for_task. "expect": {node, state, loop, line, contains, flag,
-        /// plan_lines, ledger_added, ...} checks the plan afterwards; "case" names the scenario it proves. Returns the
-        /// number of failed expectations; prints AfterTool times.
+        /// a long Vision Suite task collected with wait_for_task ("switch_job_folder" picks another job meanwhile); "hold_plan"
+        /// on a tool line holds plan.json without read sharing during the update. "expect": {node, state, loop, line,
+        /// contains, lacks, flag, plan_lines, ledger_added, no_plan, ledger_lacks, memory_has, memory_lacks, bad_files, file_has, ...} checks the
+        /// plan afterwards; "case" names the scenario it proves. Returns the number of failed expectations; prints AfterTool
+        /// times.
         /// </summary>
         public static int Replay(string file, McpServer server, Toolbox tb)
         {
@@ -862,6 +1068,9 @@ namespace IsvsMcp
                         Files.WriteAtomic(Memory.PathFor(tb.Cfg.DefaultProject), Json.Write(Json.Obj("version", 1, "rev", 1, "entries", setup["memory"]), true));
                     if (setup.Str("memory_raw") != null && tb.Cfg.DefaultProject != null)
                         File.WriteAllText(Memory.PathFor(tb.Cfg.DefaultProject), setup.Str("memory_raw"));
+                    // a fresh Quick Start that only suggests last time's project
+                    if (setup.Has("confirmed")) Session.ProjectConfirmed = setup.Bool("confirmed");
+                    if (setup.Has("default_job")) tb.Cfg.DefaultJob = setup.Str("default_job") == null ? null : Path.GetFullPath(setup.Str("default_job"));
                     Console.WriteLine("[" + step + "] setup " + string.Join(", ", setup.Keys.ToArray()));
                     continue;
                 }
@@ -914,7 +1123,15 @@ namespace IsvsMcp
                     r.Evidence = o.Obj("evidence");
                     if (r.Evidence != null && r.Evidence.Str("facts") == "starter") StarterEvidence(tb, r.Evidence);
                     r.IsError = o.Bool("error");
-                    AfterTool(o.Str("tool"), o.Obj("args") ?? new JsonObject(), r);
+                    if (o.Bool("hold_plan"))
+                    {
+                        // plan.json changed by someone else and held for a moment without read sharing (a sync client)
+                        var hp = Path.Combine(tb.Cfg.JobFolder, PlanFileName);
+                        File.WriteAllText(hp, File.ReadAllText(hp, Encoding.UTF8) + " ", new UTF8Encoding(false));
+                        using (new FileStream(hp, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete))
+                            AfterTool(o.Str("tool"), o.Obj("args") ?? new JsonObject(), r);
+                    }
+                    else AfterTool(o.Str("tool"), o.Obj("args") ?? new JsonObject(), r);
                     times.Add(LastAfterToolMs);
                     var last = r.Content.Count > 1 ? (r.Content.Last() as JsonObject).Str("text") : null;
                     text = last ?? "(no Plan line)";
@@ -935,6 +1152,7 @@ namespace IsvsMcp
                 }
                 var p = LoadPlan(JobFolderOf(tb.Cfg));
                 if (expect.Str("node") != null && (p == null || p.Node != expect.Str("node"))) problems.Add("node " + (p == null ? "(no plan)" : p.Node) + ", expected " + expect.Str("node"));
+                if (expect.Bool("no_plan") && p != null) problems.Add("the job folder has a plan (" + p.Node + ")");
                 if (expect.Str("state") != null && p != null)
                 {
                     var which = expect.Str("state_of") ?? p.Node;
@@ -945,6 +1163,8 @@ namespace IsvsMcp
                 if (expect.Str("line") != null && !text.StartsWith(expect.Str("line"), StringComparison.Ordinal)) problems.Add("line does not start with '" + expect.Str("line") + "'");
                 foreach (var cnt in Strs(expect["contains"] is string ? Json.Arr(expect["contains"]) : expect["contains"]))
                     if (text.IndexOf(cnt, StringComparison.Ordinal) < 0) problems.Add("text lacks '" + cnt + "'");
+                foreach (var cnt in Strs(expect["lacks"] is string ? Json.Arr(expect["lacks"]) : expect["lacks"]))
+                    if (text.IndexOf(cnt, StringComparison.Ordinal) >= 0) problems.Add("text has '" + cnt + "'");
                 if (expect.Str("flag") != null && (p == null || !Strs(p.O["flags"]).Any(f => f.IndexOf(expect.Str("flag"), StringComparison.Ordinal) >= 0))) problems.Add("no flag '" + expect.Str("flag") + "'");
                 if (expect["max_line"] != null && text.Length > Json.AsInt(expect["max_line"])) problems.Add("text has " + text.Length + " characters");
                 if (expect["max_first_line"] != null && text.Split('\n')[0].Length > Json.AsInt(expect["max_first_line"])) problems.Add("first line has " + text.Split('\n')[0].Length + " characters");
@@ -953,6 +1173,22 @@ namespace IsvsMcp
                     problems.Add("the ledger lacks '" + expect.Str("ledger_has") + "'");
                 if (expect["ledger_unique"] != null && p != null && p.Ledger.OfType<JsonObject>().Select(N).Distinct().Count() != p.Ledger.Count)
                     problems.Add("ledger numbers repeat");
+                if (expect.Str("ledger_lacks") != null && p != null && Json.Write(p.O["ledger"]).IndexOf(expect.Str("ledger_lacks"), StringComparison.Ordinal) >= 0)
+                    problems.Add("the ledger has '" + expect.Str("ledger_lacks") + "'");
+                var memText = tb.Cfg.DefaultProject != null && File.Exists(Memory.PathFor(tb.Cfg.DefaultProject)) ? File.ReadAllText(Memory.PathFor(tb.Cfg.DefaultProject), Encoding.UTF8) : "";
+                foreach (var m in Strs(expect["memory_has"])) if (memText.IndexOf(m, StringComparison.Ordinal) < 0) problems.Add("project memory lacks '" + m + "'");
+                foreach (var m in Strs(expect["memory_lacks"])) if (memText.IndexOf(m, StringComparison.Ordinal) >= 0) problems.Add("project memory has '" + m + "'");
+                var fileHas = expect.Obj("file_has");
+                if (fileHas != null)
+                    foreach (var kv in fileHas)
+                    {
+                        var fp = Path.Combine(tb.Cfg.DefaultProject ?? "", kv.Key);
+                        var ft = File.Exists(fp) ? File.ReadAllText(fp, Encoding.UTF8) : null;
+                        if (ft == null) problems.Add("no file " + kv.Key);
+                        else foreach (var want in Strs(kv.Value is string ? Json.Arr(kv.Value) : kv.Value)) if (ft.IndexOf(want, StringComparison.Ordinal) < 0) problems.Add(kv.Key + " lacks '" + want + "'");
+                    }
+                if (expect["bad_files"] != null && tb.Cfg.JobFolder != null && Directory.GetFiles(tb.Cfg.JobFolder, PlanFileName + ".*.bad").Length != Json.AsInt(expect["bad_files"]))
+                    problems.Add(Directory.GetFiles(tb.Cfg.JobFolder, PlanFileName + ".*.bad").Length + " plan.json .bad file(s), expected " + Json.AsInt(expect["bad_files"]));
                 if (expect["ledger_added"] != null && (p == null ? 0 : p.Ledger.Count) - ledgerBefore != Json.AsInt(expect["ledger_added"]))
                     problems.Add("the ledger grew by " + ((p == null ? 0 : p.Ledger.Count) - ledgerBefore) + ", expected " + Json.AsInt(expect["ledger_added"]));
                 if (expect["plan_lines"] != null && PlanLines(text) != Json.AsInt(expect["plan_lines"]))
@@ -961,13 +1197,15 @@ namespace IsvsMcp
                 if (planWants != null)
                     foreach (var kv in planWants)
                         if (p == null || Json.Write(p.O[kv.Key]) != Json.Write(kv.Value)) problems.Add("plan " + kv.Key + " is " + (p == null ? "(no plan)" : Json.Write(p.O[kv.Key])) + ", expected " + Json.Write(kv.Value));
-                var tag = expect.Str("case");
-                if (tag != null && cases != null)
-                {
-                    bool met;
-                    cases[tag] = (cases.TryGetValue(tag, out met) ? met : true) && problems.Count == 0;
-                }
-                if (problems.Count == 0) Console.WriteLine("    ok" + (tag != null ? " (" + tag + ")" : ""));
+                // one step may prove several scenarios: "case" is a tag or a list of tags
+                var tags = Strs(expect["case"] is string ? Json.Arr(expect["case"]) : expect["case"]);
+                if (cases != null)
+                    foreach (var tag in tags)
+                    {
+                        bool met;
+                        cases[tag] = (cases.TryGetValue(tag, out met) ? met : true) && problems.Count == 0;
+                    }
+                if (problems.Count == 0) Console.WriteLine("    ok" + (tags.Count > 0 ? " (" + string.Join(", ", tags.ToArray()) + ")" : ""));
                 else { fails += problems.Count; foreach (var pr in problems) Console.WriteLine("    FAIL " + pr); }
             }
             if (times.Count > 0)
@@ -1029,6 +1267,13 @@ namespace IsvsMcp
             Tasks.WaitAtMost(Json.AsInt(o["wait_ms"] ?? 100, 100));
             try { first = CallText(server, step, ReplayTaskTool, o.Obj("args") ?? new JsonObject()); }
             finally { Tasks.WaitForever(); }
+            if (o.Has("switch_job_folder"))
+            {
+                // the user picks another job while the task runs: its result still belongs to the job it started on
+                var jf = o.Str("switch_job_folder") == null ? null : Path.GetFullPath(o.Str("switch_job_folder"));
+                if (jf != null) Directory.CreateDirectory(jf);
+                Tb.Cfg.JobFolder = jf;
+            }
             if (first.IndexOf("Still working", StringComparison.Ordinal) < 0) problems.Add("the call did not hand back a task id (raise work_ms)");
             if (PlanLines(first) > 0) problems.Add("the task id reply has a Plan line");
             return CallText(server, step, "wait_for_task", new JsonObject());

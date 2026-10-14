@@ -100,6 +100,10 @@ namespace IsvsMcp
             Func<ImageRun, string, string> val = (r, k) => { string x; return r.Results.TryGetValue(k, out x) ? x : ""; };
             var times = runs.Select(r => Json.AsDouble(val(r, "Speed_TotalMs"), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
             int passed = runs.Count(r => ResultState(r) == "pass"), failed = runs.Count(r => ResultState(r) == "fail");
+            // one number per image, in the order the results table lists them, used on every page that shows the image
+            var listed = runs.GroupBy(r => r.Set ?? "").OrderBy(g => g.Key == "train" ? 0 : g.Key == "test" ? 1 : 2).SelectMany(g => g).ToList();
+            var number = new Dictionary<ImageRun, int>();
+            for (int k = 0; k < listed.Count; k++) number[listed[k]] = k + 1;
             var wordmark = Presentation.Wordmark("wm");
 
             var sb = new StringBuilder();
@@ -256,7 +260,9 @@ namespace IsvsMcp
                     foreach (var r in g)
                     {
                         var st = ResultState(r);
-                        var row = new StringBuilder("<tr><td>").Append(H(r.Name)).Append("</td>");
+                        // the image itself next to its number and file name: a name like Frame_0016_... says nothing
+                        var row = new StringBuilder("<tr><td><div class=\"imgcell\">").Append(Thumb(r.ScreenshotPath, 150, r.Name, "thumb"))
+                            .Append("<div><b class=\"no\">#").Append(number[r]).Append("</b><span class=\"fname\">").Append(Breakable(r.Name)).Append("</span></div></div></td>");
                         if (hasPass) row.Append("<td><span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "Not reported").Append("</span></td>");
                         foreach (var k in keys) row.Append("<td class=\"num\">").Append(H(Num(val(r, k)))).Append("</td>");
                         rows.Add(row.Append("<td class=\"num\">").Append(H(Ms(val(r, "Speed_TotalMs")))).Append("</td></tr>").ToString());
@@ -284,14 +290,52 @@ namespace IsvsMcp
                     after.Append("</tbody></table></div>");
                 }
                 after.Append("<p class=\"small\">OK and NG are the job's own Result_Pass values on each recorded image. A run on test images is evidence for this image set, not a production qualification.</p>");
-                sb.Append(PagedTable(head, band, "", "Results", intro.ToString(), thead.ToString(), rows, 8, 14, "Results · " + appTitle, after.ToString(), 7, "Results per image"));
+                sb.Append(PagedTable(head, band, "", "Results", intro.ToString(), thead.ToString(), rows, 6, 10, "Results · " + appTitle, after.ToString(), 6, "Results per image"));
+
+                // every image the job ran on, side by side: the variation in the sample set at a glance
+                var all = listed.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
+                for (int pg = 0; pg * 12 < all.Count; pg++)
+                {
+                    sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? "All test images" : "All test images (continued)", null));
+                    if (pg == 0)
+                        sb.Append("<p>Every image the job was run on, as Vision Suite showed it with the job's graphics, numbered as in the results table (")
+                          .Append(all.Count).Append(" image(s): ").Append(all.Count(r => ResultState(r) == "pass")).Append(" OK, ").Append(all.Count(r => ResultState(r) == "fail")).Append(" NG).</p>");
+                    sb.Append("<div class=\"gallery\">");
+                    foreach (var r in all.Skip(pg * 12).Take(12))
+                    {
+                        var st = ResultState(r);
+                        sb.Append("<figure>").Append(Thumb(r.ScreenshotPath, 420, r.Name, "")).Append("<figcaption><b class=\"no\">#").Append(number[r]).Append("</b>")
+                          .Append("<span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "?").Append("</span>")
+                          .Append("<span class=\"fname\">").Append(H(r.Name)).Append("</span></figcaption></figure>");
+                    }
+                    sb.Append("</div>").Append(band("Results · all test images")).Append("</section>");
+                }
             }
 
-            // ---------------- evidence (failures first, then a spread of passes; six per page)
+            // ---------------- how the job measures: images with the job's regions drawn on them (application.figures)
+            var figures = new List<string>();
+            foreach (var f in (app.Arr("figures") ?? new List<object>()).OfType<JsonObject>())
+            {
+                var img = Figure(f);
+                if (img == null) continue;
+                figures.Add("<figure>" + img + "<figcaption><b>" + H(f.Str("title") ?? "") + "</b>" +
+                            (string.IsNullOrEmpty(f.Str("caption")) ? "" : "<span>" + H(f.Str("caption")) + "</span>") + "</figcaption></figure>");
+            }
+            for (int pg = 0; pg * 2 < figures.Count; pg++)
+                sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? "How the job measures" : "How the job measures (continued)", null))
+                  .Append("<div class=\"figures\">").Append(string.Concat(figures.Skip(pg * 2).Take(2))).Append("</div>")
+                  .Append(band("Results · how the job measures")).Append("</section>");
+
+            // ---------------- evidence, large: up to 8 failures and a spread of passes, 12 at most (every image is in the
+            // "All test images" pages)
             var shots = runs.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
             if (shots.Count > 0)
             {
-                var ordered = shots.Where(r => ResultState(r) == "fail").Concat(shots.Where(r => ResultState(r) != "fail")).Take(24).ToList();
+                var fails = shots.Where(r => ResultState(r) == "fail").ToList();
+                var oks = shots.Where(r => ResultState(r) != "fail").ToList();
+                var pickFails = fails.Take(Math.Max(8, 12 - oks.Count)).ToList();
+                var pickOks = Spread(oks, 12 - pickFails.Count);
+                var ordered = pickFails.Concat(pickOks).OrderBy(r => number.ContainsKey(r) ? number[r] : 0).ToList();
                 for (int pg = 0; pg * 6 < ordered.Count; pg++)
                 {
                     sb.Append("<section class=\"slide dark\">").Append(head(pg == 0 ? "Inspection evidence" : "Inspection evidence (continued)", null));
@@ -304,6 +348,7 @@ namespace IsvsMcp
                         sb.Append("<figure><img alt=\"").Append(H(r.Name)).Append("\" src=\"data:").Append(mime).Append(";base64,").Append(Convert.ToBase64String(File.ReadAllBytes(r.ScreenshotPath))).Append("\"><figcaption>")
                           .Append("<span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "?").Append("</span>")
                           .Append(r.Set != null ? "<span class=\"chip " + (r.Set == "train" ? "train" : "set") + "\">" + H(r.Set) + "</span>" : "")
+                          .Append(number.ContainsKey(r) ? "<b class=\"no\">#" + number[r] + "</b>" : "")
                           .Append("<span>").Append(H(r.Name)).Append(Ms(val(r, "Speed_TotalMs")) != "Not reported" ? "  " + H(Ms(val(r, "Speed_TotalMs"))) : "").Append("</span></figcaption></figure>");
                     }
                     sb.Append("</div>").Append(band("Results · inspection evidence")).Append("</section>");
@@ -454,6 +499,58 @@ namespace IsvsMcp
             if (!string.IsNullOrEmpty(afterLast))
                 sb.Append(open).Append(head(title + " (continued)", null)).Append(afterLast).Append(band(bandText)).Append("</section>");
             return sb.ToString();
+        }
+
+        /// <summary>A small JPEG copy of an image (a run's screenshot) embedded in the report; empty when it is missing.</summary>
+        static string Thumb(string path, int maxSize, string alt, string cls)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
+            try
+            {
+                string mime; int w, h; double scale; System.Drawing.Size src;
+                var bytes = ImageTools.Render(path, null, maxSize, 1, false, null, "jpeg", out mime, out w, out h, out scale, out src);
+                return "<img" + (string.IsNullOrEmpty(cls) ? "" : " class=\"" + cls + "\"") + " alt=\"" + H(alt) + "\" src=\"data:image/jpeg;base64," + Convert.ToBase64String(bytes) + "\">";
+            }
+            catch (Exception ex) { Log.Write("Report: could not read " + path + ": " + ex.Message); return ""; }
+        }
+
+        /// <summary>An application figure: an image with shapes drawn on it in image pixels (the regions the job measures),
+        /// optionally cropped and contrast-stretched. Null when the image is missing.</summary>
+        static string Figure(JsonObject f)
+        {
+            var path = f.Str("image");
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { Log.Write("Report: figure image not found: " + path); return null; }
+            var overlays = new List<Overlay>();
+            foreach (var o in (f.Arr("overlays") ?? new List<object>()).OfType<JsonObject>())
+                overlays.Add(new Overlay
+                {
+                    Type = o.Str("type"), X = o.Num("x"), Y = o.Num("y"), R = o.Num("r"), R2 = o.Num("r2"), W = o.Num("w"), H = o.Num("h"),
+                    X2 = o.Num("x2"), Y2 = o.Num("y2"), Label = o.Str("label"), Color = ImageTools.ParseColor(o.Str("color"), System.Drawing.Color.Lime)
+                });
+            System.Drawing.Rectangle? crop = null;
+            var c = f.Obj("crop");
+            if (c != null) crop = new System.Drawing.Rectangle((int)c.Num("x"), (int)c.Num("y"), (int)c.Num("w"), (int)c.Num("h"));
+            try
+            {
+                string mime; int w, h; double scale; System.Drawing.Size src;
+                var bytes = ImageTools.Render(path, crop, 1100, 4, f.Bool("stretch"), overlays, "jpeg", out mime, out w, out h, out scale, out src);
+                return "<img alt=\"" + H(f.Str("title") ?? Path.GetFileName(path)) + "\" src=\"data:image/jpeg;base64," + Convert.ToBase64String(bytes) + "\">";
+            }
+            catch (Exception ex) { Log.Write("Report: figure " + path + ": " + ex.Message); return null; }
+        }
+
+        /// <summary>A file name that wraps only after its underscores (Frame_0016_20261014171520).</summary>
+        static string Breakable(string name)
+        {
+            return H(name).Replace("_", "_<wbr>");
+        }
+
+        /// <summary>Up to <paramref name="n"/> items spread evenly over the list (first and last included).</summary>
+        static List<T> Spread<T>(List<T> items, int n)
+        {
+            if (n <= 0) return new List<T>();
+            if (items.Count <= n) return items.ToList();
+            return Enumerable.Range(0, n).Select(i => items[(int)Math.Round(i * (items.Count - 1) / (double)Math.Max(1, n - 1))]).Distinct().ToList();
         }
 
         static string TableHtml(string aria, string thead, IEnumerable<string> rows)

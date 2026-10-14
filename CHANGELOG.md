@@ -96,6 +96,13 @@ Found while moving a ring-inspection job to a closer working distance (8 in):
   evidence images are sized for two rows of three, and a page whose content is still too tall is shrunk to fit
   (measured when the report loads) instead of spilling onto a mostly empty next page (17 pages, five of them
   leftovers, became 15 full ones).
+- **The report shows the images.** Every image has one number (#n) on every page. The results table shows each image
+  next to its number and file name (a name like `Frame_0016_20261014171520` says nothing about the image), new
+  "All test images" pages show every image the job ran on as a numbered thumbnail with its OK/NG chip (the variation
+  in the set at a glance), and the large evidence pages pick up to 8 failures and a spread of passes (12 at most).
+- **"How the job measures" pages** (`application.figures`): an image with the job's regions drawn on it, as
+  `view_image` draws them (cropped, with labels), one figure per part type or variation, two per page; for example
+  the glue ring, its 24 slices and the flange reference on a gray, a bare, a black and a gapped part.
 - **Report appendix:** a build switch (`...OnBuild`) is no longer listed as an operator setting, a region's Show box
   says what it shows, the regions an operator drags are listed, and a unit is only the short text right of a setting
   (a build switch showed the result panel's label as its unit).

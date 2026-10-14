@@ -180,7 +180,11 @@ namespace IsvsMcp
             "assessment: 'feasible' | 'feasible_with_conditions' | 'not_feasible' | 'in_progress', findings: [{title, text}] (3 is ideal), " +
             "requirements: {'Product and part': [['Part', 'PP caps, clear and grey'], ...], 'Operation and integration': [['Line speed', '600 ppm'], ['Processing budget', '50 ms'], ['Trigger', 'PLC, 24 V PNP'], ...]}, " +
             "proposed_system: {camera: 'IS3905M', lens: '25 mm C-mount', light: 'red bar light, low angle', filter: '635 nm bandpass', working_distance_mm: 250, " +
-            "fov_mm: [72, 60], mounting, io, communication, summary}, lighting_notes, mounting_notes, limits, next_steps: ['...']}. " +
+            "fov_mm: [72, 60], mounting, io, communication, summary}, lighting_notes, mounting_notes, limits, next_steps: ['...']}, " +
+            "figures: [{image: 'C:/.../Frame_0001.bmp', title: 'Gray part: what the job measures', caption: '...', crop: {x,y,w,h}, stretch: false, " +
+            "overlays: [{type: 'annulus', x, y, r, r2, color: 'cyan', label: 'glue ring'}, {type: 'circle'|'rect'|'line'|'point', ...}]}] - " +
+            "'How the job measures' pages: an image with the job's regions drawn on it (as in view_image), one figure per part type or variation " +
+            "(e.g. a gray and a black part), two per page. " +
             "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
 
         private ToolResult JobReportView(JsonObject args)

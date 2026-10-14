@@ -62,6 +62,7 @@ def tray(gaps=(), missing=(), gain=1.0, shift=(0, 0)):
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "images")
     os.makedirs(out, exist_ok=True)
+    # each gap sits on one of the job's 8 slices (every 45 degrees): the slices do not see a gap between them
     sets = {
         "demo_01_good.png": tray(),
         "demo_02_gap.png": tray(gaps=[(1, 2, 90)]),
@@ -69,8 +70,8 @@ def main():
         "demo_04_dim.png": tray(gain=0.55),
         "demo_05_good_shifted.png": tray(shift=(60, -40)),
         "demo_06_good_bright.png": tray(gain=1.15),
-        "demo_07_gap.png": tray(gaps=[(3, 3, 200)]),
-        "demo_08_gap_bright.png": tray(gaps=[(1, 4, 120)], gain=1.15),
+        "demo_07_gap.png": tray(gaps=[(3, 3, 225)]),
+        "demo_08_gap_bright.png": tray(gaps=[(1, 4, 135)], gain=1.15),
         "demo_09_gap_dim.png": tray(gaps=[(0, 1, 45)], gain=0.6),
         "demo_10_good.png": tray(shift=(-50, 35)),
     }

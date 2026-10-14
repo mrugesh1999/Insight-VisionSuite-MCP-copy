@@ -125,14 +125,16 @@ Results to read (Result_* cells):
   ]}
 ],
 "results": [
-  {"name": "Class", "label": "Class found", "formula": "GetClassLabel({Classifier},0)"},
-  {"name": "Pass", "label": "Part is the expected class", "formula": "ErrFree(Exact({Class},\"OK\"))", "pass": true},
+  {"name": "Class", "label": "Class found (error until trained)", "formula": "GetClassLabel({Classifier},0)"},
+  {"name": "ClassText", "label": "Class found (empty until trained)", "formula": "ErrFree({Class})"},
+  {"name": "Pass", "label": "Part is the expected class", "formula": "Exact({ClassText},\"OK\")", "pass": true},
   {"name": "Confidence", "label": "Classifier confidence", "formula": "GetScore({Classifier},0)", "unit": "%"},
   {"name": "ModelHealth", "label": "Model health (train more if low)", "formula": "GetModelHealth({Classifier})"}
 ]
 ```
 
-"OK" stands for the good class exactly as named in the Train tab. `GetPassed(tool)` is what Cognex's Classify snippet
+"OK" stands for the good class exactly as named in the Train tab. `ErrFree` takes a cell, never a formula
+(`ErrFree(Exact(...))` is refused at paste), so the class text gets its own cell first. `GetPassed(tool)` is what Cognex's Classify snippet
 uses, but the user's own cells never use it. The layout checkbox standing in for Collect Samples is untested: check it
 with a dry run and in Vision Suite.
 

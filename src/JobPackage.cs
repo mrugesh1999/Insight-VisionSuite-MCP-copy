@@ -239,7 +239,8 @@ namespace IsvsMcp
         {
             var dir = Folder(jobPath);
             Directory.CreateDirectory(Path.Combine(dir, "screenshots"));
-            var safe = string.Concat(image.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+            // '#' and '%' are allowed in file names but break the report's links to the picture (a frame run by position, '#12')
+            var safe = string.Concat(image.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || ch == '#' || ch == '%' ? '_' : ch));
             string shot = null;
             if (screenshotPng != null && screenshotPng.Length > 1000)
             {

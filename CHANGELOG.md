@@ -8,14 +8,24 @@
   `Claude-Runs/<Job>__check.jobx`, and Vision Suite is reset to a clean job as before.
 - **No backup check for an edit of the open job** (`start_from: "open"`): it replaces nothing, so the extra Save As
   that compared the open job with its file is gone. Builds that replace the open job (blank or `base_job`) still keep
-  a backup when it holds unsaved work. A save over the open job's own file still takes two Save As (Vision Suite
-  ignores a Save As onto the open file); for a series of edits use `save: false` and save once at the end.
+  a backup when it holds unsaved work.
+- **Saving over the open job's own file is one save on the emulator**: the toolbar's Save Job rewrites the file in
+  place (Vision Suite ignores a Save As onto the open file), used only when the connector opened or saved the open job
+  from that very file. Otherwise, and on a real camera, it still goes through the check copy (two Save As). For a
+  series of edits use `save: false` and save once at the end.
 - **Runs save nothing.** Without a CSV log, `vision_suite_run_images` reads each image's named result cells from the
   spreadsheet as the job runs (`read: "grid"`, the default): no copy per image, no dialog, no focus needed, the job
   stays open as it is. `read: "copy"` keeps the old way.
-- **Cleaner screenshots**: Zoom to Fit before a run, a blank cell selected (a selected plot cell drew its hidden
-  graphic), and each screenshot cut to Vision Suite's image frame. Cells are selected without the focus or keys, and
-  Paste shows a hidden grid first.
+- **Runs on an image folder show the right image**: frames loaded from a folder have no counter, so every image ran on
+  frame 1 under its own name. Frames are now matched to the files by name; the Record/Playback buttons are waited for
+  while the job still runs.
+- **Cleaner screenshots**: Zoom to Fit before a run, a blank cell selected, and a result cell out of view brought into
+  view by selecting the empty cell next to it (a selected plot cell drew its hidden graphic). The image is cut out at
+  the right place with display scaling (Vision Suite paints at 96 DPI; a strip of the grid used to show), and a hidden
+  scroll bar no longer cuts its bottom. Text result cells read from the grid keep their text.
+- Cells near the top are selected without the focus or keys; cells further down go through the address box again
+  (looking them up in the grid took seconds), and a paste far down is confirmed with one lookup. Paste shows a hidden
+  grid first.
 - **Report**: larger images (8 per "All test images" page, evidence two per page) and figures grouped by section.
 
 ## 1.2.0 – 2026-10-14

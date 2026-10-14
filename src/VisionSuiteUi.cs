@@ -31,6 +31,7 @@ namespace IsvsMcp
         }
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT { public int L, T, R, B; }
@@ -240,6 +241,13 @@ namespace IsvsMcp
         /// </summary>
         public static Dictionary<string, string> ReadCells(AutomationElement main, IList<string> addresses)
         {
+            return ReadCells(main, addresses, null);
+        }
+
+        /// <summary><paramref name="scrollVia"/>: for a cell, an empty cell next to it that is selected instead of it to bring
+        /// it into view, so no formula cell is selected (a selected plot cell draws its hidden graphic).</summary>
+        public static Dictionary<string, string> ReadCells(AutomationElement main, IList<string> addresses, IDictionary<string, string> scrollVia)
+        {
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             ShowGrid(main);
             var display = Display(main);
@@ -249,7 +257,10 @@ namespace IsvsMcp
                 {
                     if (cell == null || cell.Current.BoundingRectangle.IsEmpty) return null;
                     object p;
-                    return cell.TryGetCurrentPattern(ValuePattern.Pattern, out p) ? ((ValuePattern)p).Current.Value ?? "" : null;
+                    if (!cell.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return null;
+                    var v = ((ValuePattern)p).Current.Value ?? "";
+                    // a text cell can show its text only in the help text: 'E16 (GridString): "some text"'
+                    return v.Length > 0 ? v : HelpTextValue(cell.Current.HelpText);
                 }
                 catch (ElementNotAvailableException) { return null; }
             };
@@ -283,14 +294,29 @@ namespace IsvsMcp
                 var v = read(a);
                 if (v == null)
                 {
-                    // out of view: select it so the grid scrolls there, then read again
-                    try { SelectCell(display, a); } catch (ToolException) { } catch (ElementNotAvailableException) { }
+                    // out of view: select it (or the empty cell next to it) so the grid scrolls there, then read again
+                    string via;
+                    if (scrollVia == null || !scrollVia.TryGetValue(a, out via)) via = a;
+                    try { SelectCell(display, via); } catch (ToolException) { } catch (ElementNotAvailableException) { }
                     Thread.Sleep(250);
                     v = read(a);
                 }
                 if (v != null) values[CellAddr.Normalize(a)] = v;
             }
             return values;
+        }
+
+        /// <summary>The value in a cell's help text, 'B92 (GridString): "text"' -> text, 'A1 (Float): 12.5' -> 12.5; "" when
+        /// the cell is empty or the text has no value.</summary>
+        internal static string HelpTextValue(string help)
+        {
+            if (string.IsNullOrEmpty(help)) return "";
+            int i = help.IndexOf("): ", StringComparison.Ordinal);
+            if (i < 0) return "";
+            var v = help.Substring(i + 3).Trim();
+            if (v == "(Empty)") return "";
+            if (v.Length >= 2 && v[0] == '"' && v[v.Length - 1] == '"') v = v.Substring(1, v.Length - 2);
+            return v;
         }
 
         /// <summary>The status bar's "Total: 12.3 ms" (the last run's time), or null.</summary>
@@ -767,16 +793,29 @@ namespace IsvsMcp
             // found from its first visible cell, and the bottom from the horizontal scroll bar. Win32 and single-cell
             // lookups avoid scanning the display's ~15,600 cell elements.
             int splitX = -1, bottom = h;
+            var bars = new List<RECT>();
             foreach (var child in ChildWindows(hwnd))
             {
                 RECT cr;
-                if (!GetWindowRect(child, out cr)) continue;
+                // a hidden window keeps its place (the image's scroll bar when the whole image fits): it limits nothing
+                if (!IsWindowVisible(child) || !GetWindowRect(child, out cr)) continue;
                 int cw = cr.R - cr.L, ch = cr.B - cr.T;
                 string id = "";
                 try { id = AutomationElement.FromHandle(child).Current.AutomationId; } catch (Exception) { }
                 if (id == "cvsSplitter") { if (cw > 0 && cr.L - r.L >= 64) splitX = cr.L - r.L; }   // collapsed (0 wide) in the overlay view
                 else if (id == "hScrollBarImage") bottom = cr.T - r.T;
-                else if (ch > 0 && ch < 40 && cw > w / 2 && cr.B - r.T >= h - 4) bottom = Math.Min(bottom, cr.T - r.T);
+                else if (ch > 0 && ch < 40 && cw > w / 2 && cr.B - r.T >= h - 4) bars.Add(cr);
+            }
+            // a scroll bar along the bottom limits the image, unless it is the spreadsheet's own (right of the split)
+            foreach (var b in bars)
+                if (splitX < 0 || b.L - r.L < splitX - 8) bottom = Math.Min(bottom, b.T - r.T);
+            // Window positions are in screen pixels, but with display scaling Vision Suite paints at 96 DPI: the capture
+            // holds a smaller picture (e.g. 1218x462 of 1523x578, the rest black). Scale the positions to it.
+            double scale = PaintedScale(full);
+            if (scale < 1)
+            {
+                if (splitX >= 0) splitX = (int)Math.Round(splitX * scale);
+                bottom = (int)Math.Round(bottom * scale);
             }
             if (splitX < 0) splitX = SheetLeftEdge(full, bottom);
             if (Environment.GetEnvironmentVariable("ISVS_MCP_DEBUG") == "1") Log.Write("capture " + part + ": display " + w + "x" + h + ", split " + splitX + ", bottom " + bottom + ", grid " + (grid == null ? "?" : grid.Current.ToggleState.ToString()));
@@ -797,6 +836,20 @@ namespace IsvsMcp
             var crop = full.Clone(rect, full.PixelFormat);
             full.Dispose();
             return crop;
+        }
+
+        /// <summary>The share of a capture the window painted (1 = all of it): with display scaling a window that is not
+        /// DPI-aware paints at 96 DPI in the top-left part and leaves the rest black. Width and height must agree.</summary>
+        private static double PaintedScale(Bitmap b)
+        {
+            int w = b.Width, h = b.Height;
+            if (w < 64 || h < 64) return 1;
+            Func<int, int, bool> lit = (x, y) => { var c = b.GetPixel(x, y); return c.R + c.G + c.B > 30; };
+            int pw = w, ph = h;
+            while (pw > w / 3) { bool any = false; for (int y = 0; y < h && !any; y += 3) any = lit(pw - 1, y); if (any) break; pw--; }
+            while (ph > h / 3) { bool any = false; for (int x = 0; x < pw && !any; x += 3) any = lit(x, ph - 1); if (any) break; ph--; }
+            double sx = (double)pw / w, sy = (double)ph / h;
+            return sx < 0.98 && Math.Abs(sx - sy) < 0.02 ? (sx + sy) / 2 : 1;
         }
 
         private static Bitmap Grab(AutomationElement main, IntPtr hwnd, int w, int h)
@@ -971,14 +1024,18 @@ namespace IsvsMcp
         /// </summary>
         private static int SheetLeftEdge(Bitmap full, int bottom)
         {
-            int w = full.Width, y0 = 3, y1 = Math.Min(20, Math.Max(4, bottom - 1));
+            int w = full.Width, y0 = 3, y1 = Math.Min(15, Math.Max(4, bottom - 1));   // the column-header strip only
             Func<int, double> light = x =>
             {
                 double sum = 0;
                 for (int y = y0; y < y1; y++) { var c = full.GetPixel(x, y); sum += (c.R + c.G + c.B) / 3.0; }
                 return sum / (y1 - y0);
             };
-            int x0 = w - 30, dark = 0;   // start left of the vertical scroll bar
+            // with display scaling the window can paint less than its size: the rest of the capture stays black
+            int painted = w;
+            Func<int, bool> blank = x => { for (int y = 0; y < full.Height; y += 4) { var c = full.GetPixel(x, y); if (c.R + c.G + c.B > 30) return false; } return true; };
+            while (painted > 64 && blank(painted - 1)) painted--;
+            int x0 = painted - 30, dark = 0;   // start left of the vertical scroll bar
             if (x0 < 10 || light(x0) < 170) return -1;
             for (int x = x0; x > 0; x--)
             {

@@ -68,8 +68,13 @@ namespace IsvsMcp
         /// further down via the formula bar's address box.</summary>
         private static void Select(AutomationElement main, AutomationElement display, string address)
         {
-            // UI Automation first: no focus and no keys, so it works while the user works in another window
             VisionSuiteUi.ShowGrid(main);
+            int c, r;
+            CellAddr.TryParse(address, out c, out r);
+            // finding a cell in the grid's own tree takes longer the further down it is (seconds below row 40): those go
+            // through the address box
+            if (r > 40) { VisionSuiteUi.GoToCell(main, address); return; }
+            // UI Automation first: no focus and no keys, so it works while the user works in another window
             try
             {
                 VisionSuiteUi.SelectCell(display, address);
@@ -77,10 +82,8 @@ namespace IsvsMcp
             }
             catch (ToolException) { }
             catch (ElementNotAvailableException) { }
-            int c, r;
-            CellAddr.TryParse(address, out c, out r);
-            if (r <= 40) { VisionSuiteUi.BringToFront(main); VisionSuiteUi.SelectCell(display, address); }
-            else VisionSuiteUi.GoToCell(main, address);
+            VisionSuiteUi.BringToFront(main);
+            VisionSuiteUi.SelectCell(display, address);
         }
 
         /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most ChunkBytes each.</summary>
@@ -364,9 +367,16 @@ namespace IsvsMcp
             if (plan.FirstCell != null)
             {
                 Select(main, display, plan.FirstCell);
-                if (!WaitFor(15000, () => !VisionSuiteUi.CellText(display, plan.FirstCell).EndsWith("(Empty)")))
+                // the cell is looked up once (seconds for a cell far down) and read again while the paste lands
+                AutomationElement first = null;
+                Func<string> text = () =>
+                {
+                    try { if (first == null) first = VisionSuiteUi.Cell(display, plan.FirstCell); return first.Current.HelpText ?? ""; }
+                    catch (ElementNotAvailableException) { first = null; return ""; }
+                };
+                if (!WaitFor(15000, () => !text().EndsWith("(Empty)")))
                     throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty): Vision Suite refused it.");
-                step("Paste landed: " + Cell.Clip(VisionSuiteUi.CellText(display, plan.FirstCell), 90));
+                step("Paste landed: " + Cell.Clip(text(), 90));
             }
         }
 
@@ -409,7 +419,7 @@ namespace IsvsMcp
                     throw new ToolException("Vision Suite: " + (d.Current.Name + ": " + text).Trim());
                 }
                 var cur = CurrentJobTitle(main);
-                if (cur != null && cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); return; }
+                if (cur != null && cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); _openJobFile = Path.GetFullPath(path); return; }
                 }
                 catch (ElementNotAvailableException) { } // a window closed while we looked at it
             }
@@ -465,7 +475,7 @@ namespace IsvsMcp
                         throw new ToolException("Vision Suite: " + text);
                     }
                     var cur = CurrentJobTitle(main) ?? "";
-                    if (cur.StartsWith("[Unsaved Job]", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); return; }
+                    if (cur.StartsWith("[Unsaved Job]", StringComparison.OrdinalIgnoreCase)) { VisionSuiteUi.ForgetElements(); _openJobFile = null; return; }
                 }
                 catch (ElementNotAvailableException) { }
             }
@@ -478,9 +488,19 @@ namespace IsvsMcp
             // Save As onto the open job's own file: Vision Suite leaves the file as it is (no dialog, the date never
             // changes) and the wait below would time out. Save to a copy first, so the open job is that copy, then to
             // the file.
-            var openName = (CurrentJobTitle(main) ?? "").Split('@')[0].Trim().TrimEnd('*').Trim();
+            var openTitle = CurrentJobTitle(main) ?? "";
+            var openName = openTitle.Split('@')[0].Trim().TrimEnd('*').Trim();
             if (File.Exists(path) && string.Equals(openName, Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase))
             {
+                // On the emulator the toolbar's Save Job (Ctrl+S) rewrites the file the job was opened from, in place and
+                // without a dialog: one save. Only when the connector opened or saved the open job from this very file (a
+                // job of the same name can come from another folder), and never on a real camera (its Save Job saves to
+                // the camera).
+                if (string.Equals(_openJobFile, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase) && OnEmulator(openTitle))
+                {
+                    if (SaveInPlace(main, path, step)) return;
+                    step("Save Job did not rewrite " + Path.GetFileName(path) + ": saving through the check copy instead");
+                }
                 var hop = CheckCopyPath(path);
                 Directory.CreateDirectory(Path.GetDirectoryName(hop));
                 try { if (File.Exists(hop)) File.Delete(hop); } catch (Exception) { }
@@ -501,6 +521,73 @@ namespace IsvsMcp
                 return;
             }
             SaveJobAsOnce(main, path, overwrite, step);
+        }
+
+        /// <summary>The .jobx the job open in Vision Suite was last opened from or saved to by the connector; null when not
+        /// known (a new job, a job the user opened, a restarted connector). Save Job in place is used only for this file.</summary>
+        private static string _openJobFile;
+
+        /// <summary>True when Vision Suite is connected to the emulator on this PC: the document title is "Job@&lt;this PC's
+        /// name&gt;" (a camera shows its own name, e.g. IS2802M-...).</summary>
+        public static bool OnEmulator(string title)
+        {
+            var device = (title ?? "").Contains("@") ? title.Substring(title.IndexOf('@') + 1).Trim() : "";
+            if (device.Length == 0) return false;
+            if (string.Equals(device, Environment.MachineName, StringComparison.OrdinalIgnoreCase)) return true;
+            try { return string.Equals(device, System.Net.Dns.GetHostName(), StringComparison.OrdinalIgnoreCase); } catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// The toolbar's Save Job on the job open in Vision Suite, which the emulator writes over the file it was opened
+        /// from. True once that file is rewritten, stable and readable. False when a dialog opens instead (it is closed)
+        /// or the file is not rewritten within 10 s (for example when Vision Suite has nothing to save): the caller then
+        /// saves with Save Job As.
+        /// </summary>
+        private static bool SaveInPlace(AutomationElement main, string path, Action<string> step)
+        {
+            var oldStamp = File.GetLastWriteTimeUtc(path);
+            var before = Handles();
+            try { VisionSuiteUi.Invoke(main, "Toolbar_InSightRuntime_SaveJob"); }
+            catch (ToolException ex) { step("Save Job could not be pressed: " + ex.Message); return false; }
+            catch (ElementNotAvailableException) { return false; }
+            step("Save Job (in place): " + Path.GetFileName(path));
+            var sw = Stopwatch.StartNew();
+            long lastSize = -1;
+            int stable = 0;
+            bool writing = false;
+            while (sw.ElapsedMilliseconds < (writing ? 90000 : 10000))
+            {
+                Thread.Sleep(250);
+                AutomationElement d = null;
+                foreach (var x in VisionSuiteUi.Dialogs())
+                {
+                    try { if (!before.Contains(x.Current.NativeWindowHandle) && !IsProgress(x)) { d = x; break; } }
+                    catch (ElementNotAvailableException) { }
+                }
+                if (d != null)
+                {
+                    string name = "";
+                    try { name = d.Current.Name; } catch (ElementNotAvailableException) { }
+                    step("Save Job opened '" + name + "' instead of saving in place: closed it");
+                    CloseDialog(d);
+                    return false;
+                }
+                long size;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(path) == oldStamp) continue;
+                    size = new FileInfo(path).Length;
+                }
+                catch (IOException) { continue; }
+                writing = true;
+                stable = size > 0 && size == lastSize ? stable + 1 : 0;
+                lastSize = size;
+                if (stable < 3) continue;
+                try { JobArchive.Load(path); } catch (Exception) { stable = 0; continue; }
+                _openJobFile = Path.GetFullPath(path);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>Presses Yes on Windows' "... already exists. Do you want to replace it?" if it is showing: a window with a
@@ -587,7 +674,7 @@ namespace IsvsMcp
                 if (stable < 3) continue;
                 try { JobArchive.Load(path); } catch (Exception) { stable = 0; continue; }
                 var cur = CurrentJobTitle(main);
-                if (cur == null || cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase) || sw.ElapsedMilliseconds > 20000) return;
+                if (cur == null || cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase) || sw.ElapsedMilliseconds > 20000) { _openJobFile = Path.GetFullPath(path); return; }
             }
             throw new ToolException("Timed out waiting for Vision Suite to save " + Path.GetFileName(path) + ".");
         }
@@ -1024,8 +1111,16 @@ namespace IsvsMcp
             var names = new List<string>();
             foreach (AutomationElement it in list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ListViewItemEx")))
             {
+                // a recorded frame shows its counter ("0012"); a frame loaded from a folder has none and shows its file
+                // name without the extension ("demo_01_good")
                 var label = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FrameCounterTextBlock"));
-                if (label != null) names.Add(label.Current.Name);
+                var name = label != null ? label.Current.Name ?? "" : "";
+                if (name.Length == 0)
+                {
+                    var file = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FileNameTextBlock"));
+                    if (file != null) name = file.Current.Name ?? "";
+                }
+                if (label != null || name.Length > 0) names.Add(name);
             }
             return names;
         }
@@ -1044,7 +1139,32 @@ namespace IsvsMcp
         /// </summary>
         public static void PressFilmstrip(AutomationElement main, string which)
         {
+            // the buttons are disabled for a moment while the job still runs on the frame just shown
+            WaitFor(3000, () => FilmstripEnabled(main, which));
             VisionSuiteUi.Invoke(main, FilmstripButton(which));
+        }
+
+        /// <summary>
+        /// Each file's frame position ("#3") in a filmstrip loaded from a folder of those files, in the order of
+        /// <paramref name="files"/>: folder frames are labelled with the file name without its extension, and the
+        /// filmstrip's order need not be the files' order. Null when a file has no frame of its own (a run then opens the
+        /// files one by one instead of showing one image under another's name).
+        /// </summary>
+        public static List<string> PositionsOfFiles(List<string> labels, List<string> files)
+        {
+            var used = new bool[labels.Count];
+            var positions = new List<string>();
+            foreach (var f in files)
+            {
+                var stem = Path.GetFileNameWithoutExtension(f);
+                int i = -1;
+                for (int k = 0; k < labels.Count && i < 0; k++)
+                    if (!used[k] && (string.Equals(labels[k], stem, StringComparison.OrdinalIgnoreCase) || string.Equals(labels[k], Path.GetFileName(f), StringComparison.OrdinalIgnoreCase))) i = k;
+                if (i < 0) return null;
+                used[i] = true;
+                positions.Add("#" + (i + 1));
+            }
+            return positions;
         }
 
         /// <summary>Whether a Record/Playback button can be pressed (First and Previous are disabled on the first frame,

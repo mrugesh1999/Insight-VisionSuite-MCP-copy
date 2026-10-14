@@ -450,8 +450,9 @@ build is kept as `Claude-Runs/<Job>__check.jobx` to look at, and Vision Suite is
 With `"start_from": "open"`, `"base_job": "<the job open in Vision Suite>"` and only the cells to change, the cells are
 pasted one by one and the job is saved over itself (`overwrite: true`). Nothing is replaced, so no backup is needed:
 unsaved work in the open job is saved with the change. Vision Suite ignores a Save As onto the open job's own file, so
-this save goes through `Claude-Runs/<Job>__check.jobx` (two Save As); for a series of edits pass `save: false` and
-save once at the end. The change is merged into the saved design, so the design always rebuilds the job as it is now.
+on the emulator the toolbar's Save Job rewrites it in place (one save) when the connector opened or saved the open job
+from that file; otherwise the save goes through `Claude-Runs/<Job>__check.jobx` (two Save As). For a series of edits
+pass `save: false` and save once at the end. The change is merged into the saved design, so the design always rebuilds the job as it is now.
 
 **Cells that hold trained or labelled data are never pasted over.** A PatMax pattern, a latched image and an Edge AI
 tool's samples, labels and model live in the cell's state, which a paste cannot carry. A design that changes, clears

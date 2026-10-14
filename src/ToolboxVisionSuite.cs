@@ -455,8 +455,10 @@ namespace IsvsMcp
                 {
                     var folder = JobFolders.PlaybackFolder(Path.GetFileNameWithoutExtension(jobFile) + "-" + (setName ?? "images"), images);
                     var labels = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
-                    if (labels.Count == images.Count) { list = labels; byFile = false; }
-                    else say("The filmstrip shows " + labels.Count + " frame(s) for " + images.Count + " image(s); opening the images one by one instead");
+                    // each image's own frame, found by its file name: the filmstrip's order need not be the images' order
+                    var positions = VisionSuiteImport.PositionsOfFiles(labels, images);
+                    if (positions != null) { list = positions; byFile = false; }
+                    else say("The filmstrip shows " + labels.Count + " frame(s) that do not match the " + images.Count + " image file(s) by name; opening the images one by one instead");
                 }
                 if (log != null) return RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
                 // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
@@ -837,6 +839,12 @@ namespace IsvsMcp
             string blank = null;
             for (int col = cells[0].Col - 1; col >= 0 && blank == null; col--)
                 if (!occupied.Contains(CellAddr.Format(col, cells[0].Row))) blank = CellAddr.Format(col, cells[0].Row);
+            // a result cell out of view is brought into view by selecting an empty cell next to it, never the cell itself
+            var scrollVia = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in cells)
+                for (int d = 1; d <= 4 && !scrollVia.ContainsKey(c.Address); d++)
+                    foreach (var col in new[] { c.Col - d, c.Col + d })
+                        if (col >= 0 && !scrollVia.ContainsKey(c.Address) && !occupied.Contains(CellAddr.Format(col, c.Row))) scrollVia[c.Address] = CellAddr.Format(col, c.Row);
             // the whole image in the pane, with the image toolbar's Zoom to Fit
             VisionSuiteUi.ZoomToFit(main);
             foreach (var f in frames)
@@ -848,7 +856,7 @@ namespace IsvsMcp
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
                 // the job has run on the new image when the status bar's total time changes (rarely the same twice)
                 lastTotal = VisionSuiteUi.WaitForNewTotal(main, lastTotal, 6000);
-                var vals = VisionSuiteUi.ReadCells(main, addresses);
+                var vals = VisionSuiteUi.ReadCells(main, addresses, scrollVia);
                 var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var c in cells)
                 {

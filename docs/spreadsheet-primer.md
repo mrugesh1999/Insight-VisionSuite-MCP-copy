@@ -34,7 +34,8 @@ Name every cell that matters, so a PLC, HMI or report can read it by name.
 ## Rules Vision Suite enforces
 
 Breaking one of these makes Vision Suite reject the paste with **`WebException: NotFound`**. That message means a cell
-was rejected; it never means the paste was too big.
+was rejected; it never means the paste was too big. A blank build then finds the cell by pasting halves of the block
+into a blank job and names it in the error.
 
 1. **Cell names** follow the rules above.
 2. **`GetJobTimeOutElapsed` and `GetJobTimeOutRemaining`** must be the *entire* formula of their cell. No arithmetic

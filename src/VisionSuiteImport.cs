@@ -38,6 +38,7 @@ namespace IsvsMcp
             public string EditorDir;
             public readonly List<KeyValuePair<string, JsonObject>> Extras = new List<KeyValuePair<string, JsonObject>>(); // single cells outside the block
             public Action<string> OnStep;   // progress for the user (each logged step)
+            public List<Cell> BlockCells;   // every pasted cell, to find the one Vision Suite refuses (blank builds)
         }
 
         public sealed class ThenStep
@@ -168,6 +169,20 @@ namespace IsvsMcp
             {
                 // A rejected paste can be half-applied. Never leave that in Vision Suite: go back to a clean job.
                 if (plan.BaseJob == null && !plan.StartBlank) throw;
+                // "WebException: NotFound" names no cell: find it by pasting parts of the block into a blank job
+                string found = null;
+                if (plan.StartBlank && plan.BlockCells != null && plan.BlockCells.Count > 1 && IsRefusedPaste(ex.Message))
+                {
+                    try
+                    {
+                        step("Vision Suite refused the paste without naming the cell: finding it by pasting parts of the block into a blank job");
+                        var bad = FindRefusedCell(main, plan, plan.BlockCells, step);
+                        found = bad != null
+                            ? " The refused cell is " + bad.Address + ": " + bad.Expression + " (found by pasting parts of the block into a blank job). Change that cell (read_guide 'spreadsheet-primer' lists the paste rules) and build again."
+                            : " No single cell is refused on its own: the refusal comes from cells together (for example a name used twice).";
+                    }
+                    catch (Exception bx) { Log.Write("Could not find the refused cell: " + bx.Message); }
+                }
                 try
                 {
                     var d = VisionSuiteUi.Dialogs().FirstOrDefault();
@@ -176,11 +191,55 @@ namespace IsvsMcp
                     step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
                 }
                 catch (Exception) { }
-                throw new ToolException(ex.Message + " Nothing was saved.");
+                throw new ToolException(ex.Message + (found ?? "") + " Nothing was saved.");
             }
             Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
             SaveJobAs(main, plan.SaveAs, plan.Overwrite, step);
             step("Saved and signed by Vision Suite: " + plan.SaveAs);
+        }
+
+        private static bool IsRefusedPaste(string message)
+        {
+            return message.IndexOf("WebException: NotFound", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   message.IndexOf("Unable to complete the requested action", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Finds the cell Vision Suite refuses to paste ("WebException: NotFound" names none): pastes half of the cells
+        /// into a new blank job, then half of the refused half, down to one cell - about nine tries for 400 cells,
+        /// a few seconds each. Nothing is saved. Returns null when neither half is refused on its own.
+        /// </summary>
+        public static Cell FindRefusedCell(AutomationElement main, Plan plan, List<Cell> cells, Action<string> step)
+        {
+            int tries = 0;
+            var sw = Stopwatch.StartNew();
+            Func<List<Cell>, bool> refused = part =>
+            {
+                tries++;
+                NewJob(main, true, s => { });
+                int c0 = part.Min(c => c.Col), r0 = part.Min(c => c.Row);
+                VisionSuiteBridge.PutOnClipboard(plan.EditorDir, VisionSuiteBridge.BuildCopyBuffer(part, null), "In-Sight cells (test)");
+                Select(main, VisionSuiteUi.Display(main), CellAddr.Format(c0, r0));
+                var before = Handles();
+                VisionSuiteUi.PasteAtSelection(main);
+                try { FailOnNewDialog(before, 1500, "pasting a test part"); return false; }
+                catch (ToolException tx) { return IsRefusedPaste(tx.Message); }
+            };
+            // neighbours stay together: a part is a run of cells in row order
+            var current = cells.OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+            while (current.Count > 1)
+            {
+                var a = current.Take(current.Count / 2).ToList();
+                var b = current.Skip(current.Count / 2).ToList();
+                if (refused(a)) current = a;
+                else if (refused(b)) current = b;
+                else { step("Neither half is refused on its own (" + tries + " tries, " + sw.Elapsed.TotalSeconds.ToString("0") + " s)"); return null; }
+                step("The refused cell is among " + current.Count + " cell(s) from " + current[0].Address + " (" + tries + " tries)");
+            }
+            bool alone = current.Count == 1 && refused(current);
+            step(alone ? "Vision Suite refuses " + current[0].Address + " on its own (" + tries + " tries, " + sw.Elapsed.TotalSeconds.ToString("0") + " s)"
+                       : "The last cell pastes on its own; the refusal comes from cells together");
+            return alone ? current[0] : null;
         }
 
         /// <summary>Pastes single cells (each its own one-cell CopyBufferObject at its own address).</summary>

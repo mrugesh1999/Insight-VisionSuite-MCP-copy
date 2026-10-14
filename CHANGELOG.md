@@ -63,6 +63,10 @@ Found while testing that job on the Record/Playback filmstrip:
   first, so the PDF was sometimes missing (or left as `.pdf.tmp`) and the package quietly listed none. The connector now
   waits for the file, prints with a profile of its own each time, and when the old PDF is open in a viewer it saves the
   new one beside it (`<job> (HH.mm).pdf`) and says so.
+- **A refused paste names its cell.** "WebException: NotFound" says only that some cell was refused; finding the
+  ErrFree one took nine manual builds. A blank build now finds it by itself: it pastes half of the cells into a new
+  blank job, then half of the refused half, down to one cell (about nine tries for a 400-cell job), and the error says
+  which cell and formula to change. Nothing is saved meanwhile.
 - `isvs-mcp --selftest rules` checks these rules without Vision Suite; `isvs-mcp --vs filmstrip Next Next` presses the
   Record/Playback buttons and times each frame.
 

@@ -1012,7 +1012,8 @@ namespace IsvsMcp
                 SaveAs = output,
                 Overwrite = overwrite,
                 FirstCell = block.Where(c => c.Expression.Length > 0).OrderBy(c => c.Row).ThenBy(c => c.Col).Select(c => c.Address).FirstOrDefault(),
-                EditorDir = editorDir
+                EditorDir = editorDir,
+                BlockCells = block.Concat(extras).ToList()
             };
             plan.Chunks.AddRange(chunks);
             foreach (var x in extras) plan.Extras.Add(new KeyValuePair<string, JsonObject>(x.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { x }, x.Address)));

@@ -109,8 +109,8 @@ namespace IsvsMcp
             var main = VisionSuiteUi.MainWindow();
             var status = VisionSuiteUi.Status();
             if (status.Str("spreadsheetEditor") != "open") throw new ToolException("The Vision Suite spreadsheet editor is not open. Open the emulator or camera in Vision Suite first.");
-            if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase))
-                throw new ToolException("Vision Suite is " + (status.Str("runMode") ?? "not Offline") + ". Editing needs Offline — put the sensor Offline (it stops inspecting) and try again.");
+            var notOffline = VisionSuiteUi.NotOfflineReason(status);
+            if (notOffline != null) throw new ToolException(notOffline);
             var open = VisionSuiteUi.Dialogs();
             if (open.Count > 0) throw new ToolException("Vision Suite has a dialog open ('" + open[0].Current.Name + "'). Close it and try again.");
             // the paste needs the clipboard: find out now, before a new job clears anything
@@ -410,11 +410,48 @@ namespace IsvsMcp
                 try { if (File.Exists(hop)) File.Delete(hop); } catch (Exception) { }
                 step("Saving through " + Path.GetFileName(hop) + " (Vision Suite does not save over the open job's own file)");
                 SaveJobAsOnce(main, hop, true, step);
-                SaveJobAsOnce(main, path, true, step);
+                // the save runs the job again: let it settle before the next Save Job As, and try once more if Vision
+                // Suite was still busy
+                Thread.Sleep(2000);
+                try { SaveJobAsOnce(main, path, true, step); }
+                catch (ToolException ex)
+                {
+                    if (ex.Message.IndexOf("Timed out", StringComparison.OrdinalIgnoreCase) < 0) throw;
+                    step("Second save timed out; trying once more");
+                    Thread.Sleep(2000);
+                    SaveJobAsOnce(main, path, true, step);
+                }
                 try { File.Delete(hop); } catch (Exception) { }
                 return;
             }
             SaveJobAsOnce(main, path, overwrite, step);
+        }
+
+        /// <summary>Presses Yes on Windows' "... already exists. Do you want to replace it?" if it is showing: a window with a
+        /// Yes button and that text, at the top of a Vision Suite dialog or one level inside it. Children only: a search
+        /// through the whole file dialog (folder tree, file list) is slow.</summary>
+        private static bool AnswerReplacePrompt()
+        {
+            foreach (var d in VisionSuiteUi.Dialogs())
+            {
+                try
+                {
+                    var windows = new List<AutomationElement> { d };
+                    windows.AddRange(d.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)).Cast<AutomationElement>());
+                    foreach (var w in windows)
+                    {
+                        var yes = w.FindFirst(TreeScope.Children, new AndCondition(
+                            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.NameProperty, "Yes")));
+                        if (yes == null) continue;
+                        var text = string.Join(" ", w.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))
+                                                     .Cast<AutomationElement>().Select(t => t.Current.Name).ToArray());
+                        if (text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        return VisionSuiteUi.PressButton(w, "Yes");
+                    }
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            return false;
         }
 
         private static void SaveJobAsOnce(AutomationElement main, string path, bool overwrite, Action<string> step)
@@ -429,10 +466,13 @@ namespace IsvsMcp
 
             var title = Path.GetFileNameWithoutExtension(path);
             var sw = Stopwatch.StartNew();
-            long lastSize = -1; int stable = 0;
+            long lastSize = -1; int stable = 0, tick = 0;
             while (sw.ElapsedMilliseconds < 90000)
             {
                 Thread.Sleep(300);
+                // the "already exists, replace?" question is a window inside the (then disabled) file dialog, which the
+                // look below can miss: answer it directly every couple of seconds
+                if (overwrite && (++tick % 8) == 0 && AnswerReplacePrompt()) { step("Vision Suite: replace the existing file? -> Yes"); continue; }
                 AutomationElement d;
                 try { d = PendingMessage("Save"); }
                 catch (ElementNotAvailableException) { continue; }

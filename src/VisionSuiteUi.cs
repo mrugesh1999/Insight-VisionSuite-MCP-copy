@@ -477,8 +477,32 @@ namespace IsvsMcp
             ((InvokePattern)p).Invoke();
         }
 
-        /// <summary>Status line items and run mode from the spreadsheet editor.</summary>
+        /// <summary>Status line items and run mode from the spreadsheet editor. A run mode that cannot be read (a cached
+        /// status bar that went stale when the editor was reconnected to another device) is read again from scratch.</summary>
         public static JsonObject Status()
+        {
+            var o = StatusOnce();
+            if (o.Str("spreadsheetEditor") == "open" && o.Str("runMode") == null)
+            {
+                ForgetElements();
+                Thread.Sleep(300);
+                o = StatusOnce();
+            }
+            return o;
+        }
+
+        /// <summary>Why Vision Suite cannot be edited now, or null when it is Offline: Online, or a run mode that could
+        /// not be read (not the same as Online).</summary>
+        public static string NotOfflineReason(JsonObject status)
+        {
+            var mode = status == null ? null : status.Str("runMode");
+            if (string.Equals(mode, "Offline", StringComparison.OrdinalIgnoreCase)) return null;
+            if (mode == null)
+                return "Could not read whether Vision Suite is Online or Offline (its status bar did not answer). Check that the spreadsheet editor tab is showing, then try again.";
+            return "Vision Suite is " + mode + ". Editing needs Offline: put the sensor Offline (it stops inspecting) and try again.";
+        }
+
+        static JsonObject StatusOnce()
         {
             var o = new JsonObject();
             AutomationElement main;
@@ -765,14 +789,24 @@ namespace IsvsMcp
                     {
                         // modal dialogs are often children of the main window
                         foreach (AutomationElement c in w.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)))
-                            list.Add(c);
+                            if (!IsTooltip(c)) list.Add(c);
                         continue;
                     }
-                    list.Add(w);
+                    if (!IsTooltip(w)) list.Add(w);
                 }
                 catch (ElementNotAvailableException) { }
             }
             return list;
+        }
+
+        /// <summary>A tooltip popup (the mouse resting on a tab or a button) is a window too, but nothing to answer: it
+        /// must not stop a build as "a dialog is open".</summary>
+        static bool IsTooltip(AutomationElement w)
+        {
+            if (w.Current.ControlType == ControlType.ToolTip) return true;
+            if (!string.Equals(w.Current.ClassName, "Popup", StringComparison.Ordinal)) return false;
+            var kids = w.FindAll(TreeScope.Children, Condition.TrueCondition);
+            return kids.Count > 0 && kids.Cast<AutomationElement>().All(k => k.Current.ControlType == ControlType.ToolTip);
         }
 
         public static AutomationElement WaitForDialog(int timeoutMs, Func<AutomationElement, bool> match = null)

@@ -296,7 +296,8 @@ namespace IsvsMcp
             var title = VisionSuiteImport.CurrentJobTitle(main) ?? "";
             if (title.Length == 0) return;
             var status = VisionSuiteUi.Status();
-            if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Vision Suite is Online; put it Offline first.");
+            var notOffline = VisionSuiteUi.NotOfflineReason(status);
+            if (notOffline != null) throw new ToolException(notOffline);
             var home = Cfg.JobFolder != null && Directory.Exists(Cfg.JobFolder) ? Cfg.JobFolder
                      : ch.Project != null && Directory.Exists(ch.Project) ? ch.Project : Cfg.Roots.Select(r => r.Path).FirstOrDefault();
             if (home == null) throw new ToolException("No folder to save the backup of the open job in: choose the project folder first.");

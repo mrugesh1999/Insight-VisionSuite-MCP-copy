@@ -353,7 +353,8 @@ namespace IsvsMcp
         {
             var main = VisionSuiteUi.MainWindow();
             var status = VisionSuiteUi.Status();
-            if (!string.Equals(status.Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Put Vision Suite Offline first.");
+            var notOffline = VisionSuiteUi.NotOfflineReason(status);
+            if (notOffline != null) throw new ToolException(notOffline);
             var title = VisionSuiteImport.CurrentJobTitle(main) ?? "";
             var jobName = title.Split('@')[0];
             string jobFile = args.Has("job_file") ? ResolveInProject(args.Str("job_file")) : FindJobFile(jobName);
@@ -1078,7 +1079,8 @@ namespace IsvsMcp
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 var main = VisionSuiteUi.MainWindow();
-                if (!string.Equals(VisionSuiteUi.Status().Str("runMode"), "Offline", StringComparison.OrdinalIgnoreCase)) throw new ToolException("Put Vision Suite Offline first.");
+                var notOffline = VisionSuiteUi.NotOfflineReason(VisionSuiteUi.Status());
+                if (notOffline != null) throw new ToolException(notOffline);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 VisionSuiteImport.SaveJobAs(main, output, true, say);
                 return new ToolResult().Text("Saved the open job (" + VisionSuiteImport.CurrentJobTitle(main) + ") to " + Cfg.Display(output) + " in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s. Nothing was pasted.");

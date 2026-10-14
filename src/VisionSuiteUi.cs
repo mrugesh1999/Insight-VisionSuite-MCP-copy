@@ -602,6 +602,8 @@ namespace IsvsMcp
             if (!box.TryGetCurrentPattern(ValuePattern.Pattern, out p)) throw new ToolException("The cell-address box of the formula bar cannot be set via UI Automation.");
             var vp = (ValuePattern)p;
             WaitForIdle(box, 20000);   // after a big paste Vision Suite is busy for a while; typing then is lost
+            // already selected: typing its address again moves nothing, so the focus would never leave the box
+            if (!box.Current.HasKeyboardFocus && string.Equals((vp.Current.Value ?? "").Trim(), a, StringComparison.OrdinalIgnoreCase)) return;
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 BringToFront(main);
@@ -625,7 +627,7 @@ namespace IsvsMcp
             }
             var left = vp.Current.Value;
             keybd_event(0x1B, 0, 0, UIntPtr.Zero); keybd_event(0x1B, 0, 2, UIntPtr.Zero); // Esc: leave the address box untouched
-            throw new ToolException("Could not move to cell " + a + " through the formula bar's address box (it shows '" + left + "'). Nothing was pasted.");
+            throw new ToolException("Could not move to cell " + a + " through the formula bar's address box (it shows '" + left + "').");
         }
 
         /// <summary>

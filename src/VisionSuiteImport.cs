@@ -371,6 +371,7 @@ namespace IsvsMcp
             var display = VisionSuiteUi.Display(main);
             int cellsPasted = 0;
             var pasteWatch = Stopwatch.StartNew();
+            string anchor = null;
             foreach (var chunk in plan.Chunks.Concat(plan.Extras))
             {
                 var range = Json.AsString(chunk.Value["range"]);
@@ -378,7 +379,9 @@ namespace IsvsMcp
                 VisionSuiteBridge.PutOnClipboard(plan.EditorDir, chunk.Value, "In-Sight cells " + range);
                 // Select the anchor first (Paste is disabled while no cell is selected), then wait until Vision Suite
                 // is no longer busy from opening the job or applying the previous part, then paste.
-                Select(main, display, chunk.Key);
+                try { Select(main, display, chunk.Key); }
+                catch (ToolException sx) { throw new ToolException(sx.Message + (cellsPasted > 0 ? " " + cellsPasted + " cells were pasted before it." : " Nothing was pasted.")); }
+                anchor = chunk.Key;
                 var before = Handles();
                 VisionSuiteUi.PasteAtSelection(main);
                 var how = "Paste button";
@@ -389,7 +392,13 @@ namespace IsvsMcp
             step("Pasted " + cellsPasted + " cells in " + (plan.Chunks.Count + plan.Extras.Count) + " paste(s), " + (pasteWatch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s");
             if (plan.FirstCell != null)
             {
-                Select(main, display, plan.FirstCell);
+                // the anchor of the last paste stays selected (and in view): selecting it again through the address box
+                // moves nothing, so the box keeps the focus and the selection looked failed
+                if (anchor == null || !string.Equals(CellAddr.Normalize(anchor), CellAddr.Normalize(plan.FirstCell), StringComparison.OrdinalIgnoreCase))
+                {
+                    try { Select(main, display, plan.FirstCell); }
+                    catch (ToolException sx) { throw new ToolException("Pasted " + cellsPasted + " cells, but could not select " + plan.FirstCell + " to see the paste land: " + sx.Message); }
+                }
                 // the cell is looked up once (seconds for a cell far down) and read again while the paste lands
                 AutomationElement first = null;
                 Func<string> text = () =>

@@ -11,6 +11,11 @@
   that cell (100 s). Before every paste and every refused-cell search the connector now presses the formula bar's red X
   (Cancel Changes) when it is enabled, and the build log says so. A refused paste explained by such an edit says
   "build again" instead of searching. Escape is still the fallback.
+- **An edit whose first cell is below row 40 no longer stops after its paste** (regression in 1.2.1). The check that
+  the paste landed selected that cell again through the address box; typing the address of the cell already selected
+  moves nothing, so it gave up with "Could not move to cell B92 ... Nothing was pasted" although the paste was in, and
+  the edit was not saved. The cell just pasted at stays selected and is not selected again, the address box takes a cell
+  that is already selected as reached, and the message says what was pasted.
 - **Validation: EdgeAISegment regions are at most 2448 x 2448 px.** Vision Suite refuses a larger one ("The ROI Width
   cannot exceed 2448. The ROI Height cannot exceed 2448."); EdgeAIClassify took 4096 x 3000. A written-out region over
   that size is now a validation error, and the `edge-ai` card says so.

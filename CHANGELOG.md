@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **A build saves the job once.** The checks (`verify`) now run on the job as Vision Suite saved it, instead of on a
+  check copy saved first: one Save As per build, so the job runs and the filmstrip goes back to its first frame once.
+  If a check fails, the job file is put back exactly as it was (or not created), the failed build is kept as
+  `Claude-Runs/<Job>__check.jobx`, and Vision Suite is reset to a clean job as before.
+- **No backup check for an edit of the open job** (`start_from: "open"`): it replaces nothing, so the extra Save As
+  that compared the open job with its file is gone. Builds that replace the open job (blank or `base_job`) still keep
+  a backup when it holds unsaved work. A save over the open job's own file still takes two Save As (Vision Suite
+  ignores a Save As onto the open file); for a series of edits use `save: false` and save once at the end.
+- **Runs save nothing.** Without a CSV log, `vision_suite_run_images` reads each image's named result cells from the
+  spreadsheet as the job runs (`read: "grid"`, the default): no copy per image, no dialog, no focus needed, the job
+  stays open as it is. `read: "copy"` keeps the old way.
+- **Cleaner screenshots**: Zoom to Fit before a run, a blank cell selected (a selected plot cell drew its hidden
+  graphic), and each screenshot cut to Vision Suite's image frame. Cells are selected without the focus or keys, and
+  Paste shows a hidden grid first.
+- **Report**: larger images (8 per "All test images" page, evidence two per page) and figures grouped by section.
+
 ## 1.2.0 – 2026-10-14
 
 ### Fixes and improvements since 1.1.1

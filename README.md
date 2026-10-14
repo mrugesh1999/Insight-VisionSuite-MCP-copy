@@ -100,7 +100,7 @@ easy-to-read layout:
 
 **3. Claude builds it in Vision Suite**, starting from a blank job, in a new folder of its own inside the project
 (`<Name>-Claude-<MMdd-HHmm>`). It keeps a backup of the open job only if it has unsaved changes, pastes the design,
-trains the pattern on a training image, checks it and saves. Vision Suite signs the job. The demo (1,239 cells) takes
+trains the pattern on a training image, saves it once and checks the saved job. Vision Suite signs the job. The demo (1,239 cells) takes
 about 20 seconds.
 
 ![The demo job in Vision Suite](docs/images/vision-suite-demo.png)
@@ -218,7 +218,7 @@ including the signed job, so it's easy to e-mail.
   pastes cells into Vision Suite like a person would.
 - **Nothing is lost.**
   - Before the open job is replaced, it is backed up if it has changes that are not saved anywhere else.
-  - If Vision Suite rejects something or a check fails, it is reset to a clean job and nothing is saved.
+  - If Vision Suite rejects something or a check fails, it is reset to a clean job and the job file stays as it was.
   - Existing files are never overwritten without a backup.
 - **Only your folders.** The connector reads and writes only inside the folders you choose.
 - **Local connector.** Vision Suite control, file access and report generation run on your PC. Your chosen AI host has its own model hosting and data-handling policy.

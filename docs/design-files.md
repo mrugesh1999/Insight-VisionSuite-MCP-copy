@@ -9,13 +9,14 @@ connector keeps a copy next to the job:
   Claude-Designs/<Job>.design.json         the design (reuse it, change it, rebuild from it)
   Claude-Docs/<Job>/<Job>.html             the job report, written once by document_job when the job is final
   Claude-Docs/<Job>/<Job>-package.zip      report + sheet picture + design + screenshots + the signed .jobx
-  Claude-Runs/                             working copies (the build's __check copy; run copies only for a job without a CSV log)
-  Claude-Backups/                          the job that was open in Vision Suite before each build, and the job file
-                                           before a test run saved unsaved changes over it
+  Claude-Runs/                             working copies (a failed build's __check copy; run copies only with read: "copy")
+  Claude-Backups/                          the job that was open in Vision Suite when a build replaced it with unsaved
+                                           work in it, and the job file before a read: "copy" run saved changes over it
 ```
 
 One job file is run in place: test runs step the Record/Playback filmstrip with its First/Next buttons and read the
-job's own CSV log (`outputs.data` with `storage: "local"`), so nothing is saved per image. Builds and runs only record
+job's own CSV log (`outputs.data` with `storage: "local"`) or, without one, its named result cells in the spreadsheet,
+so nothing is saved per image. A build saves once. Builds and runs only record
 results (`runs.json`, one screenshot per image). The report is written **once**, by `document_job`, when the job is
 final, and `document_job clean_up=true` then moves what the work left (Claude-Runs, Claude-Backups, screenshots no run
 refers to, designs of jobs that are gone, the playback folders) to the Recycle Bin.
@@ -421,8 +422,10 @@ pixels: the layout template itself takes numbers only. Move the regions to the m
 | `expect` | `{ "Result_PartsFound": [10, 12], "Model_Trained": 1 }`: named values (or addresses) and their allowed range. |
 | ring parts | `x_cells`, `y_cells`, `ring_radius`, `region`, `band`, `max_offset`, `min_precision`, `min_recall`: compares the found positions with rings found independently in the same image. |
 
-The check runs on a copy saved to `Claude-Runs/<Job>__check.jobx`. If it fails, Vision Suite is reset to a clean job
-and nothing is saved.
+The check runs on the job as Vision Suite saved it: the build's one save, so the job runs and the filmstrip goes back
+to its first frame only once. If a check fails, the job file is put back exactly as it was (or not created), the failed
+build is kept as `Claude-Runs/<Job>__check.jobx` to look at, and Vision Suite is reset to a clean job. With
+`save: false` the job is saved only as that check copy.
 
 ### Firmware, the Job Pass/Fail cell and framework jobs
 
@@ -445,8 +448,10 @@ and nothing is saved.
 ## Small changes to an existing job
 
 With `"start_from": "open"`, `"base_job": "<the job open in Vision Suite>"` and only the cells to change, the cells are
-pasted one by one and the job is saved over itself (`overwrite: true`, after a backup). The change is merged into the
-saved design, so the design always rebuilds the job as it is now.
+pasted one by one and the job is saved over itself (`overwrite: true`). Nothing is replaced, so no backup is needed:
+unsaved work in the open job is saved with the change. Vision Suite ignores a Save As onto the open job's own file, so
+this save goes through `Claude-Runs/<Job>__check.jobx` (two Save As); for a series of edits pass `save: false` and
+save once at the end. The change is merged into the saved design, so the design always rebuilds the job as it is now.
 
 **Cells that hold trained or labelled data are never pasted over.** A PatMax pattern, a latched image and an Edge AI
 tool's samples, labels and model live in the cell's state, which a paste cannot carry. A design that changes, clears
@@ -458,7 +463,8 @@ ViDi EL and OneVision cells have no such exception: change them in Vision Suite'
 General tab, samples and labels on the Train tab), or put a new tool in an empty cell. Settings around them, such as
 the Collect Samples checkbox, can still be patched. A build from a blank job has no such data and is not affected.
 
-**Test runs keep unsaved work.** A run (`vision_suite_run_images`) re-opens the job file at the end. Before the first
+**Test runs keep unsaved work.** A run (`vision_suite_run_images`) leaves the open job as it is: it reads the job's CSV
+log or its result cells and saves nothing. Only `read: "copy"` saves a copy per image and re-opens the job file at the end. Before the first
 image it saves the open job to `Claude-Runs/<Job>__check.jobx` and compares it with the job file: formulas, names and
 the state that is work (control values, regions, tool settings, trained patterns, Edge AI samples and labels), not the
 last output some functions keep in their state (FormatString text, counters, statistics, the time). If they differ and

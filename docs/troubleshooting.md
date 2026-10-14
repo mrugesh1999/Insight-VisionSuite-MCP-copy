@@ -96,7 +96,8 @@ waiting.
 
 **"Verification failed, the job was NOT saved".**
 The job ran on the training image but a check failed: the pattern didn't train, a count was out of range, or a cell
-showed #ERR. Ask Claude to look at the details; nothing changed on disk.
+showed #ERR. Ask Claude to look at the details. The job file was put back exactly as it was; the failed build is in
+`Claude-Runs/<Job>__check.jobx` if you want to open it.
 
 **"Error opening job" when opening a `.jobx`.**
 The file was changed by something other than Vision Suite, so its signature no longer matches. Rebuild it from its

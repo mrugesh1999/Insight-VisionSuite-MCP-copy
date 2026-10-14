@@ -32,11 +32,11 @@ namespace IsvsMcp
                 Description =
                     "Turns a Claude design into a real, signed .jobx in one call, with no manual steps. Describe the job with 'layout' (the standard layout " +
                     "template: title, notes, settings, steps of Cognex tools, results, per-part tables; see isvs://guide/design-files) and/or exact 'cells'. " +
-                    "Through Windows UI Automation it: (1) saves the job open in Vision Suite to a backup, (2) starts from a NEW BLANK JOB (start_from='blank': only " +
+                    "Through Windows UI Automation it: (1) backs up the job open in Vision Suite if the build replaces it and it holds unsaved work, (2) starts from a NEW BLANK JOB (start_from='blank': only " +
                     "A0 = AcquireImage exists; the design places every tool, including training its own PatMax pattern), opens base_job, or edits the open job " +
                     "(start_from='open'), (3) loads 'image' (the training image), (4) pastes all cells at once, (5) runs the 'then' steps (e.g. a Train setting back " +
-                    "to 0), (6) checks the job on the image ('verify') - nothing is saved if a check fails, (7) Save Job As save_as (Vision Suite signs it), " +
-                    "(8) re-reads the saved file, reports every named Result_*/Speed_* value (Speed_TotalMs = total inspection time) and keeps the design in " +
+                    "to 0), (6) Save Job As save_as, the build's one save (Vision Suite signs it), (7) checks the saved job on the image ('verify') - if a check " +
+                    "fails the job file is put back as it was, (8) re-reads the saved file, reports every named Result_*/Speed_* value (Speed_TotalMs = total inspection time) and keeps the design in " +
                     "Claude-Designs (the report is written once, by document_job, when the job is final). ALWAYS run dry_run=true and preview_sheet first. Needs Vision Suite connected " +
                     "and Offline (quick_start); tell the user not to touch Vision Suite meanwhile. A long build returns a task id: then call wait_for_task. " +
                     "'WebException: NotFound' from Vision Suite means it rejected a cell (name, timer function or syntax rule), never the size.",
@@ -55,7 +55,8 @@ namespace IsvsMcp
                     "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true."),
                     "image", S.Str("Image file to load (Vision Suite Open Image) before pasting - the image a pattern is trained on. Preferred over 'frame'."),
                     "frame", S.Str("Filmstrip frame to show before pasting: its label, e.g. '0012', or its position, e.g. '#12' (less reliable than 'image')."),
-                    "verify", S.FreeObject("Checks on the loaded image before saving (nothing is saved if one fails): {max_errors:0 (cells allowed to show #ERR; " +
+                    "verify", S.FreeObject("Checks of the saved job on the loaded image (if one fails, the job file is put back as it was and the failed build is kept as " +
+                                           "Claude-Runs/<Job>__check.jobx; with save=false the job is saved only as that copy, to be checked): {max_errors:0 (cells allowed to show #ERR; " +
                                            "communications cells with no PLC/FTP/TCP partner on the PC, e.g. WriteResultsBuffer, WriteDiscrete, TCPClient, WriteImage to FTP, " +
                                            "and cells fed by them are reported separately and not counted; files on local storage (Storage 0) and 'input argument' errors count), " +
                                            "trained_cell:'D22' (must be 1), expect:{'Result_PartsFound':[10,200], 'Model_Trained':1}}. Ring-shaped parts can also be compared with " +
@@ -73,7 +74,7 @@ namespace IsvsMcp
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
                     "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
                                    "save once at the end (an edit with save_as and no cells only saves). Every save runs the job again and moves the filmstrip to its first frame. Default true."),
-                    "backup_current", S.Bool("Save the job that is open in Vision Suite to <save_as folder>/Claude-Backups first (default true). Only set false if the user said the open job can be discarded."),
+                    "backup_current", S.Bool("Before a blank or base_job build replaces the job open in Vision Suite, keep it in <save_as folder>/Claude-Backups when it holds unsaved work (default true; an edit of the open job replaces nothing and needs none). Only set false if the user said the open job can be discarded."),
                     "allow_errors", S.Bool("Continue even if static validation finds errors (default false)."),
                     "dry_run", S.Bool("Validate and show the plan without touching Vision Suite (default false)."))),
                 Handler = ImportToVisionSuite
@@ -1257,16 +1258,19 @@ namespace IsvsMcp
             }
             if (args.Has("image")) plan.ImagePath = ResolveInProject(args.Str("image"));
             var verify = args.Obj("verify");
+            plan.CheckPath = VisionSuiteImport.CheckCopyPath(output);
             if (verify != null)
-                plan.Verify = say =>
+                plan.Verify = (saved, say) =>
                 {
-                    var why = VerifyJob(main, output, sheetName, plan.ImagePath, verify, say);
+                    var why = VerifyJob(saved, sheetName, plan.ImagePath, verify, say);
                     evidence["verify"] = why == null ? "passed" : "failed";
                     return why;
                 };
             plan.DiscardCurrent = args.Has("backup_current") && !args.Bool("backup_current");
             plan.FindJobFile = FindJobFile;
-            if (!plan.DiscardCurrent)
+            // an edit of the open job replaces nothing (its unsaved work stays in it and is saved with the edit): no backup
+            // check, which would cost a save of its own
+            if (!plan.DiscardCurrent && !patchOpen)
             {
                 var title = VisionSuiteImport.CurrentJobTitle(main) ?? "VisionSuite";
                 var name = title.Split('@')[0].Trim('[', ']', ' ');
@@ -1367,8 +1371,8 @@ namespace IsvsMcp
             try { if (!problems.Any()) { Cfg.DefaultJob = output; Cfg.Save(); } } catch (Exception) { }
             Session.Note(problems.Any() ? "error" : "built", (problems.Any() ? "Built with problems: " : "Built ") + Path.GetFileName(output) + " (" + ok + " cells" +
                          (cachedErrors.Count > 0 ? ", " + cachedErrors.Count + " #ERR" : "") + (expectedErrors.Count > 0 ? ", " + expectedErrors.Count + " comms #ERR expected on the PC" : "") + ")");
-            // the verification copy has done its job
-            try { var chk = Path.Combine(Path.GetDirectoryName(output), "Claude-Runs", Path.GetFileNameWithoutExtension(output) + "__check.jobx"); if (!problems.Any() && File.Exists(chk)) File.Delete(chk); } catch (Exception) { }
+            // a check copy left by an earlier failed build is out of date now
+            try { var chk = VisionSuiteImport.CheckCopyPath(output); if (!problems.Any() && File.Exists(chk)) File.Delete(chk); } catch (Exception) { }
             // scratch and diagnostic copies in Claude-Runs get no design or package of their own
             if (output.IndexOf("\\Claude-Runs\\", StringComparison.OrdinalIgnoreCase) >= 0) return result;
             try
@@ -1409,17 +1413,14 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// Saves a check copy of the job being built and checks it on the loaded image before anything is saved:
-        /// the image A0 ran on, #ERR cells (max_errors), a trained flag (trained_cell), expected named values
-        /// (expect: {name: value or [min,max]}) and, for ring-shaped parts, found positions against rings detected
-        /// locally in the same image. Returns null when everything agrees, otherwise the reason.
+        /// Checks the job Vision Suite has just saved (the build's one save) on the image it ran on: the image A0 ran on,
+        /// #ERR cells (max_errors), a trained flag (trained_cell), expected named values (expect: {name: value or
+        /// [min,max]}) and, for ring-shaped parts, found positions against rings detected locally in the same image.
+        /// Returns null when everything agrees, otherwise the reason (the import then puts the job file back).
         /// </summary>
-        private string VerifyJob(System.Windows.Automation.AutomationElement main, string output, string sheetName, string expectedImage, JsonObject v, Action<string> log)
+        private string VerifyJob(string saved, string sheetName, string expectedImage, JsonObject v, Action<string> log)
         {
-            var check = Path.Combine(Path.GetDirectoryName(output), "Claude-Runs", Path.GetFileNameWithoutExtension(output) + "__check.jobx");
-            Directory.CreateDirectory(Path.GetDirectoryName(check));
-            VisionSuiteImport.SaveJobAs(main, check, true, s2 => { });
-            var a = JobArchive.Load(check);
+            var a = JobArchive.Load(saved);
             Sheet sh;
             if (!a.Sheets.TryGetValue(sheetName, out sh)) sh = a.Sheets.Values.First();
             var a0 = sh.Get("A0");

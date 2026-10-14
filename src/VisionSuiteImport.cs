@@ -11,8 +11,9 @@ namespace IsvsMcp
 {
     /// <summary>
     /// End-to-end import of a cell block into In-Sight Vision Suite, using only the clicks a user would make:
-    /// (1) back up the job that is open (Save Job As, so Vision Suite signs the backup), (2) open the base job,
-    /// (3) paste the block at its top-left cell, (4) Save Job As the new file. Vision Suite and the firmware
+    /// (1) back up the job that is open when the build replaces it (Save Job As, so Vision Suite signs the backup),
+    /// (2) open the base job, (3) paste the block at its top-left cell, (4) Save Job As the new file - one save, checked
+    /// afterwards. Vision Suite and the firmware
     /// validate, apply and sign the job exactly as for a manual edit. Every step is logged for the user.
     /// </summary>
     public static class VisionSuiteImport
@@ -23,11 +24,12 @@ namespace IsvsMcp
             public bool StartBlank;         // File > New Job instead of opening BaseJob
             public string Frame;            // filmstrip frame to show before pasting (the training image)
             public string ImagePath;        // image file to load before pasting (preferred over Frame)
-            public Func<Action<string>, string> Verify;   // returns null when the built job checks out, else the reason
+            public Func<string, Action<string>, string> Verify;   // checks the saved job file: null when it checks out, else the reason
+            public string CheckPath;        // the check copy: a failed build is kept there; a job not saved (save: false) is saved there to be checked
             public readonly List<ThenStep> Then = new List<ThenStep>();
             public string SaveAs;           // full output path
             public bool Overwrite;
-            public string BackupPath;       // where to save the currently open job first (null = no backup)
+            public string BackupPath;       // where to save the currently open job first (null = no backup: nothing open is replaced)
             public bool DiscardCurrent;     // the user said the open job may be discarded (no backup needed)
             public Func<string, string> FindJobFile;   // job name -> its .jobx (to tell whether the open job has unsaved changes)
             /// <summary>The block as paste parts (top-left cell → CopyBufferObject). Normally one part: a 6,000-cell,
@@ -167,12 +169,6 @@ namespace IsvsMcp
                     Thread.Sleep(t.WaitMs);
                     step("Then: " + t.Note);
                 }
-                if (plan.Verify != null)
-                {
-                    var why = plan.Verify(step);
-                    if (why != null) throw new ToolException("Verification failed, the job was NOT saved: " + why);
-                    step("Verification passed");
-                }
             }
             catch (ToolException ex)
             {
@@ -192,20 +188,92 @@ namespace IsvsMcp
                     }
                     catch (Exception bx) { Log.Write("Could not find the refused cell: " + bx.Message); }
                 }
-                try
-                {
-                    var d = VisionSuiteUi.Dialogs().FirstOrDefault();
-                    if (d != null) PressSafest(d);
-                    if (plan.StartBlank) NewJob(main, true, step); else OpenJob(main, plan.BaseJob, true, step);
-                    step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
-                }
-                catch (Exception) { }
+                ResetToClean(main, plan, step);
                 throw new ToolException(ex.Message.Replace(" Nothing was saved.", "").Replace(" (dismissed; nothing was saved)", " (dismissed)") + (found ?? "") + " Nothing was saved.");
             }
-            if (plan.SaveAs == null) { step("Not saved (save: false)"); return; }
+            if (plan.SaveAs == null && plan.Verify == null) { step("Not saved (save: false)"); return; }
             Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
-            SaveJobAs(main, plan.SaveAs, plan.Overwrite, step);
+            // One save: the job file itself, checked afterwards. A separate check copy before it cost a second save (each
+            // save runs the job again and sends the filmstrip back to its first frame). When a check fails, the job file
+            // is put back as it was and the failed build is kept as the check copy. A job that is not saved (save: false)
+            // is saved only as the check copy, to be checked.
+            var target = plan.SaveAs ?? plan.CheckPath;
+            if (target == null) throw new ToolException("verify needs a file to check: give save_as, or the check copy's path.");
+            byte[] previous = null;
+            var previousStamp = DateTime.MinValue;
+            if (plan.SaveAs != null && plan.Verify != null && File.Exists(plan.SaveAs))
+            {
+                previous = File.ReadAllBytes(plan.SaveAs);
+                previousStamp = File.GetLastWriteTimeUtc(plan.SaveAs);
+            }
+            SaveJobAs(main, target, plan.SaveAs == null || plan.Overwrite, step);
+            if (plan.Verify != null)
+            {
+                string why;
+                try { why = plan.Verify(target, step); }
+                catch (Exception vx) { why = "the check could not run (" + vx.Message + ")."; }
+                if (why != null)
+                {
+                    string putBack = null;
+                    bool restored = plan.SaveAs == null || PutBack(plan.SaveAs, previous, previousStamp, plan.CheckPath, out putBack);
+                    if (putBack != null) step(putBack);
+                    bool reset = plan.BaseJob != null || plan.StartBlank;
+                    ResetToClean(main, plan, step);
+                    throw new ToolException((restored ? "Verification failed, the job was NOT saved: " : "Verification failed: ") + why +
+                                            (restored ? "" : " " + putBack) + (reset ? "" : " The job open in Vision Suite still has the change (not saved)."));
+                }
+                step("Verification passed");
+            }
+            if (plan.SaveAs == null) { step("Not saved (save: false); checked on the copy " + Path.GetFileName(target)); return; }
             step("Saved and signed by Vision Suite: " + plan.SaveAs);
+        }
+
+        /// <summary>A build that stopped (a refused paste can be half-applied) or failed its checks is never left in Vision Suite:
+        /// back to a clean blank job, or a clean copy of the base job. An edit of the open job is left as it is.</summary>
+        private static void ResetToClean(AutomationElement main, Plan plan, Action<string> step)
+        {
+            if (plan.BaseJob == null && !plan.StartBlank) return;
+            try
+            {
+                var d = VisionSuiteUi.Dialogs().FirstOrDefault();
+                if (d != null) PressSafest(d);
+                if (plan.StartBlank) NewJob(main, true, step); else OpenJob(main, plan.BaseJob, true, step);
+                step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>The check copy next to a job: Claude-Runs/&lt;Job&gt;__check.jobx.</summary>
+        public static string CheckCopyPath(string jobFile)
+        {
+            return Path.Combine(Path.GetDirectoryName(jobFile), "Claude-Runs", Path.GetFileNameWithoutExtension(jobFile) + "__check.jobx");
+        }
+
+        /// <summary>
+        /// After a save whose build failed its checks: the job file gets back the exact bytes Vision Suite had written and
+        /// signed before (a file that did not exist before is not left behind), and the failed build is kept as the check
+        /// copy to look at. Nothing is written that Vision Suite did not save.
+        /// </summary>
+        private static bool PutBack(string path, byte[] previous, DateTime previousStamp, string checkPath, out string note)
+        {
+            try
+            {
+                if (checkPath == null) checkPath = CheckCopyPath(path);
+                Directory.CreateDirectory(Path.GetDirectoryName(checkPath));
+                if (File.Exists(checkPath)) File.Delete(checkPath);
+                File.Move(path, checkPath);
+                if (previous == null) { note = "The failed build is kept as " + Path.GetFileName(checkPath) + "; " + Path.GetFileName(path) + " was not created."; return true; }
+                File.WriteAllBytes(path, previous);
+                File.SetLastWriteTimeUtc(path, previousStamp);
+                note = "Put " + Path.GetFileName(path) + " back as it was; the failed build is kept as " + Path.GetFileName(checkPath) + ".";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not put " + path + " back: " + ex.Message);
+                note = "Could not put " + Path.GetFileName(path) + " back as it was (" + ex.Message + "): look at it before using it.";
+                return false;
+            }
         }
 
         private static bool IsRefusedPaste(string message)
@@ -413,9 +481,8 @@ namespace IsvsMcp
             var openName = (CurrentJobTitle(main) ?? "").Split('@')[0].Trim().TrimEnd('*').Trim();
             if (File.Exists(path) && string.Equals(openName, Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase))
             {
-                var runs = Path.Combine(Path.GetDirectoryName(path), "Claude-Runs");
-                Directory.CreateDirectory(runs);
-                var hop = Path.Combine(runs, openName + "__check.jobx");
+                var hop = CheckCopyPath(path);
+                Directory.CreateDirectory(Path.GetDirectoryName(hop));
                 try { if (File.Exists(hop)) File.Delete(hop); } catch (Exception) { }
                 step("Saving through " + Path.GetFileName(hop) + " (Vision Suite does not save over the open job's own file)");
                 SaveJobAsOnce(main, hop, true, step);

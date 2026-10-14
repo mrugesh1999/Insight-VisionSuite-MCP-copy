@@ -16,7 +16,7 @@ stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io)
       +-- Setup.cs              checks the PC; starts Vision Suite, the emulator (via its Emulator window), connects
       +-- JobLayout.cs          layout template -> styled cells ({Name} references, tables, speed panel, result text)
       +-- JobBuilder.cs         applies cells to a blank or existing sheet; Formula.cs validates (In-Sight rules)
-      +-- VisionSuiteImport.cs  backup -> new/open job -> Open Image -> paste -> then-steps -> verify -> Save Job As
+      +-- VisionSuiteImport.cs  backup (if replaced) -> new/open job -> Open Image -> paste -> then-steps -> Save Job As (once) -> verify
       +-- VisionSuiteBridge.cs  puts cells on the clipboard in Vision Suite's own copy/paste format
       +-- VisionSuiteUi.cs      Windows UI Automation of Vision Suite (fast routes, screenshots)
       +-- Jobx.cs, Sheet.cs     reads .jobx archives (tar + JSON) - read only, never written

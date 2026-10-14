@@ -6,7 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/JobDocument.cs" /><Compile Include="../../src/Presentation.cs" />
-    <Compile Include="../../src/Json.cs" /><Compile Include="../../src/Sheet.cs" /><Compile Include="../../src/Formula.cs" />
+    <Compile Include="../../src/Json.cs" /><Compile Include="../../src/Sheet.cs" /><Compile Include="../../src/Formula.cs" /><Compile Include="../../src/EdgeAiState.cs" />
     <Compile Include="ReportHarness.cs" />
     <EmbeddedResource Include="../../ui/assets/*.css;../../ui/assets/*.png;../../ui/assets/*.svg"><LogicalName>IsvsMcp.assets.%(Filename)%(Extension)</LogicalName></EmbeddedResource>
   </ItemGroup>

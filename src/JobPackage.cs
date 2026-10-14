@@ -92,6 +92,27 @@ namespace IsvsMcp
             catch (Exception ex) { Log.Write("Could not clear old runs: " + ex.Message); }
         }
 
+        /// <summary>The report's image renderer: a JPEG of the file at most <paramref name="maxSize"/> pixels on its longest
+        /// side; a figure spec adds a crop, a contrast stretch and shapes in image pixels, drawn as view_image draws them.</summary>
+        internal static byte[] ReportImage(string path, JsonObject figure, int maxSize)
+        {
+            var overlays = new List<Overlay>();
+            System.Drawing.Rectangle? crop = null;
+            if (figure != null)
+            {
+                foreach (var o in (figure.Arr("overlays") ?? new List<object>()).OfType<JsonObject>())
+                    overlays.Add(new Overlay
+                    {
+                        Type = o.Str("type"), X = o.Num("x"), Y = o.Num("y"), R = o.Num("r"), R2 = o.Num("r2"), W = o.Num("w"), H = o.Num("h"),
+                        X2 = o.Num("x2"), Y2 = o.Num("y2"), Label = o.Str("label"), Color = ImageTools.ParseColor(o.Str("color"), System.Drawing.Color.Lime)
+                    });
+                var c = figure.Obj("crop");
+                if (c != null) crop = new System.Drawing.Rectangle((int)c.Num("x"), (int)c.Num("y"), (int)c.Num("w"), (int)c.Num("h"));
+            }
+            string mime; int w, h; double scale; System.Drawing.Size src;
+            return ImageTools.Render(path, crop, maxSize, figure != null ? 4 : 1, figure != null && figure.Bool("stretch"), overlays, "jpeg", out mime, out w, out h, out scale, out src);
+        }
+
         /// <summary>Stores one test image's named results and screenshot.</summary>
         public static void RecordRun(string jobPath, string image, Dictionary<string, string> results, byte[] screenshotPng, string set = null)
         {
@@ -187,6 +208,8 @@ namespace IsvsMcp
                 Model = info.Model, Family = info.Family, Width = info.Width, Height = info.Height, PixelUm = info.PixelUm,
                 SensorW = info.SensorWidthMm, SensorH = info.SensorHeightMm, Color = info.Color
             };
+            JobDocument.RenderImage = ReportImage;
+            JobDocument.Note = Log.Write;
             JobDocument.Write(jobPath, tb.Cfg.Display(jobPath), html, title, summary, maintenance, runs, f =>
             {
                 try { return tb.Help.SummaryOf(f); } catch (Exception) { return ""; }

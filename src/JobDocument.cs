@@ -501,17 +501,23 @@ namespace IsvsMcp
             return sb.ToString();
         }
 
+        /// <summary>Draws an image for the report: (file, figure {crop, stretch, overlays} or null, longest side in pixels)
+        /// to JPEG bytes. The connector plugs in its renderer (System.Drawing); without one the images are left out (the
+        /// report test harness).</summary>
+        public static Func<string, JsonObject, int, byte[]> RenderImage;
+        /// <summary>Where a note about an image that could not be drawn goes (the connector's log).</summary>
+        public static Action<string> Note = s => { };
+
         /// <summary>A small JPEG copy of an image (a run's screenshot) embedded in the report; empty when it is missing.</summary>
         static string Thumb(string path, int maxSize, string alt, string cls)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
+            if (RenderImage == null || string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
             try
             {
-                string mime; int w, h; double scale; System.Drawing.Size src;
-                var bytes = ImageTools.Render(path, null, maxSize, 1, false, null, "jpeg", out mime, out w, out h, out scale, out src);
+                var bytes = RenderImage(path, null, maxSize);
                 return "<img" + (string.IsNullOrEmpty(cls) ? "" : " class=\"" + cls + "\"") + " alt=\"" + H(alt) + "\" src=\"data:image/jpeg;base64," + Convert.ToBase64String(bytes) + "\">";
             }
-            catch (Exception ex) { Log.Write("Report: could not read " + path + ": " + ex.Message); return ""; }
+            catch (Exception ex) { Note("Report: could not read " + path + ": " + ex.Message); return ""; }
         }
 
         /// <summary>An application figure: an image with shapes drawn on it in image pixels (the regions the job measures),
@@ -519,24 +525,14 @@ namespace IsvsMcp
         static string Figure(JsonObject f)
         {
             var path = f.Str("image");
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { Log.Write("Report: figure image not found: " + path); return null; }
-            var overlays = new List<Overlay>();
-            foreach (var o in (f.Arr("overlays") ?? new List<object>()).OfType<JsonObject>())
-                overlays.Add(new Overlay
-                {
-                    Type = o.Str("type"), X = o.Num("x"), Y = o.Num("y"), R = o.Num("r"), R2 = o.Num("r2"), W = o.Num("w"), H = o.Num("h"),
-                    X2 = o.Num("x2"), Y2 = o.Num("y2"), Label = o.Str("label"), Color = ImageTools.ParseColor(o.Str("color"), System.Drawing.Color.Lime)
-                });
-            System.Drawing.Rectangle? crop = null;
-            var c = f.Obj("crop");
-            if (c != null) crop = new System.Drawing.Rectangle((int)c.Num("x"), (int)c.Num("y"), (int)c.Num("w"), (int)c.Num("h"));
+            if (RenderImage == null) return null;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { Note("Report: figure image not found: " + path); return null; }
             try
             {
-                string mime; int w, h; double scale; System.Drawing.Size src;
-                var bytes = ImageTools.Render(path, crop, 1100, 4, f.Bool("stretch"), overlays, "jpeg", out mime, out w, out h, out scale, out src);
+                var bytes = RenderImage(path, f, 1100);
                 return "<img alt=\"" + H(f.Str("title") ?? Path.GetFileName(path)) + "\" src=\"data:image/jpeg;base64," + Convert.ToBase64String(bytes) + "\">";
             }
-            catch (Exception ex) { Log.Write("Report: figure " + path + ": " + ex.Message); return null; }
+            catch (Exception ex) { Note("Report: figure " + path + ": " + ex.Message); return null; }
         }
 
         /// <summary>A file name that wraps only after its underscores (Frame_0016_20261014171520).</summary>

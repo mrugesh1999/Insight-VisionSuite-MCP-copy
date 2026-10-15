@@ -246,7 +246,8 @@ namespace IsvsMcp
                 if (c.Images == null && !projectChanged && Setup.IsInside(Cfg.DefaultImages, c.Project) && Directory.Exists(Cfg.DefaultImages)) c.Images = Cfg.DefaultImages;
                 if (c.Job == null && !c.NewJob) c.Job = c.Scan.Jobs.FirstOrDefault(j => !JobFolders.IsJobFolder(Path.GetDirectoryName(j)) || (Cfg.JobFolder != null && Setup.IsInside(j, Cfg.JobFolder)));
                 if (c.Job == null) c.NewJob = true;   // no job in the folder yet: Claude builds one from scratch
-                if (c.Images == null && c.Scan.ImageFolders.Count > 0) c.Images = c.Scan.ImageFolders[0].Key;
+                // the project's images are all the images in its folder and sub-folders (Claude splits them 80/20 into training and test)
+                if (c.Images == null && c.Scan.ImageFolders.Count > 0) c.Images = c.Project;
             }
             else
             {
@@ -534,12 +535,12 @@ namespace IsvsMcp
             List<string> matching = new List<string>();
             if (!projectChosen) { }
             else if (string.IsNullOrEmpty(ch.Images))
-                add("images", "Test images", "todo", "no images in the project folder yet",
+                add("images", "Images", "todo", "no images in the project folder yet",
                     "Fine to start: ask the user in the chat where the customer's images are (workspace_setup action='choose' image_folder=<folder>), or they add them to the project folder (any sub-folder).", null);
             else
             {
                 try { set = Setup.Images(Cfg.Resolve(ch.Images)); } catch (ToolException) { }
-                if (set == null || set.Files.Count == 0) add("images", "Test images", "fail", ch.Images + ": no images found", "Choose a folder with .bmp/.png/.jpg images.", "choose_images");
+                if (set == null || set.Files.Count == 0) add("images", "Images", "fail", ch.Images + ": no images found", "Choose a folder with .bmp/.png/.jpg images.", "choose_images");
                 else
                 {
                     var size = set.Width > 0 ? set.Width + "x" + set.Height : "?";
@@ -547,7 +548,7 @@ namespace IsvsMcp
                     var sensor = mine != null && modelOk ? mine.Sensor : info != null && info.Width > 0 ? info.Width + "x" + info.Height : null;
                     bool match = sensor == null || set.Width == 0 || sensor == size;
                     if (set.Width > 0) matching = Setup.EmulatorModels(Install, ch.Version).Where(m => { var i = Reference.Camera(m); return i != null && i.Width == set.Width && i.Height == set.Height; }).ToList();
-                    add("images", "Test images", match ? "ok" : "warn", Cfg.Display(set.Folder) + ": " + set.Files.Count + " image(s), " + size +
+                    add("images", "Images", match ? "ok" : "warn", Cfg.Display(set.Folder) + ": " + set.Files.Count + " image(s)" + (Directory.Exists(ch.Images) ? " in the folder and its sub-folders" : "") + ", " + size +
                         (sensor == null ? "" : match ? " (matches the " + ch.Model + " sensor)" : " - the " + ch.Model + " sensor is " + sensor),
                         match ? null : "Pick the camera model whose sensor matches the images (" + size + ")" + (matching.Count > 0 ? ": " + string.Join(", ", matching.Take(6).ToArray()) : "") + ".", null);
                 }
@@ -739,7 +740,31 @@ namespace IsvsMcp
                 o["lastCheck"] = Session.LastCheck;
                 o["visionSuiteRunning"] = Setup.VisionSuiteProcessRunning();
             }
+            var d = Deliverables();
+            if (d != null) o["deliverables"] = d;
             return o;
+        }
+
+        /// <summary>The finished job's files for the dashboard (report, package, job, folder), once document_job has
+        /// written them: of the job it documented last, else of the chosen job. Null before there is a report.</summary>
+        private JsonObject Deliverables()
+        {
+            if (!Session.ProjectConfirmed) return null;
+            var job = Session.LastPackage != null && Setup.IsInside(Session.LastPackage, Cfg.DefaultProject) ? Session.LastPackage
+                    : Cfg.DefaultJob != null && Cfg.DefaultJob != NewJobChoice ? Cfg.DefaultJob : null;
+            try
+            {
+                if (job == null || !File.Exists(job)) return null;
+                var p = JobPackage.Paths(job);
+                string pdf = p.Str("pdf"), html = p.Str("html"), zip = p.Str("zip");
+                if (!File.Exists(zip) && pdf == null && !File.Exists(html)) return null;
+                var o = Json.Obj("name", Path.GetFileNameWithoutExtension(job), "job", job, "folder", p.Str("folder"), "jobFolder", Path.GetDirectoryName(job));
+                if (pdf != null) o["pdf"] = pdf;
+                if (File.Exists(html)) o["html"] = html;
+                if (File.Exists(zip)) { o["zip"] = zip; o["zipKb"] = (int)(new FileInfo(zip).Length / 1024); o["at"] = File.GetLastWriteTime(zip).ToString("MMM d, HH:mm"); }
+                return o;
+            }
+            catch (Exception ex) { Log.Write("Deliverables: " + ex.Message); return null; }
         }
 
         private ToolResult SessionStatus(JsonObject args)

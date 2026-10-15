@@ -24,12 +24,16 @@ namespace IsvsMcp
             public double Seconds;
             /// <summary>The background task that ends this row (Tasks.Run), instead of the tool call returning.</summary>
             public string LongTool;
+            /// <summary>The picture the step returned to Claude (an image, a contact sheet, a Vision Suite screenshot):
+            /// base64 and type, kept in memory for the newest rows only, so the dashboard can show it again.</summary>
+            public string ImageData, ImageMime;
 
             public object ToJson(LongTask current)
             {
                 var o = Json.Obj("id", Id, "at", At.ToString("HH:mm:ss"), "label", Label, "state", State);
                 if (!string.IsNullOrEmpty(Detail)) o["detail"] = Detail;
                 if (!string.IsNullOrEmpty(Note)) o["note"] = Note;
+                if (ImageData != null) o["image"] = true;
                 if (State == "running")
                 {
                     o["seconds"] = (int)(DateTime.Now - At).TotalSeconds;
@@ -62,6 +66,10 @@ namespace IsvsMcp
         public static JsonObject LastCheck;
         /// <summary>The latest test run: job, counts and times, for the dashboard.</summary>
         public static JsonObject LastRun;
+        /// <summary>The job whose report and package document_job wrote last (the dashboard's deliverables).</summary>
+        public static string LastPackage;
+        /// <summary>How many rows keep their picture (0.1 to 1 MB each, in memory only).</summary>
+        public const int KeptImages = 12;
 
         public static void Touch() { lock (Gate) _rev++; }
 
@@ -101,6 +109,18 @@ namespace IsvsMcp
         {
             var current = Tasks.Current;
             lock (Gate) return Items.Skip(Math.Max(0, Items.Count - n)).Select(e => e.ToJson(current)).ToList();
+        }
+
+        /// <summary>The picture a row returned, for the dashboard; null when it had none or it is no longer kept.</summary>
+        public static KeyValuePair<string, string>? Image(int id, out string label)
+        {
+            lock (Gate)
+            {
+                var it = Items.FirstOrDefault(x => x.Id == id);
+                label = it == null ? null : it.Label + (string.IsNullOrEmpty(it.Detail) ? "" : ": " + it.Detail);
+                if (it == null || it.ImageData == null) return null;
+                return new KeyValuePair<string, string>(it.ImageData, it.ImageMime);
+            }
         }
 
         /// <summary>Seconds since the first row of this session (the dashboard's "in 3m 12s").</summary>
@@ -156,6 +176,13 @@ namespace IsvsMcp
         private static void Finish(Item it, ToolResult r, double seconds)
         {
             it.Seconds = seconds;
+            var img = r == null ? null : r.Content.OfType<JsonObject>().LastOrDefault(c => c.Str("type") == "image" && c.Str("data") != null);
+            if (img != null)
+            {
+                it.ImageData = img.Str("data");
+                it.ImageMime = img.Str("mimeType") ?? "image/jpeg";
+                foreach (var old in Items.Where(x => x.ImageData != null).Reverse().Skip(KeptImages)) old.ImageData = old.ImageMime = null;
+            }
             if (r != null && r.IsError)
             {
                 it.State = "failed";

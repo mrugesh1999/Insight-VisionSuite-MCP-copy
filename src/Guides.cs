@@ -52,7 +52,7 @@ The full working method. The server instructions carry only the short version, b
 
 - The connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox.
 - Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a note saying what you check: it shows large in the chat so the user follows your reasoning). Measure with analyze_image.
-- Split them with image_sets: a training set (5-15 images covering every class and variation) to develop on, and a held-back test set to measure the finished job once. Label every image.
+- The project's images are all the images in its folder and sub-folders. Split them with image_sets: 80 % training, 20 % held-back test by default, adapted to the tools and the data. Edge AI tools learn from the labelled training images (every class in both sets, enough training images per class); rules-based tools are tuned on the training images, and with a large set a smaller training subset that covers every class and variation is enough to develop on. The test set measures the finished job once. Label every image.
 - A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
 
 ## Know the hardware and the tools

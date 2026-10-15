@@ -21,9 +21,12 @@ namespace IsvsMcp
                 Title = "Training and test images",
                 ReadOnly = false,
                 Description =
-                    "Splits the customer's images into a TRAINING set (develop and tune the job on these only: 5-15 images that cover every class and " +
-                    "variation, e.g. each orientation x each colour plus odd cases) and a held-back TEST set (everything else, run once at the end to " +
-                    "measure accuracy and speed honestly). action 'create' makes the job's own folder <project>\\<Name>-Claude-<MMdd-HHmm> (if it has none " +
+                    "Splits ALL the customer's images (every image in the project folder and its sub-folders) into a TRAINING set and a held-back TEST " +
+                    "set. Default: 80 % training, 20 % test, spread evenly over the images. Adapt it to the tools and the data: Edge AI tools (Classify, " +
+                    "Segment, AnomalyDetect, Read) learn from the labelled training images - keep every class in both sets and give them enough training " +
+                    "images per class; rules-based tools (PatMax, histograms, calipers, blobs) are tuned on the training images - with a large set a smaller " +
+                    "training subset that covers every class and variation is enough to develop on. Either way the test set is run once at the end to " +
+                    "measure accuracy and speed honestly. action 'create' makes the job's own folder <project>\\<Name>-Claude-<MMdd-HHmm> (if it has none " +
                     "yet) and writes images.json there; the images themselves are never copied. Pick 'train' yourself after looking at a contact_sheet " +
                     "(file names or numbers), or give train_count for an even spread. 'move' moves images between the sets, 'show' lists them, " +
                     "'filmstrip' loads a set into Vision Suite's Record/Playback filmstrip. Then use images='train' / 'test' in vision_suite_run_images, " +
@@ -32,13 +35,13 @@ namespace IsvsMcp
                 InputSchema = S.Object(S.Props(
                     "action", S.Enum("What to do (default show).", "create", "show", "move", "label", "filmstrip"),
                     "name", S.Str("create: the application / job name for the new job folder, e.g. 'Cap-Orientation'."),
-                    "images", S.Str("create: folder with the customer's images (default: the test images chosen in Quick Start). filmstrip: 'train', 'test' or 'all'."),
+                    "images", S.Str("create: folder with the customer's images (default: the project's images, i.e. the project folder and its sub-folders). filmstrip: 'train', 'test' or 'all'."),
                     "train", S.StrArray("create / move: images for the training set - file names, paths, 1-based numbers from the contact sheet or ranges like '1-12'."),
                     "test", S.StrArray("move: images to move to the test set."),
                     "labels", S.FreeObject("create / move / label: the class of each image, e.g. {\"forward\": [\"1-12\", \"img_30.png\"], \"backward\": [...], \"none\": [...]} " +
                                            "(good/bad, forward/backward/none or the Edge AI class names; ok, ng, fwd, bwd and empty are stored as good, bad, forward, " +
                                            "backward and none; images by file name, path, contact-sheet number or range)."),
-                    "train_count", S.Int("create: pick this many training images spread evenly when 'train' is not given (default 20 %, 5-15).", 1, 200),
+                    "train_count", S.Int("create: pick this many training images spread evenly when 'train' is not given (default 80 % of the images; the rest are the test set).", 1, 200),
                     "note", S.Str("create: why these images were chosen (kept in images.json and the report).")))
                 ,
                 Handler = ImageSetsTool
@@ -79,10 +82,23 @@ namespace IsvsMcp
                 Name = "image_preview",
                 Title = "Image preview (panel)",
                 Meta = AppOnly(),
-                Description = "One image, downscaled, for the in-chat image walkthrough panel. Not for the model: use view_image.",
-                InputSchema = S.Object(S.Props("path", S.Str("Image path."), "max_size", S.Int("Longest side (default 1600).", 100, 4096)), "path"),
+                Description = "One image, downscaled, for the in-chat panels (image walkthrough, the dashboard's steps). Not for the model: use view_image.",
+                InputSchema = S.Object(S.Props("path", S.Str("Image path."), "step", S.Int("Or: the dashboard row whose picture to show again (what the step returned)."),
+                                               "max_size", S.Int("Longest side (default 1600).", 100, 4096))),
                 Handler = a =>
                 {
+                    if (a.Has("step"))
+                    {
+                        string label;
+                        var kept = Session.Image(Json.AsInt(a["step"], 0), out label);
+                        if (kept == null) return ToolResult.Error("That step's picture is no longer kept (only the newest " + Session.KeptImages + " are).");
+                        var k = new ToolResult();
+                        k.Content.Add(Json.Obj("type", "image", "data", kept.Value.Key, "mimeType", kept.Value.Value));
+                        k.Text(label ?? "Step picture");
+                        k.Structured = Json.Obj("name", label);
+                        return k;
+                    }
+                    if (string.IsNullOrEmpty(a.Str("path"))) throw new ToolException("path or step is required.");
                     string mime; int w, h; double scale; Size src;
                     var p = ResolveImage(a.Str("path"));
                     var bytes = ImageTools.Render(p, null, Json.AsInt(a["max_size"] ?? 1600, 1600), 1, false, new List<Overlay>(), "jpeg", out mime, out w, out h, out scale, out src);
@@ -112,14 +128,14 @@ namespace IsvsMcp
                 if (named != null) { list.AddRange(named); continue; }
                 if (s == "train" || s == "test" || s == "all") throw new ToolException("No image sets yet: create them with image_sets action='create'.");
                 var p = ResolveInProject(s);
-                if (Directory.Exists(p)) list.AddRange(Directory.GetFiles(p).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+                if (Directory.Exists(p)) list.AddRange(Setup.ImageFiles(p));
                 else list.Add(p);
             }
             if (list.Count == 0 && !specs.Any())
             {
                 var folder = Cfg.DefaultImages;
-                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) throw new ToolException("No images given and no test images chosen yet (Quick Start).");
-                list.AddRange(Directory.GetFiles(folder).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) throw new ToolException("No images given and the project has no images yet: ask the user where they are.");
+                list.AddRange(Setup.ImageFiles(folder));
             }
             return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
@@ -138,7 +154,7 @@ namespace IsvsMcp
                             throw new ToolException("Choose the project folder first (the Quick Start panel, or workspace_setup action='choose').");
                         var source = args.Has("images") ? ResolveInProject(args.Str("images")) : Cfg.DefaultImages;
                         if (string.IsNullOrEmpty(source) || !Directory.Exists(source)) throw new ToolException("images must be the folder with the customer's images.");
-                        var files = Directory.GetFiles(source).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                        var files = Setup.ImageFiles(source);
                         if (files.Count < 2) throw new ToolException("Need at least 2 images in " + Cfg.Display(source) + " to make a training and a test set.");
                         var folder = Cfg.JobFolder;
                         var name = args.Str("name");

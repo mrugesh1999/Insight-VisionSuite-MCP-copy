@@ -178,7 +178,7 @@ pre.text { margin: 0; padding: var(--s4); white-space: pre-wrap; overflow-wrap: 
     var sc = r && r.structuredContent;
     if (sc && sc.task && sc.task.running) {
       say("Vision Suite is working: " + (sc.task.step || "") + " (" + sc.task.seconds + " s). Please don't touch it.", "busy");
-      request("tools/call", { name: "wait_for_task", arguments: { task_id: sc.task.id, wait_seconds: 40 } }, 120000).then(handleResult,
+      request("tools/call", { name: "wait_for_task", arguments: { task_id: sc.task.id, wait_seconds: 10 } }, 120000).then(handleResult,
         function (e) { say("Lost track of the task: " + e.message, "err"); });
       return;
     }

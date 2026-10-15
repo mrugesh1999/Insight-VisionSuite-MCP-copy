@@ -181,11 +181,26 @@ namespace IsvsMcp
         /// a long task returns at once, so the calls queued behind it are not held up.</summary>
         public static System.Threading.WaitHandle Cancelled { get { var s = _current; return s == null ? null : s._cancel; } }
 
+        /// <summary>The panels' own small calls: answered on a second thread, so a panel stays live while a tool call waits
+        /// for Vision Suite (otherwise its polls queue behind that wait and time out, and the dashboard never moves).
+        /// Each only reads state or opens a file.</summary>
+        private static readonly HashSet<string> FastTools = new HashSet<string> { "session_status", "image_preview", "browse_folders", "open_path" };
+
+        /// <summary>True for a request the second thread answers: one of <see cref="FastTools"/>, or reading a panel.</summary>
+        public static bool IsFast(JsonObject req)
+        {
+            var method = req == null ? null : req.Str("method");
+            if (method == "resources/read" || method == "resources/list") return true;
+            if (method != "tools/call") return false;
+            var p = req.Obj("params");
+            return p != null && FastTools.Contains(p.Str("name") ?? "");
+        }
+
         /// <summary>
         /// Reads requests on this thread and handles them in order on one worker thread. A ping is answered here at once,
         /// even while a tool call waits for Vision Suite: a host that pings a busy server and gets no answer restarts it,
         /// which lost the running task (a run with a long wait_for_task). A notifications/cancelled for the call being
-        /// handled ends its wait.
+        /// handled ends its wait. The panels' small calls (<see cref="IsFast"/>) go to a second worker.
         /// </summary>
         public void Run()
         {
@@ -214,6 +229,18 @@ namespace IsvsMcp
             worker.IsBackground = true;
             worker.Name = "mcp-requests";
             worker.Start();
+            var fast = new System.Collections.Concurrent.BlockingCollection<JsonObject>();
+            var fastWorker = new System.Threading.Thread(() =>
+            {
+                foreach (var req in fast.GetConsumingEnumerable())
+                {
+                    var resp = Handle(req, true);
+                    if (resp != null) Send(resp);
+                }
+            });
+            fastWorker.IsBackground = true;
+            fastWorker.Name = "mcp-panel-requests";
+            fastWorker.Start();
             string line;
             while ((line = stdin.ReadLine()) != null)
             {
@@ -244,9 +271,11 @@ namespace IsvsMcp
                     }
                     continue;
                 }
+                if (one != null && IsFast(one)) { fast.Add(one); continue; }
                 queue.Add(msg);
             }
             queue.CompleteAdding();
+            fast.CompleteAdding();
             worker.Join(5000);
         }
 
@@ -255,7 +284,9 @@ namespace IsvsMcp
             lock (this) _out.WriteLine(Json.Write(payload));
         }
 
-        public JsonObject Handle(JsonObject req)
+        /// <summary>Handles one request. <paramref name="fast"/>: on the panels' thread, next to a running tool call, so it
+        /// leaves that call's progress token and the application plan alone.</summary>
+        public JsonObject Handle(JsonObject req, bool fast = false)
         {
             if (req == null) return Json.Obj("jsonrpc", "2.0", "id", null, "error", Json.Obj("code", -32600, "message", "Invalid request"));
             var method = req.Str("method");
@@ -270,7 +301,7 @@ namespace IsvsMcp
                     case "initialize": result = Initialize(req.Obj("params")); break;
                     case "ping": result = new JsonObject(); break;
                     case "tools/list": result = ListTools(); break;
-                    case "tools/call": result = CallTool(req.Obj("params")); break;
+                    case "tools/call": result = CallTool(req.Obj("params"), fast); break;
                     case "prompts/list": result = ListPrompts(); break;
                     case "prompts/get": result = GetPrompt(req.Obj("params")); break;
                     case "resources/list": result = ListResources(); break;
@@ -329,7 +360,7 @@ namespace IsvsMcp
             return Json.Obj("tools", list);
         }
 
-        private JsonObject CallTool(JsonObject p)
+        private JsonObject CallTool(JsonObject p, bool fast)
         {
             var name = p == null ? null : p.Str("name");
             var tool = Tools.FirstOrDefault(t => t.Name == name);
@@ -339,9 +370,12 @@ namespace IsvsMcp
             {
                 var args = (p.Obj("arguments")) ?? new JsonObject();
                 var meta = p.Obj("_meta");
-                _current = this;
-                _progressToken = meta == null ? null : meta["progressToken"];
-                _progress = 0;
+                if (!fast)
+                {
+                    _current = this;
+                    _progressToken = meta == null ? null : meta["progressToken"];
+                    _progress = 0;
+                }
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 // a row in the panel's live stream (panel polling and browsing are left out)
                 var item = Session.CurrentItem = Session.ToolStarted(name, args);
@@ -353,9 +387,9 @@ namespace IsvsMcp
                     Log.Write("Tool " + name + " failed: " + ex);
                     r = ToolResult.Error(name + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 }
-                finally { _progressToken = null; Session.CurrentItem = 0; CurrentArgs = null; }
+                finally { if (!fast) _progressToken = null; Session.CurrentItem = 0; CurrentArgs = null; }
                 // the application plan records what the tool did and adds its Plan: line; a plan problem never fails the tool
-                if (!r.PlanObserved)
+                if (!r.PlanObserved && !fast)
                 {
                     try { Plans.AfterTool(name, args, r); }
                     catch (Exception ex) { Log.Write("Plan update after " + name + " failed: " + ex.Message); }

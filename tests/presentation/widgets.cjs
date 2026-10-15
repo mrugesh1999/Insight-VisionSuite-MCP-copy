@@ -40,6 +40,8 @@ if(m.method==='tools/call'){
  } else if(n==='session_status')result={structuredContent:Object.assign({},window.state.session,{rev:window.state.session.rev+(window.latestPanel>1?1:0),latestPanel:window.latestPanel})};
  else if(n==='browse_folders')result={structuredContent:{path:a.path||'C:/Demo',display:a.path?'Accounts/Project':'Accounts',parent:'C:/',folders:a.path?[]:[{name:'Project',path:'C:/Demo/Project',jobs:0,images:4}],here:{jobs:0,images:4}}};
  else if(n==='job_report_view')result={structuredContent:{job:'demo',title:'Ring integrity inspection',report:'demo.pdf',pdf:'demo.pdf',folder:'demo',zip:'demo.zip',html:window.report}};
+ else if(n==='image_preview')result=a.step===1?{content:[{type:'image',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',mimeType:'image/png'},{type:'text',text:'step 1'}]}:{isError:true,content:[{type:'text',text:'No picture kept'}]};
+ else if(n==='open_path')result={content:[{type:'text',text:'Opened'}]};
  else if(n==='document_job')result={structuredContent:{task:{id:'report-task',running:true,step:'Rendering',seconds:1}}};
  else if(n==='wait_for_task')result={structuredContent:{job:'demo'}};
 }
@@ -88,19 +90,46 @@ const server = http.createServer((req, res) => {
     assert.equal(await f.locator('#primary').isVisible(), false);
     // Claude's steps stream in: a running row with the live label, then done with its note and the run result
     await page.evaluate(() => { const s = state.session; s.rev++; s.busy = true; s.items = [
-      { id: 1, at: '10:00:00', label: 'Looking at an image', detail: 'img_01.png', state: 'done', seconds: 0.4 },
+      { id: 1, at: '10:00:00', label: 'Looking at an image', detail: 'img_01.png', state: 'done', seconds: 0.4, image: true },
       { id: 2, at: '10:00:05', label: 'Building the job in Vision Suite', detail: 'Ring-Check', state: 'running', seconds: 3, step: 'Pasting cells' }] });
     await f.locator('.task[data-state="running"]').waitFor();
     await f.locator('#liveStep').filter({ hasText: 'Pasting cells' }).waitFor();
     assert.equal(await f.locator('#streamCount').innerText(), '1/2');
     assert.equal(await f.locator('#badge').innerText(), 'LIVE');
-    await page.evaluate(() => { const s = state.session; s.rev++; s.busy = false; Object.assign(s.items[1], { state: 'done', seconds: 21, note: 'Built Ring-Check.jobx (412 cells)' }); delete s.items[1].step;
-      s.lastRun = { set: 'train', images: 4, pass: 3, fail: 1, avgMs: 18.4, maxMs: 21.7, at: '10:01' } });
+    await page.evaluate(() => { const s = state.session; s.rev++; s.busy = false; Object.assign(s.items[1], { state: 'done', seconds: 21, note: 'Built Ring-Check.jobx (412 cells)' }); delete s.items[1].step; });
     await f.locator('.task[data-state="done"]').nth(1).waitFor();
     await f.locator('#live').waitFor({ state: 'hidden' });
     assert.equal(await f.locator('#streamCount').innerText(), '2/2');
-    assert.match(await f.locator('#result').innerText(), /3\s*OK[\s\S]*1\s*NG/);
     assert.match(await f.locator('.task').nth(1).innerText(), /412 cells/);
+    // no setup chips and no run card: the board is Claude's work
+    assert.equal(await f.locator('#dashMeta, #result').count(), 0);
+    // a step with a picture opens it below the stream; a step without one is not a button
+    assert.equal(await f.locator('.task.pic').count(), 1);
+    assert.equal(await f.locator('.task').nth(1).getAttribute('role'), null);
+    await f.locator('.task.pic').click();
+    await f.locator('#shot:visible').waitFor();
+    await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#shotImg')?.naturalWidth > 0);
+    assert.match(await f.locator('#shotTitle').innerText(), /Looking at an image: img_01\.png/);
+    assert.equal(await f.locator('.task.pic').getAttribute('aria-expanded'), 'true');
+    await f.locator('#shotClose').click(); await f.locator('#shot').waitFor({ state: 'hidden' });
+    await f.locator('.task.pic').focus(); await page.keyboard.press('Enter'); await f.locator('#shot:visible').waitFor();
+    await page.keyboard.press('Escape'); await f.locator('#shot').waitFor({ state: 'hidden' });
+    // once document_job wrote the package: its files, opened or shown in File Explorer
+    assert.equal(await f.locator('#deliver').isVisible(), false);
+    await page.evaluate(() => { const s = state.session; s.rev++; s.deliverables = { name: 'Ring-Check', job: 'C:/Demo/Project/Ring-Check.jobx', folder: 'C:/Demo/Project/Claude-Docs/Ring-Check',
+      jobFolder: 'C:/Demo/Project', pdf: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check.pdf', zip: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check-package.zip', zipKb: 2048, at: 'Oct 15, 10:37' } });
+    await f.locator('#deliver:visible').waitFor();
+    assert.equal(await f.locator('#dashEyebrow').innerText(), 'PACKAGE READY');
+    assert.match(await f.locator('#deliverFiles').innerText(), /Ring-Check\.pdf[\s\S]*Ring-Check-package\.zip · 2 MB[\s\S]*Ring-Check\.jobx/);
+    await f.locator('#deliverFiles button', { hasText: 'Open' }).first().click();
+    await f.locator('#status').filter({ hasText: 'Opened the report PDF' }).waitFor();
+    await f.locator('#deliverFiles li').nth(1).locator('button').click();
+    await f.locator('#status').filter({ hasText: 'Shown in File Explorer' }).waitFor();
+    await f.locator('#deliverFolder').click();
+    await page.waitForFunction(() => calls.filter(c => c.params && c.params.name === 'open_path').length === 3);
+    const opened = (await page.evaluate(() => calls)).filter(c => c.params && c.params.name === 'open_path').map(c => c.params.arguments);
+    assert.deepEqual(opened, [{ path: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check.pdf', reveal: false }, { path: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check-package.zip', reveal: true },
+                              { path: 'C:/Demo/Project/Claude-Docs/Ring-Check', reveal: false }]);
     // the application plan: one headline under the eyebrow, from session.plan (a failed evaluate, refine 1 of 5)
     assert.equal(await f.locator('#planLine').isVisible(), false, 'No plan, no headline');
     await page.evaluate(() => { const s = state.session; s.rev++; s.plan = { type: 'orientation', title: 'Orientation and polarity', variant: 'two_features', node: 'refine', index: 8, count: 11,
@@ -157,6 +186,6 @@ const server = http.createServer((req, res) => {
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, plan headline and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, step pictures, deliverables, plan headline and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

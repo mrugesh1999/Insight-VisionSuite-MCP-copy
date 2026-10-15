@@ -58,15 +58,18 @@ conversation and takes you through three steps, one button each:
 
 1. **Check PC**: In-Sight Vision Suite, the In-Sight 26.2 spreadsheet editor and emulator, what is running, and the
    Edge AI USB licence key.
-2. **Choose**: the camera model (the panel suggests models whose sensor matches your images; the IS2802 is included),
-   the project folder (browse right in the panel; recent projects are one click), a new or existing job and the test
-   images. Nothing from last time is picked for you.
+2. **Choose**: the project folder first (browse right in the panel; recent projects are one click), then the camera
+   model (models whose sensor matches the project's images are on top; the IS2802 is included) and a new or existing
+   job. Every image in the project folder and its sub-folders is used: Claude splits them 80 % training, 20 % test by
+   default. Nothing from last time is picked for you.
 3. **Prepare**: one click opens Vision Suite, starts (or switches) the emulator, connects the editor and loads an
    image. Leave Vision Suite untouched while it works.
 
 Then the panel turns into a **live dashboard** for the rest of the session: Claude's steps stream in as it works (a
-check draws itself when a step finishes; the running step shows what it is doing and for how long), next to the
-latest run's OK/NG counts and inspection times and your setup. **Start in chat** hands over.
+check draws itself when a step finishes; the running step shows what it is doing and for how long). Click a step that
+looked at a picture (an image, a contact sheet, a Vision Suite screenshot) to see that picture again. Once Claude has
+written the report, the finished job's files are listed beside the steps: open the report PDF, show the package .zip or
+the job in File Explorer, or open the package folder. **Start in chat** hands over.
 
 Claude waits for the panel instead of asking the same questions in the chat. **Use Quick Start for a fresh session or
 a new project only.** Within a project you don't go back through it: tell Claude what to change (*"switch to the

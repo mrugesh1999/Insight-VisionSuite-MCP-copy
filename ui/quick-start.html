@@ -201,7 +201,6 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .plan-line .bad { color: var(--fail); font-weight: 700; }
 .plan-line .good { color: var(--ok); font-weight: 700; }
 @media (max-width: 420px) { .plan-line { white-space: normal; } .plan-line span { white-space: nowrap; } }
-.meta { display: flex; flex-wrap: wrap; gap: 6px; }
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
 @media (max-width: 640px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
 .card { border: 1px solid var(--line); background: var(--raised); min-width: 0; }
@@ -266,19 +265,37 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .summary[aria-expanded="true"] .chev { transform: rotate(-135deg) translateY(-1px); }
 .stream .empty { margin: var(--s2) 0 var(--s3); color: var(--muted); font-size: 12.5px; max-width: 52ch; }
 
-/* side: latest run (black, like the report's evidence pages) and the setup facts */
+/* steps that returned a picture open it below the stream */
+.task.pic { cursor: pointer; }
+.task.pic .t-label::after { content: ""; display: inline-block; width: 13px; height: 11px; margin-left: 6px; vertical-align: -1px; background: currentColor; opacity: .6;
+  -webkit-mask: var(--pic-icon) no-repeat center / contain; mask: var(--pic-icon) no-repeat center / contain; }
+.task.pic:hover .t-label::after, .task.pic.selected .t-label::after { opacity: 1; }
+:root { --pic-icon: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'%3E%3Cpath fill-rule='evenodd' d='M0 0h13v11H0zM1.4 1.4v8.2h10.2V1.4z'/%3E%3Cpath d='M2.4 8.6l2.7-3.4 1.9 2.2 1.4-1.4 2.2 2.6z'/%3E%3Ccircle cx='9' cy='3.6' r='1.1'/%3E%3C/svg%3E"); }
+.task.pic:hover .t-label, .task.pic:focus-visible .t-label { text-decoration: underline; text-underline-offset: 2px; }
+.task.pic:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.task.pic.selected { opacity: 1; padding-left: 9px; padding-right: 4px; background: var(--hover); box-shadow: inset 3px 0 0 var(--yellow); }
+.shot { padding: var(--s3) var(--s4) var(--s4); border-top: 3px solid var(--yellow); margin: 0; }
+.shot-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s2); }
+.shot-title { min-width: 0; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.shot-nav { display: flex; gap: 2px; flex: none; }
+.btn.icon { min-height: 28px; min-width: 28px; padding: 0 6px; font-size: 18px; line-height: 1; }
+.shot-frame { position: relative; background: var(--black); min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.shot-frame img { display: block; max-width: 100%; max-height: 70vh; height: auto; }
+.shot-frame img[src=""], .shot-frame img:not([src]) { display: none; }
+.shot-msg { margin: 0; padding: var(--s4); color: #bfbfbf; font-size: 12px; }
+
+/* side: the finished job's files (black, like the report's evidence pages) and the setup facts */
 .side { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
-.result { background: var(--black); border-color: var(--black); color: #f2f2f2; padding: var(--s3) var(--s4) var(--s4); }
-.result .eyebrow { color: var(--yellow); display: flex; justify-content: space-between; gap: var(--s2); }
-.result .nums { display: flex; align-items: baseline; gap: var(--s4); margin-top: var(--s2); }
-.result .num { display: flex; align-items: baseline; gap: 6px; }
-.result .num b { font: 400 30px/1 var(--font-display); font-variant-numeric: tabular-nums; }
-.result .num span { font: 700 10.5px/1 var(--font-body); letter-spacing: .08em; text-transform: uppercase; color: #bfbfbf; }
-.result .num.ok b { color: #6cc777; }
-.result .num.ng b { color: #ff7a7a; }
-.result .num.ng.zero b { color: #8a8d91; }
-.result .line { margin-top: var(--s2); font: 12px/1.4 var(--font-mono); color: #bfbfbf; }
-.result .none { margin-top: var(--s2); color: #bfbfbf; font-size: 12px; }
+.deliver { background: var(--black); border-color: var(--black); color: #f2f2f2; padding: var(--s3) var(--s4) var(--s4); }
+.deliver .eyebrow { color: var(--yellow); display: flex; justify-content: space-between; gap: var(--s2); }
+.deliver .eyebrow .mono { color: #bfbfbf; letter-spacing: 0; text-transform: none; }
+.deliver-name { margin: var(--s1) 0 var(--s2); font: 400 18px/1.15 var(--font-display); overflow-wrap: anywhere; }
+.files { list-style: none; margin: 0 0 var(--s3); padding: 0; border-top: 1px solid #3a3a3a; }
+.files li { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 6px 0; border-bottom: 1px solid #3a3a3a; }
+.files .f-name { min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.files .f-name small { display: block; font: 11px/1.3 var(--font-mono); color: #a8a8a8; }
+.files .f-acts { display: flex; gap: 4px; flex: none; }
+.btn.on-dark.wide { width: 100%; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; border-top: 2px solid var(--ink); }
 .facts dt, .facts dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .facts dt { font: 700 10px/1.7 var(--font-body); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); padding-right: var(--s4); }
@@ -374,8 +391,8 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
             <div id="jobs" class="choices" role="radiogroup" aria-labelledby="jobLabel"></div>
           </div>
           <div class="field" id="imagesField" hidden>
-            <label class="eyebrow" for="images">4 · Test images</label>
-            <select id="images"></select>
+            <span class="eyebrow">4 · Images</span>
+            <div id="imagesLine" class="imagesline"></div>
             <div id="imagesInfo" class="hint" aria-live="polite"></div>
           </div>
         </div>
@@ -391,7 +408,6 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     <section class="page dash" id="p-dash" aria-labelledby="h-dash" hidden>
       <div class="dash-head">
         <div><span class="eyebrow" id="dashEyebrow">Workspace ready</span><p class="plan-line" id="planLine" hidden></p><h1 id="h-dash">Ready to build</h1><div class="rule"></div></div>
-        <div class="meta" id="dashMeta"></div>
       </div>
       <div class="dash-grid">
         <section class="card stream" aria-labelledby="h-stream">
@@ -402,10 +418,26 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
           <button class="summary" id="summary" type="button" aria-controls="viewport" aria-expanded="false" hidden><span id="summaryText"></span><span class="chev" aria-hidden="true"></span></button>
         </section>
         <div class="side">
-          <section class="card result" id="result" aria-label="Latest run"></section>
+          <section class="card deliver" id="deliver" aria-labelledby="h-deliver" hidden>
+            <div class="eyebrow"><span id="h-deliver">Deliverables</span><span class="mono" id="deliverAt"></span></div>
+            <p class="deliver-name" id="deliverName"></p>
+            <ul class="files" id="deliverFiles"></ul>
+            <button class="btn on-dark wide" id="deliverFolder" type="button">Open the package folder</button>
+          </section>
           <dl class="facts" id="facts"></dl>
         </div>
       </div>
+      <figure class="card shot" id="shot" hidden>
+        <figcaption class="shot-head">
+          <span class="shot-title" id="shotTitle"></span>
+          <span class="shot-nav">
+            <button class="btn ghost icon" id="shotPrev" type="button" aria-label="Previous step with a picture">&#8249;</button>
+            <button class="btn ghost icon" id="shotNext" type="button" aria-label="Next step with a picture">&#8250;</button>
+            <button class="btn ghost icon" id="shotClose" type="button" aria-label="Close the picture">&#215;</button>
+          </span>
+        </figcaption>
+        <div class="shot-frame" id="shotFrame"><p class="shot-msg" id="shotMsg" hidden></p></div>
+      </figure>
     </section>
 
     <div class="actions">
@@ -470,10 +502,11 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   }
 
   // ---- calling the connector ----
+  // a long step is collected in short waits: one wait holds the connector's queue, so Claude's own calls are not kept waiting
   function callTool(name, args) {
     return request("tools/call", { name: name, arguments: args || {} }, 15 * 60 * 1000).then(function (r) {
       var sc = r && r.structuredContent;
-      if (sc && sc.task && sc.task.running) return callTool("wait_for_task", { task_id: sc.task.id, wait_seconds: 40 });
+      if (sc && sc.task && sc.task.running) return callTool("wait_for_task", { task_id: sc.task.id, wait_seconds: 10 });
       return r;
     });
   }
@@ -650,15 +683,15 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     $("imagesField").hidden = !hasProject;
     if (hasProject) renderJobs(d, c);
     if (hasProject) {
-      var is = $("images"); is.innerHTML = "";
-      var folders = d.imageFolders || [];
-      // an empty project is fine: Claude asks for the images in the chat when it needs them
-      is.hidden = !folders.length;
-      folders.forEach(function (f) { var o = document.createElement("option"); o.value = f.path; o.textContent = f.label + "   " + f.count + " images"; is.appendChild(o); });
-      if (c.imageFolder) is.value = c.imageFolder;
-      is.disabled = S.busy || folders.length < 2;
-      $("imagesInfo").textContent = !folders.length ? "No images in this folder yet. Continue anyway: Claude asks where the images are, or add them to the folder later."
-        : d.imageSets ? d.imageSets.train + " training and " + d.imageSets.test + " test images set aside by Claude" : "Claude picks a training set from these and keeps the rest for testing.";
+      // every image in the project folder is used (sub-folders too); Claude splits them, 80 % training / 20 % test by default
+      var nAll = img ? img.count : 0, nFolders = (d.imageFolders || []).length;
+      var whole = img && samePath(img.folder, c.projectFolder);
+      $("imagesLine").textContent = !nAll ? "No images in this folder yet" :
+        "All " + nAll + " image" + (nAll === 1 ? "" : "s") + (img.width ? ", " + img.width + " x " + img.height : "") +
+        (whole ? (nFolders > 1 ? ", from " + nFolders + " sub-folders" : "") : " in " + (img.folder || "").split(/[\\\/]/).pop());
+      $("imagesInfo").textContent = !nAll ? "Continue anyway: Claude asks in the chat where the images are, or add them to the folder later." :
+        d.imageSets ? "Split by Claude: " + d.imageSets.train + " training, " + d.imageSets.test + " held-back test." :
+        "Claude splits them 80 % training / 20 % test by default, and adjusts to the job and the number of images (Edge AI needs enough labelled images per class; rules-based tools are tuned on a representative subset).";
     }
     // the browser opens at the chosen project itself (marked as selected), never jumps to another folder on its own
     if (!S.browse) browse(hasProject ? c.projectFolder : null);
@@ -698,27 +731,20 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     var jc = check("job");
     rows.push(rowEl(c.newJob ? "ok" : jc && jc.state === "ok" ? "ok" : busy, "Job", c.newJob ? "New job, built by Claude in its own folder" : (jc ? jc.detail : ""), ""));
     var ic = check("images");
-    rows.push(rowEl(ic && ic.state === "warn" ? "warn" : "todo", "Test image", ic ? (ic.state === "warn" ? ic.fix : "The first image loads into Vision Suite") : "No test images chosen", "", ic && ic.state === "warn" ? "warnfix" : null));
+    rows.push(rowEl(ic && ic.state === "warn" ? "warn" : "todo", "First image", ic ? (ic.state === "warn" ? ic.fix : "The first image loads into Vision Suite") : "No images yet: Claude asks for them", "", ic && ic.state === "warn" ? "warnfix" : null));
     var dlg = check("dialogs");
     if (dlg && dlg.state !== "ok") rows.push(rowEl("warn", "Vision Suite message", "Answer or close it in Vision Suite: " + dlg.detail, "", "warnfix"));
     fill("prepRows", rows);
     $("prepScan").hidden = !S.busy;
   }
 
-  // ---- dashboard: the setup at a glance and Claude's steps as they stream in ----
+  // ---- dashboard: Claude's steps as they stream in, the finished job's files and the setup at a glance ----
   function renderDash() {
-    var d = S.data || {}, c = choices(), se = S.session || {}, run = d.running || {}, sp = run.spreadsheet || {};
+    var c = choices(), se = S.session || {};
     var name = (c.projectLabel || c.projectFolder || "").split(/[\\\/]/).filter(Boolean).pop();
     $("h-dash").textContent = name || "Ready to build";
-    $("dashEyebrow").textContent = working() ? "Claude is working" : started() ? "Workspace" : "Workspace ready";
-    var ver = (c.emulatorVersion || "26.2.0").split(".").slice(0, 2).join(".");
-    var meta = $("dashMeta"); meta.innerHTML = "";
-    [["dark", c.emulatorModel], ["", "In-Sight " + ver],
-     [sp.connected ? "ok" : "warn", sp.connected ? "Connected" + (sp.runMode ? ", " + sp.runMode : "") : run.visionSuite === "running" ? "Vision Suite open" : "Vision Suite closed"],
-     ["", (d.edgeAiKey || {}).present ? "Edge AI key" : ""]].forEach(function (x) {
-      if (!x[1]) return; var ch = document.createElement("span"); ch.className = "chip " + x[0]; ch.textContent = x[1]; meta.appendChild(ch);
-    });
-    renderPlan(); renderStream(); renderResult(); renderFacts();
+    $("dashEyebrow").textContent = working() ? "Claude is working" : se.deliverables ? "Package ready" : started() ? "Workspace" : "Workspace ready";
+    renderPlan(); renderStream(); renderDeliver(); renderFacts(); renderShot();
   }
 
   // the application plan in one line: "Plan · Orientation · 8/11 · evaluate failed · refine 1/5"
@@ -761,9 +787,15 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   }
   function clock(s) { s = Math.max(0, s | 0); var r = s % 60; return Math.floor(s / 60) + ":" + (r < 10 ? "0" : "") + r; }
   function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
-  function makeRow() {
-    var li = document.createElement("li"); li.className = "task";
+  function makeRow(id) {
+    var li = document.createElement("li"); li.className = "task"; li.dataset.id = id;
     li.innerHTML = '<span class="box">' + BOX + '</span><span class="t-main"><span class="t-label"></span><span class="t-detail"></span><span class="t-note"></span></span><span class="t-time"></span>';
+    // a step that returned a picture (an image, a contact sheet, a Vision Suite screenshot) opens it again
+    li.addEventListener("click", function () { if (li.classList.contains("pic")) toggleShot(id); });
+    li.addEventListener("keydown", function (e) {
+      if (!li.classList.contains("pic") || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault(); toggleShot(id);
+    });
     return li;
   }
   function updateRow(li, it) {
@@ -777,14 +809,21 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     setText(main[0], it.label || ""); setText(main[1], it.detail || ""); setText(main[2], it.note || "");
     main[1].hidden = !it.detail; main[2].hidden = !it.note;
     if (it.state !== "running") setText(li.children[2], it.state === "info" ? (it.at || "").slice(0, 5) : dur(it.seconds));
-    li.title = it.at || "";
+    var pic = !!it.image;
+    if (li.classList.contains("pic") !== pic) {
+      li.classList.toggle("pic", pic);
+      if (pic) { li.tabIndex = 0; li.setAttribute("role", "button"); } else { li.removeAttribute("tabindex"); li.removeAttribute("role"); }
+    }
+    li.classList.toggle("selected", pic && shot.id === it.id);
+    if (pic) li.setAttribute("aria-expanded", shot.id === it.id ? "true" : "false");
+    li.title = pic ? (shot.id === it.id ? "Hide the picture" : "Show the picture from this step") + (it.at ? " (" + it.at + ")" : "") : it.at || "";
   }
   function renderStream() {
     var se = S.session || {}, items = se.items || [], ol = $("tasks"), seen = {};
     items.forEach(function (it) {
       seen[it.id] = true;
       var li = rows[it.id];
-      if (!li) { li = makeRow(); rows[it.id] = li; ol.appendChild(li); if (primed) li.classList.add("enter"); }
+      if (!li) { li = makeRow(it.id); rows[it.id] = li; ol.appendChild(li); if (primed) li.classList.add("enter"); }
       updateRow(li, it);
     });
     Object.keys(rows).forEach(function (id) { if (!seen[id]) { ol.removeChild(rows[id]); delete rows[id]; } });
@@ -835,27 +874,111 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   if (window.ResizeObserver) new ResizeObserver(function () { var v = $("viewport"); if (stick && working()) v.scrollTop = v.scrollHeight; fades(); }).observe($("tasks"));
   $("summary").addEventListener("click", function () { expanded = !expanded; renderStream(); if (expanded) $("viewport").scrollTop = $("viewport").scrollHeight; sizeChanged(); });
 
-  function renderResult() {
-    var lr = (S.session || {}).lastRun, el = $("result");
-    el.innerHTML = "";
-    var eb = document.createElement("div"); eb.className = "eyebrow";
-    var t = document.createElement("span"); t.textContent = "Latest run" + (lr && lr.set ? " \u00b7 " + lr.set : ""); eb.appendChild(t);
-    if (lr && lr.at) { var at = document.createElement("span"); at.className = "mono"; at.textContent = lr.at; eb.appendChild(at); }
-    el.appendChild(eb);
-    if (!lr) { var none = document.createElement("div"); none.className = "none"; none.textContent = "No test run yet. Runs on the training and held-back test images show here."; el.appendChild(none); return; }
-    var nums = document.createElement("div"); nums.className = "nums";
-    [["ok", lr.pass, "OK"], ["ng" + (lr.fail ? "" : " zero"), lr.fail, "NG"]].forEach(function (x) {
-      var d = document.createElement("div"); d.className = "num " + x[0];
-      var b = document.createElement("b"); b.textContent = x[1] == null ? "-" : x[1]; var s2 = document.createElement("span"); s2.textContent = x[2];
-      d.appendChild(b); d.appendChild(s2); nums.appendChild(d);
-    });
-    el.appendChild(nums);
-    var line = document.createElement("div"); line.className = "line";
-    line.textContent = lr.images + " image" + (lr.images === 1 ? "" : "s") + (lr.avgMs != null ? " \u00b7 avg\u00a0" + lr.avgMs + "\u00a0ms" : "") + (lr.maxMs != null ? " \u00b7 max\u00a0" + lr.maxMs + "\u00a0ms" : "");
-    el.appendChild(line);
+  // ---- the finished job's files: open them, or show them in File Explorer to copy or e-mail ----
+  function openPath(path, reveal, label) {
+    if (!hostOk) { status("This is a preview. In the Claude desktop app this opens " + label + ".", false); return; }
+    status("Opening " + label, false, true);
+    callTool("open_path", { path: path, reveal: !!reveal }).then(function (r) {
+      if (r && r.isError) status(errorText(r), true); else status(reveal ? "Shown in File Explorer: " + label : "Opened " + label, false);
+      renderActions();
+    }, function (e) { status("Could not reach the connector: " + e.message, true); });
   }
+  function kb(n) { return n == null ? "" : n >= 1024 ? (Math.round(n / 102.4) / 10) + " MB" : n + " KB"; }
+  function fileName(p) { return String(p || "").split(/[\\\/]/).pop(); }
+  var deliverKey = "";
+  function renderDeliver() {
+    var dv = (S.session || {}).deliverables, el = $("deliver");
+    el.hidden = !dv;
+    if (!dv) { deliverKey = ""; return; }
+    var key = JSON.stringify(dv);
+    if (key === deliverKey) return;
+    deliverKey = key;
+    setText($("deliverName"), dv.name || "Job package");
+    setText($("deliverAt"), dv.at || "");
+    var ul = $("deliverFiles"); ul.innerHTML = "";
+    // [path, what, kind, Open button?, size]
+    [[dv.pdf, "Report", "PDF", true], [!dv.pdf && dv.html, "Report", "HTML", true],
+     [dv.zip, "Package", ".zip", false, dv.zipKb], [dv.job, "Job", ".jobx", false]].forEach(function (f) {
+      if (!f[0]) return;
+      var li = document.createElement("li");
+      var n = document.createElement("span"); n.className = "f-name"; n.textContent = f[1];
+      var sm = document.createElement("small"); sm.textContent = fileName(f[0]) + (f[4] != null ? " · " + kb(f[4]) : ""); sm.title = f[0]; n.appendChild(sm);
+      var acts = document.createElement("span"); acts.className = "f-acts";
+      var label = f[1].toLowerCase() + " " + f[2];
+      if (f[3]) {
+        var o = document.createElement("button"); o.type = "button"; o.className = "btn on-dark"; o.textContent = "Open";
+        o.setAttribute("aria-label", "Open the " + label); o.onclick = function () { openPath(f[0], false, "the " + label); }; acts.appendChild(o);
+      }
+      var s = document.createElement("button"); s.type = "button"; s.className = "btn on-dark"; s.textContent = "Show in folder";
+      s.setAttribute("aria-label", "Show the " + label + " in File Explorer"); s.onclick = function () { openPath(f[0], true, "the " + label); }; acts.appendChild(s);
+      li.appendChild(n); li.appendChild(acts); ul.appendChild(li);
+    });
+    $("deliverFolder").onclick = function () { openPath(dv.folder || dv.jobFolder, false, "the package folder"); };
+  }
+
+  // ---- the picture a step returned, shown again below the stream ----
+  var shot = { id: null, cache: {}, seq: 0 };
+  function picIds() { return ((S.session || {}).items || []).filter(function (i) { return i.image; }).map(function (i) { return i.id; }); }
+  function toggleShot(id) { showShot(shot.id === id ? null : id); }
+  function showShot(id) {
+    shot.id = id;
+    renderStream(); renderShot();
+    if (id != null) {
+      var fig = $("shot");
+      if (fig.scrollIntoView) fig.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    sizeChanged();
+  }
+  function renderShot() {
+    var fig = $("shot"), id = shot.id, ids = picIds();
+    if (id != null && ids.indexOf(id) < 0) id = shot.id = null;     // the row scrolled out of the session
+    fig.hidden = id == null;
+    if (id == null) return;
+    var it = ((S.session || {}).items || []).filter(function (i) { return i.id === id; })[0] || {};
+    setText($("shotTitle"), (it.label || "Step") + (it.detail ? ": " + it.detail : "") + (it.at ? "  \u00b7  " + it.at.slice(0, 5) : ""));
+    var k = ids.indexOf(id);
+    $("shotPrev").disabled = k <= 0; $("shotNext").disabled = k < 0 || k >= ids.length - 1;
+    var frame = $("shotFrame"), msg = $("shotMsg");
+    if (frame.dataset.id === String(id)) return;
+    frame.dataset.id = String(id);
+    // the img exists only while it has a picture (an empty one would count as a broken image)
+    var old = $("shotImg"); if (old) frame.removeChild(old);
+    function put(src) {
+      var img = document.createElement("img"); img.id = "shotImg"; img.alt = (it.label || "Step") + (it.detail ? ": " + it.detail : "");
+      img.onload = sizeChanged; img.src = src; frame.insertBefore(img, msg); msg.hidden = true;
+    }
+    var cached = shot.cache[id];
+    if (cached) { put(cached); return; }
+    msg.hidden = false; msg.textContent = "Loading the picture\u2026";
+    var seq = ++shot.seq;
+    loadShot(id).then(function (src) {
+      if (seq !== shot.seq) return;
+      shot.cache[id] = src; put(src);
+    }, function (e) {
+      if (seq !== shot.seq) return;
+      frame.dataset.id = ""; msg.hidden = false; msg.textContent = e.message;
+    });
+  }
+  function loadShot(id) {
+    if (!hostOk) return Promise.resolve(DEMO_SHOT);
+    return request("tools/call", { name: "image_preview", arguments: { step: id } }, 20000).then(function (r) {
+      var im = ((r && r.content) || []).filter(function (c) { return c.type === "image"; })[0];
+      if (!im) throw new Error(r && r.isError ? errorText(r) : "This step has no picture.");
+      return "data:" + (im.mimeType || "image/jpeg") + ";base64," + im.data;
+    });
+  }
+  $("shotClose").addEventListener("click", function () { var id = shot.id; showShot(null); if (rows[id]) rows[id].focus(); });
+  $("shotPrev").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shot.id); if (k > 0) showShot(ids[k - 1]); });
+  $("shotNext").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shot.id); if (k >= 0 && k < ids.length - 1) showShot(ids[k + 1]); });
+  // Escape closes the picture from its row or the picture; the arrows step through the pictures from the picture
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && shot.id != null) { e.preventDefault(); $("shotClose").click(); } });
+  $("shot").addEventListener("keydown", function (e) {
+    if (e.key === "ArrowLeft") $("shotPrev").click();
+    else if (e.key === "ArrowRight") $("shotNext").click();
+  });
+
   function renderFacts() {
-    var d = S.data || {}, c = choices(), run = d.running || {}, sp = run.spreadsheet || {};
+    var d = S.data || {}, c = choices();
     var dl = $("facts"); dl.innerHTML = "";
     function item(k, v, sub) {
       var dt = document.createElement("dt"); dt.textContent = k;
@@ -867,8 +990,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     item("Project", c.projectLabel || c.projectFolder);
     item("Job", c.newJob ? "New job" : c.jobFile ? c.jobFile.split("\\").pop() : null, c.jobFolder ? c.jobFolder.split("\\").pop() : c.newJob ? "Gets its own folder on the first build" : null);
     var img = d.images;
-    item("Images", img ? img.count + " images" : null, d.imageSets ? d.imageSets.train + " training, " + d.imageSets.test + " held back" : img && img.width ? img.width + " x " + img.height : null);
-    item("Vision Suite", sp.connected ? (sp.job || "Connected") : run.visionSuite === "running" ? "Open" : "Not running", sp.runMode || null);
+    item("Images", img ? img.count + " images" : null, d.imageSets ? d.imageSets.train + " training, " + d.imageSets.test + " test" : img && img.width ? img.width + " x " + img.height : null);
   }
 
   function renderSteps() {
@@ -940,7 +1062,6 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     });
   }
   $("model").addEventListener("change", function () { if (this.value) chooseModel(this.value); });
-  $("images").addEventListener("change", function () { if (this.value) setup({ action: "choose", image_folder: this.value }, "Saving the image folder"); });
   $("back").addEventListener("click", function () { var i = PAGES.indexOf(S.page); if (i > 0) go(PAGES[i - 1]); });
   $("setupBtn").addEventListener("click", function () { go("choose"); });
   $("primary").addEventListener("click", function () {
@@ -969,7 +1090,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     var text = "Quick Start is done: camera " + (c.emulatorModel || "?") + " (In-Sight " + (c.emulatorVersion || "26.2.0") + " emulator)" +
       (c.projectFolder ? ", project folder " + c.projectFolder : "") +
       (c.newJob ? ", a new job built from scratch in its own folder" : c.jobFile ? ", job " + c.jobFile : "") +
-      (c.imageFolder ? ", test images " + c.imageFolder + (img ? " (" + img.count + " images, " + img.width + " x " + img.height + ")" : "") : "") +
+      (c.imageFolder ? ", images: all " + (img ? img.count + " (" + img.width + " x " + img.height + ")" : "") + " in " + c.imageFolder + " (80/20 training/test by default)" : ", no images yet (ask the user where they are)") +
       ". Vision Suite is " + (ready() ? "connected and Offline" : "not fully ready") + "." + (se.planLine ? " Let's continue the job." : " Let's build the job.") + standing();
     if (!hostOk) { status("This is a preview. In the Claude desktop app this sends the setup to the chat.", false); return; }
     setup({ action: "start" }, "Starting").then(function () {
@@ -990,7 +1111,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     var t = (S.page === "dash" ? "Quick Start is done; the panel is now a live dashboard of your steps. Changes within this project: use workspace_setup from the user's words, never quick_start again. A new project: recommend Quick Start or a fresh session. Setup: camera "
                                : "Quick Start panel (the user is setting up here; do not ask for these in the chat): camera ") + (c.emulatorModel || "not chosen yet") +
       ", project folder " + (c.projectFolder || "not chosen yet") + ", job " + (c.newJob ? "new (own folder)" : c.jobFile || "-") +
-      ", test images " + (c.imageFolder || "-") + ", workspace " + (ready() ? "ready" : "not ready yet") + "." + (S.page === "dash" ? standing() : "");
+      ", images " + (c.imageFolder ? "all in " + c.imageFolder : "none yet") + ", workspace " + (ready() ? "ready" : "not ready yet") + "." + (S.page === "dash" ? standing() : "");
     if (t === lastContext) return;
     lastContext = t;
     request("ui/update-model-context", { content: [{ type: "text", text: t }] }, 5000).then(function () {}, function () {});
@@ -1095,20 +1216,19 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     running: { visionSuite: "running", emulator: { model: "IS3905M", version: "26.2.0", sensor: "2448x2048", matches: true }, spreadsheet: { connected: true, job: "[Unsaved Job]@DEMO-PC", runMode: "Offline" } },
     edgeAiKey: { present: true, detail: "CodeMeter USB key" },
     choices: { emulatorModel: "IS3905M", emulatorVersion: "26.2.0", projectFolder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check", projectLabel: "Accounts/Demo-Ring-Check",
-               newJob: true, imageFolder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\images" },
+               newJob: true, imageFolder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check" },
     suggested: { recentProjects: [{ path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check", label: "Demo-Ring-Check" }], recentModels: ["IS3905M", "IS3812M"], matchingModels: ["IS3905M", "IS8905M"] },
     jobs: [{ path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\Demo-Ring-Check.jobx", label: "Demo-Ring-Check.jobx" }],
     imageFolders: [{ path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\images", label: "images", count: 4 }],
-    images: { count: 4, width: 2448, height: 2048 },
+    images: { count: 4, width: 2448, height: 2048, folder: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check" },
     imageSets: { train: 2, test: 2 },
     models: ["IS2802M", "IS3801M", "IS3805M", "IS3812M", "IS3905M", "IS3916M", "IS6900X-2", "IS8905M", "ISL38-50"],
     modelInfo: { IS3905M: { width: 2448, height: 2048, mp: 5, family: "In-Sight 3900" }, IS8905M: { width: 2448, height: 2048, mp: 5 }, IS3812M: { width: 4096, height: 3000, mp: 12.3 } },
     checks: [{ id: "job", state: "ok", detail: "New job" }, { id: "images", state: "ok" }, { id: "dialogs", state: "ok" }],
     session: { rev: 9, latestPanel: 1, started: true, busy: true, elapsed: 312,
       activity: { label: "Running the job on test images", step: "Image 2 of 2: demo_04_gap", seconds: 6 },
-      lastRun: { set: "train", images: 2, pass: 1, fail: 1, avgMs: 18.4, maxMs: 21.7, at: "10:34" },
-      items: [{ id: 1, at: "10:30:12", label: "Contact sheet of the images", detail: "all", state: "done", seconds: 1.4 },
-              { id: 2, at: "10:30:20", label: "Measuring rings", detail: "demo_01_ok.png", state: "done", seconds: 0.6 },
+      items: [{ id: 1, at: "10:30:12", label: "Contact sheet of the images", detail: "all", state: "done", seconds: 1.4, image: true },
+              { id: 2, at: "10:30:20", label: "Looking at an image", detail: "demo_01_ok.png", state: "done", seconds: 0.6, image: true },
               { id: 3, at: "10:30:31", label: "Training and test sets", detail: "create", note: "Image sets: 2 training, 2 test", state: "done", seconds: 0.1 },
               { id: 4, at: "10:31:02", label: "Searching the reference library", detail: "ring gap inspection", state: "done", seconds: 0.2 },
               { id: 5, at: "10:31:40", label: "Checking the design", detail: "Ring-Check", state: "done", seconds: 0.4 },
@@ -1117,9 +1237,17 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
               { id: 8, at: "10:35:12", label: "Running the job on images", detail: "test", state: "running", seconds: 6, step: "Image 2 of 2: demo_04_gap" }] } } };
   // #live plays a short stream so the motion can be judged in a browser
   var DEMO_NEXT = [
-    { label: "Running the job on images", detail: "test", note: "Ran 2 test image(s): 2 PASS, 0 FAIL, avg 17 ms", seconds: 8.9, run: { set: "test", images: 2, pass: 2, fail: 0, avgMs: 17.1, maxMs: 19.8, at: "10:35" } },
-    { label: "Looking at Vision Suite", detail: "demo_04_gap.png", seconds: 1.2 },
-    { label: "Writing the job report", detail: "Ring-Check", note: "Report (PDF) and package written next to the job", seconds: 4.2 }];
+    { label: "Running the job on images", detail: "test", note: "Ran 2 test image(s): 2 PASS, 0 FAIL, avg 17 ms", seconds: 8.9 },
+    { label: "Looking at Vision Suite", detail: "demo_04_gap.png", seconds: 1.2, image: true },
+    { label: "Writing the job report", detail: "Ring-Check", note: "Report (PDF) and package written next to the job", seconds: 4.2, done: true }];
+  var DEMO_DIR = "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check\\Ring-Check-Claude-1015-0930";
+  var DEMO_DELIVER = { name: "Ring-Check", job: DEMO_DIR + "\\Ring-Check.jobx", folder: DEMO_DIR + "\\Claude-Docs\\Ring-Check", jobFolder: DEMO_DIR,
+    pdf: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check.pdf", html: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check.html",
+    zip: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check-package.zip", zipKb: 3480, at: "Oct 15, 10:37" };
+  // the preview's stand-in for a step's picture: a ring on a dark part, as the camera sees it
+  var DEMO_SHOT = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><rect width="640" height="512" fill="#1b1b1b"/>' +
+    '<circle cx="320" cy="256" r="170" fill="#3a3a3a"/><circle cx="320" cy="256" r="120" fill="none" stroke="#d8d8d8" stroke-width="26"/><circle cx="320" cy="256" r="62" fill="#111"/>' +
+    '<circle cx="320" cy="256" r="120" fill="none" stroke="#00e000" stroke-width="2" stroke-dasharray="6 5"/><text x="18" y="34" fill="#00e000" font-family="Arial" font-size="22" font-weight="700">PASS</text></svg>');
   function demoStream() {
     var se = SAMPLE.structuredContent.session, k = 0;
     var timer = setInterval(function () {
@@ -1127,7 +1255,8 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       if (last.state === "running") {
         var cur = DEMO_NEXT[k - 1] || DEMO_NEXT[0];
         last.state = "done"; last.seconds = cur.seconds; last.note = cur.note; delete last.step;
-        if (cur.run) se.lastRun = cur.run;
+        if (cur.image) last.image = true;
+        if (cur.done) se.deliverables = DEMO_DELIVER;
         if (k === 0) k = 1;
       }
       next = DEMO_NEXT[k];
@@ -1145,6 +1274,12 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   function demo() {
     $("demo").hidden = /screenshot/.test(location.hash);
     var page = (/(check|choose|prepare)/.exec(location.hash) || [])[1] || "dash";
+    // #done: the finished job, with its files
+    var se = SAMPLE.structuredContent.session;
+    if (/done/.test(location.hash)) {
+      se.items.forEach(function (i) { if (i.state === "running") { i.state = "done"; i.seconds = 8.9; delete i.step; } });
+      se.busy = false; se.activity = null; se.deliverables = DEMO_DELIVER;
+    }
     onResult(SAMPLE, false);
     S.page = page; render();
     if (/live/.test(location.hash)) demoStream();

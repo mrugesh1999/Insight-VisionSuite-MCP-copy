@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.4 – 2026-10-15
+
+- **The Quick Start dashboard stays live while Claude works.** The connector answered every request in order on one
+  thread, so while a tool call waited for Vision Suite (up to 45 s) the panel's status polls queued behind it, timed out
+  after 20 s and the dashboard never moved; a panel that opened during such a wait could not even load. The panels'
+  own small calls (status, step pictures, browsing folders, opening a file, loading a panel) now have a thread of their
+  own and are answered at once. The panels also collect a long step in 10 s waits instead of 40 s, so they no longer
+  hold up Claude's next call.
+- **The dashboard is Claude's work.** The setup chips (camera, In-Sight version, connection, Edge AI key) and the
+  "Latest run" card are gone. A step that looked at a picture (an image, a contact sheet, a Vision Suite screenshot) can
+  be clicked to show that picture again below the stream, with previous/next and close (Escape). The connector keeps
+  the pictures of the newest 12 such steps in memory only; nothing is written to disk.
+- **Deliverables.** Once `document_job` has written the report and package, the dashboard lists them: open the report
+  PDF, show the package .zip or the job .jobx in File Explorer (to copy or e-mail it), or open the package folder.
+- **All the project's images are used, 80 % training / 20 % test by default.** The image set is every image in the
+  project folder and its sub-folders (the connector's own `Claude-*` folders left out) instead of one chosen image
+  folder; the panel shows "All N images" instead of an image-folder list. The default split is now 80/20 (was 20 %
+  training, 5 to 15 images). Claude may choose another split when the application needs it: Edge AI tools train on many
+  labelled images of every class, rules-based tools need a few representative ones; the test set is still run once, at
+  the end.
+- **The image walkthrough header is right from the start and stays right.** It names the tool's kind (image, contact
+  sheet or Vision Suite) before the result is in, and a streaming update that arrives late can no longer replace the
+  finished title with a half-written one or restart the typing cursor.
+
 ## 1.2.3 – 2026-10-15
 
 - **Quick Start: choosing a project folder no longer fails and falls back to the last project.** Choosing a folder whose

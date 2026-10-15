@@ -169,6 +169,31 @@ namespace IsvsMcp
             public int Width, Height;
         }
 
+        /// <summary>
+        /// Every image in a folder and its sub-folders (a few levels deep, the connector's own Claude-* folders skipped),
+        /// in path order: a project's images are all the images in its folder, wherever the customer sorted them
+        /// (good/bad, per day, per camera).
+        /// </summary>
+        public static List<string> ImageFiles(string folder)
+        {
+            var list = new List<string>();
+            int seen = 0;
+            Action<string, int> walk = null;
+            walk = (dir, depth) =>
+            {
+                string[] files;
+                try { files = Directory.GetFiles(dir); } catch (Exception) { return; }
+                foreach (var f in files) { if (++seen > 30000) return; if (ImageTools.IsImage(f)) list.Add(f); }
+                if (depth >= 4) return;
+                string[] subs;
+                try { subs = Directory.GetDirectories(dir); } catch (Exception) { return; }
+                foreach (var d in subs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                    if (!SkipFolders.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)) walk(d, depth + 1);
+            };
+            if (Directory.Exists(folder)) walk(folder, 0);
+            return list.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         public static ImageSet Images(string path)
         {
             var s = new ImageSet();
@@ -176,8 +201,7 @@ namespace IsvsMcp
             else if (Directory.Exists(path))
             {
                 s.Folder = path;
-                try { s.Files = Directory.GetFiles(path).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); }
-                catch (Exception) { }
+                s.Files = ImageFiles(path);
             }
             if (s.Files.Count > 0)
             {

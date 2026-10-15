@@ -195,11 +195,12 @@ namespace IsvsMcp
             return list;
         }
 
-        /// <summary>A sensible training-set size: 20 % of the images, at least 5 and at most 15 (fewer if there are few).</summary>
+        /// <summary>The default split: 80 % of the images for training, 20 % held back for the test (at least one image
+        /// in each set). Claude adapts it to the tools and the data (see image_sets).</summary>
         public static int DefaultTrainCount(int total)
         {
-            if (total <= 6) return Math.Max(1, total / 2);
-            return Math.Max(5, Math.Min(15, (int)Math.Round(total * 0.2)));
+            if (total <= 1) return total;
+            return Math.Max(1, Math.Min(total - 1, (int)Math.Round(total * 0.8)));
         }
 
         // ------------------------------------------------------------------ filmstrip playback folders

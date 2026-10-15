@@ -232,6 +232,8 @@ namespace IsvsMcp
             // clean up first, so the final package (its .zip) holds only the screenshots of the recorded runs
             var removed = args.Bool("clean_up") ? JobPackage.CleanUp(job, p => Cfg.Display(p)) : null;
             var pkg = JobPackage.Build(this, job, null, null, null);
+            Session.LastPackage = job;
+            Session.Touch();
             var r = new ToolResult().Text("Job package for " + Cfg.Display(job) + " is ready.");
             JobPackage.Describe(this, pkg, r, true);
             // for the application plan: the report has the application pages when the design holds an application block

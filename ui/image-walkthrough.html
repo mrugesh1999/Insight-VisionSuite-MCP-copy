@@ -178,6 +178,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     var modes = host.availableDisplayModes || [];
     $("expand").hidden = !(hostOk && modes.indexOf("fullscreen") >= 0);
     $("expand").textContent = host.displayMode === "fullscreen" ? "Back to chat" : "Expand";
+    showDefaults();
     sizeChanged();
   }
   var lastSize = "";
@@ -189,25 +190,47 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     notify("ui/notifications/size-changed", { width: Math.ceil(r.width), height: Math.ceil(r.height) });
   }
 
+  // ---- which tool this panel shows: the header is right from the start, not only once the result is in ----
+  var TOOLS = { view_image: ["Image", "Looking at the image", "Loading the image"], contact_sheet: ["Contact sheet", "Looking through the images", "Making the contact sheet"],
+                vision_suite_snapshot: ["Vision Suite", "What Vision Suite shows", "Capturing Vision Suite"] };
+  function tool() { var ti = host.toolInfo || {}; return TOOLS[(ti.tool && ti.tool.name) || ""] || null; }
+  // 0 nothing yet, 1 Claude is writing the call, 2 the call is written and the tool runs, 3 the result is shown.
+  // Messages can arrive late or out of order: a phase never goes back, so a late partial cannot overwrite the result.
+  var phase = 0, titled = false;
+  function waitText(t) { var w = $("wait"); if (w) w.lastChild.textContent = " " + t; }
+  function showDefaults() {
+    var t = tool();
+    if (!t || phase >= 3) return;
+    $("kind").textContent = t[0];
+    if (!titled) $("title").textContent = t[1];
+    if (phase < 2) waitText(t[2]);
+  }
+
   // ---- what Claude is writing (streams in while the tool call is written) ----
   function showInput(a, partial) {
     if (!a) return;
-    if (a.title) $("title").textContent = a.title;
-    else if (a.path && !S.images.length) $("title").textContent = String(a.path).split(/[\\\/]/).pop();
+    var p = partial ? 1 : 2;
+    if (phase > p) return;
+    phase = p;
+    if (a.title) { $("title").textContent = a.title; titled = true; }
+    else if ((a.path || a.image) && !titled) { $("title").textContent = String(a.path || a.image).split(/[\\\/]/).pop(); titled = true; }
     if (a.note) { $("note").hidden = false; $("noteText").textContent = a.note; }
-    $("noteText").classList.toggle("streaming", !!partial);
-    if (a.images && !S.images.length) $("kind").textContent = "Contact sheet";
+    $("noteText").classList.toggle("streaming", !!partial && !!a.note);
+    if (a.images) $("kind").textContent = "Contact sheet";
+    var t = tool();
+    waitText(partial ? "Claude is writing" : t ? t[2] : "Loading the image");
     sizeChanged();
   }
 
   // ---- the result: images from the tool result itself (no second download) ----
   function showResult(r) {
     if (!r) return;
+    phase = 3;
     var sc = r.structuredContent || {};
     $("noteText").classList.remove("streaming");
-    $("kind").textContent = { sheet: "Contact sheet", snapshot: "Vision Suite", image: "Image" }[sc.kind] || "Image";
-    if (sc.title) $("title").textContent = sc.title;
-    else if (sc.name && $("title").textContent === "Looking at the image") $("title").textContent = sc.name;
+    $("kind").textContent = { sheet: "Contact sheet", snapshot: "Vision Suite", image: "Image" }[sc.kind] || (tool() || ["Image"])[0];
+    if (sc.title) { $("title").textContent = sc.title; titled = true; }
+    else if (sc.name && !titled) $("title").textContent = sc.name;
     if (sc.note) { $("note").hidden = false; $("noteText").textContent = sc.note; }
     var meta = $("meta"); meta.innerHTML = "";
     function m(t) { if (!t) return; var s = document.createElement("span"); s.textContent = t; meta.appendChild(s); }

@@ -233,11 +233,21 @@ namespace IsvsMcp
             return p;
         }
 
+        /// <summary>True when <paramref name="path"/> lies inside <paramref name="folder"/>. Never throws: a value that is
+        /// not a path (a placeholder, illegal characters, too long) is simply not inside.</summary>
         public static bool IsInside(string path, string folder)
         {
             if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder)) return false;
-            var f = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
-            return Path.GetFullPath(path).StartsWith(f, StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                var f = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+                return Path.GetFullPath(path).StartsWith(f, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                if (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException || ex is System.Security.SecurityException) return false;
+                throw;
+            }
         }
 
         // ------------------------------------------------------------------ starting things

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.3 – 2026-10-15
+
+- **Quick Start: choosing a project folder no longer fails and falls back to the last project.** Choosing a folder whose
+  jobs all sit in Claude job folders (for example `Automatic Feeder\Cap-Orientation-Claude-1013-1544`) threw "Illegal
+  characters in path" (a `"?"` placeholder was checked as a path); the panel showed "workspace_setup failed", kept the
+  old choices and its folder browser jumped back to the last project. `Setup.IsInside` now never throws, and a choice
+  that cannot be used still answers with the setup as it stands, so the panel stays in step.
+- **Any folder can be the project folder**, also one without images or a job: Claude builds a new job there and asks in
+  the chat where the images are. A Claude job folder (`<Name>-Claude-<MMdd-HHmm>`) or one of the connector's own
+  `Claude-*` folders picked as the project resolves to the customer folder around it, with that job folder's job.
+- **The project folder step is clearer and idempotent.** The page says what the project folder is (the customer's
+  images and job; empty is fine). The folder browser stays where the user is instead of jumping to the parent, the
+  chosen project is marked "selected" and its button reads "Selected"; choosing the same folder again changes nothing.
+  A project, job or image folder chosen in the chat now shows in the panel too (it followed only project and camera).
+- **Project folder first.** Step 2 starts with the project folder (left) and the camera, job and test images follow from it
+  (right): the camera list puts the models whose sensor matches the project's images on top (the others stay below, as
+  images can come from a cropped area; nothing is picked for the user), and the jobs and image folders are the project's.
+
 ## 1.2.2 – 2026-10-15
 
 - **A run that starts on the image already shown no longer times out.** After a build on the first training image,

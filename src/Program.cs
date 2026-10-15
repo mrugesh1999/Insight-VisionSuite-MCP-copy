@@ -190,6 +190,14 @@ namespace IsvsMcp
             check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s", StringComparison.Ordinal), "the log prints text results with %s and the code without decimals: " + line);
             check(formulas.Any(f => f.StartsWith("WriteData(", StringComparison.Ordinal) && f.EndsWith(",\"logs\",\"cap-log\",3,1)", StringComparison.Ordinal)), "WriteData writes to the fixed folder on the camera");
             check(formulas.Any(f => f == "If(ErrFree($T$4),1,0)" || System.Text.RegularExpressions.Regex.IsMatch(f, @"^If\(ErrFree\(\$T\$\d+\),1,0\)$")), "OUT0 = PASS is 1 only for a pass (an error keeps it 0)");
+            // Quick Start: a project folder whose jobs all sit in job folders, chosen with no job folder remembered, once
+            // threw "Illegal characters in path" from IsInside(job, "?") and the panel fell back to the last project
+            bool insideOk;
+            try { insideOk = !Setup.IsInside(@"C:\x\Cap-Claude-1013-1544\Cap.jobx", "?") && !Setup.IsInside(@"C:\x\a.jobx", "C:\\x\\<bad>|") && Setup.IsInside(@"C:\x\y\a.jobx", @"C:\x"); }
+            catch (Exception) { insideOk = false; }
+            check(insideOk, "IsInside never throws on a value that is not a path (it is simply not inside)");
+            check(JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Cap-Orientation-Claude-1013-1544") && !JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Claude-Runs"),
+                  "a <Name>-Claude-<MMdd-HHmm> folder is a job folder, Claude-Runs is not (a picked job folder resolves to its project)");
             HousekeepingChecks(check);
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
             Console.WriteLine("Rules: " + (n - fails.Count) + " of " + n + " checks pass.");

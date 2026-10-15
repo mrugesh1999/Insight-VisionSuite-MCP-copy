@@ -111,7 +111,8 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .page { padding: var(--s5) var(--s4) var(--s4); min-height: 340px; display: flex; flex-direction: column; gap: var(--s4); }
 .head h1 { font-size: 21px; line-height: 1.1; }
 .head p { margin: 0; color: var(--muted); max-width: 64ch; }
-.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--s5); align-items: start; }
+.cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.hint.first { margin: 0 0 var(--s3); padding: 8px 10px; border-left: 3px solid var(--yellow); background: var(--surface); }
 @media (max-width: 640px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field + .field { margin-top: var(--s4); }
@@ -172,6 +173,10 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .folder .count b { color: var(--ink); }
 .folder .chev { width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); }
 .folder.claude .name::after { content: " (Claude job)"; color: var(--faint); font-size: 11px; }
+.folder.current { box-shadow: inset 3px 0 0 var(--brand, #FFF200); }
+.folder.current .name { font-weight: 700; }
+.folder.current .name::after { content: " (selected)"; color: var(--muted); font-size: 11px; font-weight: 400; }
+#useFolder.selected:disabled { color: var(--ink); border-color: var(--ink); background: transparent; }
 .folders .empty { padding: var(--s4) 10px; color: var(--muted); font-size: 12px; }
 .usebar { display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 10px; border-top: 1px solid var(--line); background: var(--surface); }
 .usebar .info { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -339,28 +344,11 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     </section>
 
     <section class="page" id="p-choose" aria-labelledby="h-choose" hidden>
-      <div class="head"><h1 id="h-choose">Choose camera and project</h1><div class="rule"></div>
-        <p>Pick the customer's camera and the folder with their job and test images.</p></div>
+      <div class="head"><h1 id="h-choose">Choose project and camera</h1><div class="rule"></div>
+        <p>Start with the customer's project folder: the folder with their images, and their job if there is one. An empty folder is fine; Claude asks for the images in the chat. The camera, job and test images then follow from that folder.</p></div>
       <div class="cols">
-        <div>
-          <div class="field">
-            <label class="eyebrow" for="model">Camera model</label>
-            <select id="model"></select>
-            <div id="modelInfo" class="modelinfo"></div>
-            <div id="suggest" class="suggest"></div>
-          </div>
-          <div class="field" id="jobField" hidden>
-            <span class="eyebrow" id="jobLabel">Job</span>
-            <div id="jobs" class="choices" role="radiogroup" aria-labelledby="jobLabel"></div>
-          </div>
-          <div class="field" id="imagesField" hidden>
-            <label class="eyebrow" for="images">Test images</label>
-            <select id="images"></select>
-            <div id="imagesInfo" class="hint"></div>
-          </div>
-        </div>
         <div class="field">
-          <span class="eyebrow">Project folder</span>
+          <span class="eyebrow">1 · Project folder (the customer's images and job)</span>
           <div id="recent" class="recent"></div>
           <div class="browser">
             <div class="crumbs">
@@ -372,6 +360,24 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
             <div class="usebar"><span class="info" id="hereInfo"></span><button class="btn" id="useFolder" type="button" disabled>Use this folder</button></div>
           </div>
           <div id="selected" class="selected" hidden><div><strong id="selName"></strong><span id="selInfo"></span></div></div>
+        </div>
+        <div>
+          <p class="hint first" id="projectFirst">Choose the project folder first: the cameras that match its images come to the top, and its jobs and image folders appear here.</p>
+          <div class="field">
+            <label class="eyebrow" for="model">2 · Camera model</label>
+            <select id="model"></select>
+            <div id="modelInfo" class="modelinfo"></div>
+            <div id="suggest" class="suggest"></div>
+          </div>
+          <div class="field" id="jobField" hidden>
+            <span class="eyebrow" id="jobLabel">3 · Job</span>
+            <div id="jobs" class="choices" role="radiogroup" aria-labelledby="jobLabel"></div>
+          </div>
+          <div class="field" id="imagesField" hidden>
+            <label class="eyebrow" for="images">4 · Test images</label>
+            <select id="images"></select>
+            <div id="imagesInfo" class="hint" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -581,17 +587,24 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   function renderChoose() {
     var d = S.data || {}, c = choices(), sel = $("model");
     var want = c.emulatorModel || "";
-    if (sel.dataset.sig !== (d.models || []).join(",")) {
+    // the project's images filter the cameras: the models whose sensor matches them come first, the rest stay below
+    // (images can come from a cropped area, so nothing is hidden or picked for the user)
+    var matchFirst = d.images && d.images.width ? ((d.suggested || {}).matchingModels || []) : [];
+    var sig = (d.models || []).join(",") + "|" + matchFirst.join(",");
+    if (sel.dataset.sig !== sig) {
       sel.innerHTML = "";
-      var ph = document.createElement("option"); ph.value = ""; ph.textContent = "Choose a camera"; sel.appendChild(ph);
-      var groups = {};
-      (d.models || []).forEach(function (m) { var g = seriesOf(m); (groups[g] = groups[g] || []).push(m); });
-      Object.keys(groups).forEach(function (g) {
-        var og = document.createElement("optgroup"); og.label = g;
-        groups[g].forEach(function (m) { var o = document.createElement("option"); o.value = m; var ds = describeModel(m); o.textContent = m + (ds ? "   " + ds.split("  ")[0] : ""); og.appendChild(o); });
+      var ph = document.createElement("option"); ph.value = ""; ph.textContent = matchFirst.length ? "Choose a camera (matches first)" : "Choose a camera"; sel.appendChild(ph);
+      var addGroup = function (label, list) {
+        if (!list.length) return;
+        var og = document.createElement("optgroup"); og.label = label;
+        list.forEach(function (m) { var o = document.createElement("option"); o.value = m; var ds = describeModel(m); o.textContent = m + (ds ? "   " + ds.split("  ")[0] : ""); og.appendChild(o); });
         sel.appendChild(og);
-      });
-      sel.dataset.sig = (d.models || []).join(",");
+      };
+      if (matchFirst.length) addGroup("Match the project's " + d.images.width + " x " + d.images.height + " images", matchFirst);
+      var groups = {};
+      (d.models || []).forEach(function (m) { if (matchFirst.indexOf(m) >= 0) return; var g = seriesOf(m); (groups[g] = groups[g] || []).push(m); });
+      Object.keys(groups).forEach(function (g) { addGroup(matchFirst.length ? g + " (other sizes)" : g, groups[g]); });
+      sel.dataset.sig = sig;
     }
     sel.value = want;
     sel.disabled = S.busy;
@@ -617,17 +630,21 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       var lab = document.createElement("span"); lab.className = "hint"; lab.textContent = "Recent:"; rec.appendChild(lab);
       rp.slice(0, 4).forEach(function (p) {
         var b = document.createElement("button"); b.type = "button"; b.className = "pick"; b.textContent = p.label; b.title = p.path;
-        b.onclick = function () { chooseProject(p.path); };
+        b.onclick = function () { b.disabled = true; chooseProject(p.path); };
+        b.disabled = S.busy;
         rec.appendChild(b);
       });
     }
     // selected project, job and images
     var hasProject = !!c.projectFolder;
+    $("projectFirst").hidden = hasProject;
     $("selected").hidden = !hasProject;
     if (hasProject) {
       $("selName").textContent = c.projectLabel || c.projectFolder;
       var nImg = img ? img.count : 0, nJobs = (d.jobs || []).length;
-      $("selInfo").textContent = nJobs + " job" + (nJobs === 1 ? "" : "s") + ", " + nImg + " test image" + (nImg === 1 ? "" : "s") + (img && img.width ? " at " + img.width + " x " + img.height : "");
+      $("selInfo").textContent = (nJobs ? nJobs + " job" + (nJobs === 1 ? "" : "s") : "No job yet") + ", " +
+        (nImg ? nImg + " test image" + (nImg === 1 ? "" : "s") + (img && img.width ? " at " + img.width + " x " + img.height : "") : "no images yet") +
+        (c.jobFolder ? " · job folder " + c.jobFolder.split(/[\\\/]/).pop() : "");
     }
     $("jobField").hidden = !hasProject;
     $("imagesField").hidden = !hasProject;
@@ -635,13 +652,17 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     if (hasProject) {
       var is = $("images"); is.innerHTML = "";
       var folders = d.imageFolders || [];
-      if (!folders.length) { var o0 = document.createElement("option"); o0.value = ""; o0.textContent = "No images in this folder"; is.appendChild(o0); }
+      // an empty project is fine: Claude asks for the images in the chat when it needs them
+      is.hidden = !folders.length;
       folders.forEach(function (f) { var o = document.createElement("option"); o.value = f.path; o.textContent = f.label + "   " + f.count + " images"; is.appendChild(o); });
       if (c.imageFolder) is.value = c.imageFolder;
       is.disabled = S.busy || folders.length < 2;
-      $("imagesInfo").textContent = d.imageSets ? d.imageSets.train + " training and " + d.imageSets.test + " test images set aside by Claude" : "Claude picks a training set from these and keeps the rest for testing.";
+      $("imagesInfo").textContent = !folders.length ? "No images in this folder yet. Continue anyway: Claude asks where the images are, or add them to the folder later."
+        : d.imageSets ? d.imageSets.train + " training and " + d.imageSets.test + " test images set aside by Claude" : "Claude picks a training set from these and keeps the rest for testing.";
     }
-    if (!S.browse) browse(hasProject ? parentOf(c.projectFolder) : null);
+    // the browser opens at the chosen project itself (marked as selected), never jumps to another folder on its own
+    if (!S.browse) browse(hasProject ? c.projectFolder : null);
+    else useBar();
   }
   function pick(m, yes) {
     var b = document.createElement("button"); b.type = "button"; b.className = "pick" + (yes ? " yes" : ""); b.textContent = m;
@@ -903,7 +924,21 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   // ---- actions ----
   function refresh() { return setup({ action: "status" }, "Checking"); }
   function chooseModel(m) { return setup({ action: "choose", emulator_model: m }, "Saving the camera model"); }
-  function chooseProject(path) { S.browse = null; return setup({ action: "choose", project_folder: path }, "Reading the project folder"); }
+  function samePath(a, b) { return !!a && !!b && a.replace(/[\\\/]+$/, "").toLowerCase() === b.replace(/[\\\/]+$/, "").toLowerCase(); }
+  // choosing is idempotent: the folder already chosen is not chosen again, and the browser stays where the user is
+  function chooseProject(path) {
+    if (!path) return Promise.resolve(null);
+    if (samePath(path, choices().projectFolder)) { status("This is already the project folder.", false); useBar(); return Promise.resolve(null); }
+    return setup({ action: "choose", project_folder: path }, "Reading the project folder").then(function (r) {
+      // a choice that could not be used leaves everything where it was (the message says why)
+      if (!r || r.isError) { useBar(); return r; }
+      var now = choices().projectFolder;
+      // a job folder (or one of Claude's folders) became the customer folder around it, or a recent project was
+      // picked: show the project that is now chosen, marked as selected
+      if (now && !(S.browse && samePath(S.browse.path, now))) browse(now); else useBar();
+      return r;
+    });
+  }
   $("model").addEventListener("change", function () { if (this.value) chooseModel(this.value); });
   $("images").addEventListener("change", function () { if (this.value) setup({ action: "choose", image_folder: this.value }, "Saving the image folder"); });
   $("back").addEventListener("click", function () { var i = PAGES.indexOf(S.page); if (i > 0) go(PAGES[i - 1]); });
@@ -983,13 +1018,12 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     $("where").title = path || "";
     $("up").disabled = !sc.parent;
     $("up").onclick = function () { browse(sc.parent); };
-    $("useFolder").disabled = !path || S.busy;
-    var here = sc.here;
-    $("hereInfo").textContent = path ? (here ? here.jobs + " job" + (here.jobs === 1 ? "" : "s") + ", " + here.images + " image" + (here.images === 1 ? "" : "s") + " inside" : "") : "Pick a starting place";
+    useBar();
+    var cur = choices().projectFolder;
     var ul = $("folders"); ul.innerHTML = "";
     (sc.folders || []).forEach(function (f) {
       var li = document.createElement("li");
-      var b = document.createElement("button"); b.type = "button"; b.className = "folder" + (f.claude ? " claude" : "");
+      var b = document.createElement("button"); b.type = "button"; b.className = "folder" + (samePath(f.path, cur) ? " current" : f.claude ? " claude" : "");
       b.innerHTML = FOLDER;
       var n = document.createElement("span"); n.className = "name"; n.textContent = f.name; b.appendChild(n);
       var cnt = document.createElement("span"); cnt.className = "count";
@@ -1001,6 +1035,17 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     });
     if (!(sc.folders || []).length) ul.innerHTML = "<li class='empty'>No sub-folders. Use this folder, or go up.</li>";
     sizeChanged();
+  }
+  // the bar under the folder list: what the folder shown holds, and whether it is the chosen project
+  function useBar() {
+    var sc = S.browse || {}, path = sc.path || null, here = sc.here, sel = samePath(path, choices().projectFolder);
+    var b = $("useFolder");
+    b.textContent = sel ? "Selected" : "Use this folder";
+    b.classList.toggle("selected", sel);
+    b.disabled = !path || S.busy || sel;
+    $("hereInfo").textContent = !path ? "Pick a starting place, then open the customer's folder" :
+      (sel ? "Project folder. " : "") + (here ? here.jobs + " job" + (here.jobs === 1 ? "" : "s") + ", " + here.images + " image" + (here.images === 1 ? "" : "s") + " inside" +
+      (!here.images && !sel ? " (fine: Claude asks for the images)" : "") : "");
   }
   $("places").addEventListener("click", function () { browse(null); });
   $("useFolder").addEventListener("click", function () { if (S.browse && S.browse.path) chooseProject(S.browse.path); });
@@ -1022,9 +1067,16 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
           if (sc.lastCheck && sc.lastCheck.running && S.data) { S.data.running = sc.lastCheck.running; S.data.ready = sc.lastCheck.ready; }
           if (sc.choices && S.data) {
             var c = S.data.choices || {};
-            // Claude changed the setup from the chat: show it
-            if (!S.busy && ((sc.projectConfirmed && sc.choices.projectFolder && sc.choices.projectFolder !== c.projectFolder) ||
-                            (sc.modelConfirmed && sc.choices.emulatorModel && sc.choices.emulatorModel !== c.emulatorModel))) refresh();
+            // Claude changed the setup from the chat (project, camera, job or images): show it
+            var scJob = sc.choices.job;
+            var jobMoved = !!scJob && (scJob === "new" ? !c.newJob : !samePath(scJob, c.jobFile));
+            var imagesMoved = !!sc.choices.imageFolder && !samePath(sc.choices.imageFolder, c.imageFolder);
+            if (!S.busy && ((sc.projectConfirmed && sc.choices.projectFolder && !samePath(sc.choices.projectFolder, c.projectFolder)) ||
+                            (sc.modelConfirmed && sc.choices.emulatorModel && sc.choices.emulatorModel !== c.emulatorModel) ||
+                            (sc.projectConfirmed && (jobMoved || imagesMoved)))) {
+              if (sc.choices.projectFolder && !samePath(sc.choices.projectFolder, c.projectFolder)) S.browse = null;
+              refresh();
+            }
             if (sc.imageSets) S.data.imageSets = sc.imageSets;
             if (sc.choices.jobFolder) c.jobFolder = sc.choices.jobFolder;
           }
@@ -1086,7 +1138,9 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   }
   function demoBrowse() {
     showFolders({ path: "C:\\Users\\you\\Documents\\Accounts", display: "Accounts", parent: "C:\\Users\\you\\Documents", here: { jobs: 3, images: 58 },
-      folders: [{ name: "Cap-Orientation", path: "x", jobs: 1, images: 54 }, { name: "Demo-Ring-Check", path: "y", jobs: 1, images: 4 }, { name: "Label-Check", path: "z", jobs: 0, images: 0 }] });
+      folders: [{ name: "Cap-Orientation", path: "C:\\Users\\you\\Documents\\Accounts\\Cap-Orientation", jobs: 1, images: 54 },
+                { name: "Demo-Ring-Check", path: "C:\\Users\\you\\Documents\\Accounts\\Demo-Ring-Check", jobs: 1, images: 4 },
+                { name: "Label-Check", path: "C:\\Users\\you\\Documents\\Accounts\\Label-Check", jobs: 0, images: 0 }] });
   }
   function demo() {
     $("demo").hidden = /screenshot/.test(location.hash);

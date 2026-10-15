@@ -189,11 +189,45 @@ namespace IsvsMcp
                 try { return Cfg.Resolve(p); } catch (ToolException) { return p; }
             };
             c.Project = take(c.Project);
+            // a job folder (<Name>-Claude-<MMdd-HHmm>) or one of the connector's own Claude-* folders picked as the project:
+            // the project is the customer folder around it, and a job folder's job is the one to work on
+            string pickedJobFolder = null;
+            if ((args.Has("project_folder") || args.Has("account_folder")) && c.Project != null && Directory.Exists(c.Project))
+            {
+                var p = c.Project.TrimEnd('\\');
+                for (int up = 0; up < 4; up++)
+                {
+                    var name = Path.GetFileName(p);
+                    var parent = Path.GetDirectoryName(p);
+                    if (string.IsNullOrEmpty(parent)) break;
+                    if (JobFolders.IsJobFolder(p)) { pickedJobFolder = p; p = parent; break; }
+                    if (name.StartsWith("Claude-", StringComparison.OrdinalIgnoreCase)) { p = parent; continue; }
+                    break;
+                }
+                if (!string.Equals(p, c.Project, StringComparison.OrdinalIgnoreCase))
+                {
+                    notes.Add(Cfg.Display(c.Project) + (pickedJobFolder != null ? " is a job folder" : " is one of the connector's folders") +
+                              ": the project folder is " + Cfg.Display(p) + (pickedJobFolder != null ? ", with the job in " + Path.GetFileName(pickedJobFolder) + "." : "."));
+                    c.Project = p;
+                }
+            }
             if (string.Equals(c.Job, NewJobChoice, StringComparison.OrdinalIgnoreCase) || (args.Has("job_file") && string.IsNullOrWhiteSpace(args.Str("job_file")))) { c.Job = null; c.NewJob = c.NewJobChosen = true; }
             else c.Job = take(c.Job);
             c.Images = take(c.Images);
             bool projectChanged = (args.Has("project_folder") || args.Has("account_folder")) && !string.Equals(c.Project, Cfg.DefaultProject, StringComparison.OrdinalIgnoreCase);
             if (projectChanged) Cfg.JobFolder = null;
+            if (pickedJobFolder != null)
+            {
+                // the job folder the user pointed at: its own job (the newest, not a working copy), or a new job built there
+                Cfg.JobFolder = pickedJobFolder;
+                if (!args.Has("job_file"))
+                {
+                    c.Job = Directory.GetFiles(pickedJobFolder, "*.jobx").Where(f => !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(f), "__(check|run2?)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                                     .OrderByDescending(f => { try { return File.GetLastWriteTimeUtc(f); } catch (Exception) { return DateTime.MinValue; } }).FirstOrDefault();
+                    c.NewJob = c.NewJobChosen = c.Job == null;
+                }
+            }
+            else if (projectChanged) { }
             else if (args.Has("job_file"))
             {
                 // another job: the last job's folder (its labels, plan and builds) stays with that job
@@ -210,7 +244,7 @@ namespace IsvsMcp
                 if (c.Job == null && !c.NewJob && !projectChanged && Setup.IsInside(Cfg.DefaultJob, c.Project) && File.Exists(Cfg.DefaultJob) &&
                     Cfg.DefaultJob.IndexOf("\\Claude-Runs\\", StringComparison.OrdinalIgnoreCase) < 0 && Cfg.DefaultJob.IndexOf("\\Claude-Backups\\", StringComparison.OrdinalIgnoreCase) < 0) c.Job = Cfg.DefaultJob;
                 if (c.Images == null && !projectChanged && Setup.IsInside(Cfg.DefaultImages, c.Project) && Directory.Exists(Cfg.DefaultImages)) c.Images = Cfg.DefaultImages;
-                if (c.Job == null && !c.NewJob) c.Job = c.Scan.Jobs.FirstOrDefault(j => !JobFolders.IsJobFolder(Path.GetDirectoryName(j)) || Setup.IsInside(j, Cfg.JobFolder ?? "?"));
+                if (c.Job == null && !c.NewJob) c.Job = c.Scan.Jobs.FirstOrDefault(j => !JobFolders.IsJobFolder(Path.GetDirectoryName(j)) || (Cfg.JobFolder != null && Setup.IsInside(j, Cfg.JobFolder)));
                 if (c.Job == null) c.NewJob = true;   // no job in the folder yet: Claude builds one from scratch
                 if (c.Images == null && c.Scan.ImageFolders.Count > 0) c.Images = c.Scan.ImageFolders[0].Key;
             }
@@ -258,7 +292,19 @@ namespace IsvsMcp
         {
             var action = args.Str("action") ?? "status";
             var notes = new List<string>();
-            var ch = CurrentChoices(args, notes);
+            Choices ch;
+            try { ch = CurrentChoices(args, notes); }
+            catch (Exception ex)
+            {
+                // a choice that cannot be used still answers with the setup as it stands, so the panel never shows stale
+                // choices (it used to fall back to the last project after a bare error)
+                if (ex is ToolException || (action != "choose" && action != "remember")) throw;
+                Log.Write("workspace_setup " + action + " " + Json.Write(args) + ": " + ex);
+                var keep = CurrentChoices(new JsonObject(), new List<string>());
+                var bad = CheckResult(keep, notes, "STOPPED: could not use that choice (" + ex.GetType().Name + ": " + ex.Message + "). The setup is unchanged.", false);
+                bad.IsError = true;
+                return bad;
+            }
             switch (action)
             {
                 case "status":
@@ -488,7 +534,8 @@ namespace IsvsMcp
             List<string> matching = new List<string>();
             if (!projectChosen) { }
             else if (string.IsNullOrEmpty(ch.Images))
-                add("images", "Test images", "todo", "no images in the project folder yet", "Put the customer's images in the project folder (any sub-folder).", null);
+                add("images", "Test images", "todo", "no images in the project folder yet",
+                    "Fine to start: ask the user in the chat where the customer's images are (workspace_setup action='choose' image_folder=<folder>), or they add them to the project folder (any sub-folder).", null);
             else
             {
                 try { set = Setup.Images(Cfg.Resolve(ch.Images)); } catch (ToolException) { }

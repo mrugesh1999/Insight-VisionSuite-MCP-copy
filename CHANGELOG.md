@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 – 2026-10-15
 
 - **A run that starts on the image already shown no longer times out.** After a build on the first training image,
   `vision_suite_run_images` pressed First and waited 15 s for the display to change, which it never did. A press now

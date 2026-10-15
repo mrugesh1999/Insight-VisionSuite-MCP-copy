@@ -1220,11 +1220,35 @@ namespace IsvsMcp
         /// </summary>
         public static AutomationElement FindButton(AutomationElement dialog, params string[] captions)
         {
-            var buttons = dialog.FindAll(TreeScope.Descendants, new OrCondition(
+            return FindButton(dialog, true, captions);
+        }
+
+        /// <summary>
+        /// Like <see cref="FindButton(AutomationElement, string[])"/>: the dialog's own buttons and those of the windows
+        /// it holds (a question inside a file dialog) are looked at first; the whole tree only when <paramref name="deep"/>
+        /// and none matched. A file dialog that opens in a OneDrive folder (an items view with a cloud Status column)
+        /// makes every walk of its tree crawl for minutes, while its Save, Open and Cancel buttons are direct children.
+        /// </summary>
+        public static AutomationElement FindButton(AutomationElement dialog, bool deep, params string[] captions)
+        {
+            var isButton = new OrCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.ClassNameProperty, "Button")));
+                new PropertyCondition(AutomationElement.ClassNameProperty, "Button"));
+            var near = dialog.FindAll(TreeScope.Children, isButton).Cast<AutomationElement>().ToList();
+            foreach (AutomationElement w in dialog.FindAll(TreeScope.Children, new OrCondition(
+                         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window),
+                         new PropertyCondition(AutomationElement.ClassNameProperty, "#32770"))))
+                near.AddRange(w.FindAll(TreeScope.Children, isButton).Cast<AutomationElement>());
+            var hit = MatchButton(near, captions);
+            if (hit != null || !deep) return hit;
+            return MatchButton(dialog.FindAll(TreeScope.Descendants, isButton).Cast<AutomationElement>(), captions);
+        }
+
+        static AutomationElement MatchButton(IEnumerable<AutomationElement> buttons, string[] captions)
+        {
+            var list = buttons.ToList();
             foreach (var caption in captions)
-                foreach (AutomationElement b in buttons)
+                foreach (var b in list)
                 {
                     var c = b.Current;
                     if (c.ControlType == ControlType.ListItem || c.ControlType == ControlType.TreeItem) continue;

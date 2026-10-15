@@ -21,6 +21,13 @@
   rows. The design keeps the rows and the application plan stays where it is.
 - The orientation graph's Edge AI variant (1.0.2) names `edge_ai_train` as the step after the build, and the Edge AI
   reference card describes the training; the layout's Collect Samples check box is now known to work.
+- **Save Job As in OneDrive folders.** When the Save As dialog opened in a OneDrive folder (an items view with a cloud
+  Status column), every look through the whole dialog crawled, so its File name box was "not found within 60 s" and
+  builds and backups stopped, sometimes leaving the dialog open. The box is now reached through the dialog's own
+  children (FileNameControlHost > Edit 1001; the Open dialog's 1148), its Save, Open and Cancel buttons are looked for
+  among its own controls first, and the replace question inside it without walking the items view. Save Job As also
+  takes the new "Save" file dialog, not whatever window appears first. Live: the backup's Save As took 2.4 s instead of
+  failing after 60 s. `--vs dlgpress` presses only buttons: in a file dialog id "1" can be a folder of the items view.
 
 ## 1.2.6 – 2026-10-15
 

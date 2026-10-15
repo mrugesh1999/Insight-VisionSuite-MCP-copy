@@ -699,11 +699,19 @@ namespace IsvsMcp
                 case "dlgset":
                 case "dlgpress":
                     {
-                        // sets the value of / presses a control (automation id) in any open Vision Suite window
+                        // sets the value of / presses a control (automation id) in any open Vision Suite window. A press takes
+                        // only a button: in a file dialog the items view numbers its entries 0, 1, 2 ..., so id "1" (Save) or
+                        // "2" (Cancel) can be a folder, and pressing it opened the folder instead
                         System.Windows.Automation.AutomationElement target = null;
+                        System.Windows.Automation.Condition cond = new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.AutomationIdProperty, args[2]);
+                        if (cmd == "dlgpress")
+                            cond = new System.Windows.Automation.AndCondition(cond, new System.Windows.Automation.OrCondition(
+                                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Button),
+                                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ClassNameProperty, "Button")));
                         foreach (var d in VisionSuiteUi.Dialogs())
                         {
-                            target = d.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.AutomationIdProperty, args[2]));
+                            // the window's own controls first: a walk of a file dialog's whole tree crawls in OneDrive folders
+                            target = d.FindFirst(System.Windows.Automation.TreeScope.Children, cond) ?? d.FindFirst(System.Windows.Automation.TreeScope.Descendants, cond);
                             if (target != null) break;
                         }
                         if (target == null) { Console.WriteLine("not found: " + args[2]); break; }

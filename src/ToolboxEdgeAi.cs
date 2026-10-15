@@ -354,7 +354,7 @@ namespace IsvsMcp
                                          "classes", done.Select(d => (object)Json.Obj("class", d.Class, "label", d.Label, "images", d.Images, "collected", d.Labelled,
                                                                                          "labelled_in_classifier", d.InClassifier, "skipped", d.Skipped)).ToList());
             // the picture: the trained classifier on the last image it saw
-            try { using (var bmp = VisionSuiteUi.CaptureImagePane(false)) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
+            try { using (var bmp = VisionSuiteUi.Capture("image")) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
             catch (Exception) { }
             Session.Note("trained", "Trained " + k.Cell + ": " + string.Join(", ", done.Select(d => d.Class + " " + d.InClassifier).ToArray()) +
                          (health.HasValue ? ", Model Health " + health.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " %" : ""));

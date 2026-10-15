@@ -671,7 +671,12 @@ namespace IsvsMcp
         {
             var before = Handles();
             InvokeMenuItem(main, "File", "Menu_InSightRuntime_SaveJobAs");
-            var dlg = WaitNewDialog(before, 15000);
+            // the Save As window itself, not whatever other window appears first (that one was waited on for 60 s and
+            // closed, and the real Save As was left open)
+            var dlg = VisionSuiteUi.WaitForDialog(15000, d => !before.Contains(d.Current.NativeWindowHandle) && d.Current.ClassName == "#32770" &&
+                                                              (d.Current.Name ?? "").IndexOf("Save", StringComparison.OrdinalIgnoreCase) >= 0)
+                      // its title can still be empty while it builds its controls: then the new file dialog window
+                      ?? VisionSuiteUi.WaitForDialog(2000, d => !before.Contains(d.Current.NativeWindowHandle) && d.Current.ClassName == "#32770");
             if (dlg == null) throw new ToolException("Vision Suite did not show the Save Job As dialog.");
             var oldStamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
             SetFileName(dlg, path);
@@ -984,23 +989,52 @@ namespace IsvsMcp
             throw new ToolException(problem + " (tried 3 times; check for a message or a busy indicator in Vision Suite)");
         }
 
+        /// <summary>
+        /// The File name box of a file dialog, reached step by step through its children: the Save dialog keeps it in its
+        /// DUIViewWndClassName pane (ComboBox FileNameControlHost > Edit 1001), the Open dialog as ComboBox 1148 > Edit
+        /// 1148. A walk of all its descendants instead crawls for minutes when the dialog opens in a OneDrive folder (an
+        /// items view with a cloud Status column), which made the box look missing. A classic dialog without that pane is
+        /// searched as a whole, another one only when <paramref name="deep"/>. Null while the dialog is still building.
+        /// </summary>
+        private static AutomationElement FileNameBox(AutomationElement dialog, bool deep)
+        {
+            var hostIds = new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "FileNameControlHost"),
+                                          new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"));
+            var boxIds = new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
+                                         new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
+                                         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            var pane = dialog.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "DUIViewWndClassName"));
+            foreach (var parent in pane != null ? new[] { pane, dialog } : new[] { dialog })
+            {
+                var host = parent.FindFirst(TreeScope.Children, hostIds);
+                if (host == null) continue;
+                var box = host.FindFirst(TreeScope.Children, boxIds);
+                if (box != null) return box;
+            }
+            if (pane != null && !deep) return null;
+            return dialog.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
+                                new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
+                                new PropertyCondition(AutomationElement.NameProperty, "File name:"))));
+        }
+
         private static void SetFileName(AutomationElement fileDialog, string path)
         {
             // the file dialog builds its controls after its window appears (its title can still be empty then), so the
             // File name box is looked for over several seconds rather than once; a folder of large images in the "Large
             // icons" view (the folder it opens in is the last one loaded) keeps it busy drawing thumbnails for up to a minute
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
-                new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
-                                new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
-                                new PropertyCondition(AutomationElement.NameProperty, "File name:")));
             object p = null;
             var sw = Stopwatch.StartNew();
+            long lastDeep = 0;
             while (true)
             {
                 try
                 {
-                    var edit = fileDialog.FindFirst(TreeScope.Descendants, cond);
+                    // the whole tree only now and then, when the path has found nothing for a while
+                    bool deep = sw.ElapsedMilliseconds - lastDeep > 10000;
+                    if (deep) lastDeep = sw.ElapsedMilliseconds;
+                    var edit = FileNameBox(fileDialog, deep);
                     if (edit != null && edit.TryGetCurrentPattern(ValuePattern.Pattern, out p)) break;
                 }
                 catch (ElementNotAvailableException) { }
@@ -1078,8 +1112,9 @@ namespace IsvsMcp
             {
                 bool fileDialog = d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, fileButton) != null && VisionSuiteUi.FindButton(d, "Cancel") != null;
                 if (!fileDialog) return d;
-                // Windows' "... already exists. Do you want to replace it?" shows inside the file dialog
-                if (VisionSuiteUi.FindButton(d, "Yes") != null) return d;
+                // Windows' "... already exists. Do you want to replace it?" shows inside the file dialog, as a window of its
+                // own: its Yes is found without walking the dialog's items view (that walk crawls in OneDrive folders)
+                if (VisionSuiteUi.FindButton(d, false, "Yes") != null) return d;
             }
             return null;
         }

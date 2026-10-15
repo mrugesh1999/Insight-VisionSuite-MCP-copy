@@ -63,7 +63,7 @@ namespace IsvsMcp
 
             // ---- Stop ends a task at its next step, at once for Claude's waiting call
             var steps = CallAsync(server, "selftest_steps");
-            Check(WaitFor(() => Tasks.Current != null && Tasks.Current.Step.StartsWith("step "), 5000), "the stand-in task runs and reports steps");
+            Check(WaitFor(() => Tasks.Current != null && Tasks.Current.Tool == "selftest_steps" && Tasks.Current.Step.StartsWith("step "), 5000), "the stand-in task runs and reports steps");
             var first = Tasks.Current;
             var sw = Stopwatch.StartNew();
             var stop = Http("POST", "/call", hostPort, "{\"name\":\"stop_task\",\"arguments\":{}}", true);
@@ -81,15 +81,20 @@ namespace IsvsMcp
 
             // ---- Stop aborts a task that sits in a long Vision Suite wait; nothing new starts until it let go
             var stuck = CallAsync(server, "selftest_stuck");
-            Check(WaitFor(() => Tasks.Current != null && Tasks.Current.Tool == "selftest_stuck", 5000), "the stuck stand-in runs");
+            // (wait for it to be inside its long wait: a Stop before its first step report would end it right there, cooperatively)
+            Check(WaitFor(() => Tasks.Current != null && Tasks.Current.Tool == "selftest_stuck" && Tasks.Current.Step == "waiting for Vision Suite", 5000),
+                  "the stuck stand-in runs and sits in its long wait");
             var second = Tasks.Current;
             sw.Restart();
             Http("POST", "/call", hostPort, "{\"name\":\"stop_task\",\"arguments\":{}}", true);
             Check(stuck.Join(2000) && sw.ElapsedMilliseconds < 1000, "its waiting call returns at once too (" + sw.ElapsedMilliseconds + " ms)");
-            var early = CallSync(server, "selftest_steps");
+            var alive = second.Worker != null && second.Worker.IsAlive;
+            Check(alive, "the stuck work is still in its wait right after Stop (the abort has a grace)");
+            // (only then: otherwise this call would start a real stand-in task and hold the test up)
+            var early = alive ? CallSync(server, "selftest_steps") : null;
             Check(Text(early).Contains("still letting go"), "a new Vision Suite task waits until the stopped one let go: " + Short(Text(early)));
             var aborted = WaitFor(() => second.Worker != null && !second.Worker.IsAlive, 5000);
-            Check(aborted && sw.ElapsedMilliseconds < 3000, "the stuck work is aborted after the grace (" + sw.ElapsedMilliseconds + " ms)");
+            Check(aborted && sw.ElapsedMilliseconds >= 1000 && sw.ElapsedMilliseconds < 3000, "the stuck work is aborted after the grace (" + sw.ElapsedMilliseconds + " ms)");
             // (the refused call above is a newer step, so the banner itself has already given way to it)
             Check(WaitFor(() => Session.StopReleased, 3000), "and Vision Suite is marked free again");
 

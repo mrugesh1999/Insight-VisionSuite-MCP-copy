@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.5 – 2026-10-15
 
 - **One dashboard instead of a panel per step.** `view_image`, `contact_sheet`, `vision_suite_snapshot`,
   `import_to_vision_suite`, `vision_suite_run_images` and `document_job` no longer open a panel of their own: the host

@@ -18,6 +18,12 @@ namespace IsvsMcp
 
         public static JsonObject Str(string description) { return Json.Obj("type", "string", "description", description); }
 
+        /// <summary>One string or a list of strings.</summary>
+        public static JsonObject StrOrArray(string description)
+        {
+            return Json.Obj("description", description, "anyOf", Json.Arr(Json.Obj("type", "string"), Json.Obj("type", "array", "items", Json.Obj("type", "string"))));
+        }
+
         public static JsonObject Enum(string description, params string[] values)
         {
             return Json.Obj("type", "string", "description", description, "enum", values.Cast<object>().ToList());

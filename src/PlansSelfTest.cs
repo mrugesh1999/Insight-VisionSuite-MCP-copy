@@ -61,6 +61,7 @@ namespace IsvsMcp
             new[] { "back_asks_again", "going back to a step asks its approval again" },
             new[] { "done_new_design", "a new design after the report reopens the design step" },
             new[] { "other_job_recorded", "a dry run of another job is recorded and never moves the plan; the built design counts again" },
+            new[] { "unsaved_edit_holds", "an unsaved edit (a training switch) and a save without pasting never move the plan" },
             new[] { "refine_rejudge", "at refine, a training run is judged again only when the labels or the budget changed" },
             new[] { "variant_checks", "each orientation and presence variant has checks it can pass" },
             new[] { "unconfirmed_project_untouched", "a project not chosen in this session gets no evidence and no memory" },

@@ -1345,7 +1345,8 @@ namespace IsvsMcp
             var passStep = problems.Any() ? null : PassFailStep(savedSheet, designArgs);
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
             result.Evidence = evidence;
-            try { using (var bmp = VisionSuiteUi.Capture("display")) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
+            // a build is a spreadsheet step: its picture is the sheet it wrote (runs and image steps show the picture instead)
+            try { using (var bmp = VisionSuiteUi.Capture("sheet")) result.Image(VisionSuiteUi.ToPng(bmp, 1600), "image/png"); }
             catch (Exception) { }
             if (problems.Count > 0) result.IsError = true;
             // the design and the job package travel with the job; quick start now points at it

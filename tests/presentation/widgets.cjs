@@ -117,22 +117,32 @@ const server = http.createServer((req, res) => {
     assert.equal(await f.locator('#primary').isVisible(), false);
     // Claude's steps stream in: a running row with the live label, then done with its note and the run result
     await page.evaluate(() => { const s = state.session; s.rev++; s.busy = true; s.items = [
-      { id: 1, at: '10:00:00', label: 'Looking at an image', detail: 'img_01.png', state: 'done', seconds: 0.4, image: true },
-      { id: 2, at: '10:00:05', label: 'Building the job in Vision Suite', detail: 'Ring-Check', state: 'running', seconds: 3, step: 'Pasting cells' }] });
+      { id: 1, at: '10:00:00', stage: 'Study the images and the request', label: 'Looking at an image', detail: 'img_01.png', state: 'done', seconds: 0.4, image: true },
+      { id: 2, at: '10:00:05', stage: 'Build with verify', label: 'Building Ring-Check in Vision Suite', detail: 'from a blank job', state: 'running', seconds: 3, step: 'Pasting cells' }] });
     await f.locator('.task[data-state="running"]').waitFor();
     await f.locator('#liveStep').filter({ hasText: 'Pasting cells' }).waitFor();
-    assert.equal(await f.locator('#streamCount').innerText(), '1/2');
-    assert.equal(await f.locator('#badge').innerText(), 'LIVE');
+    assert.equal(await f.locator('#streamCount').count(), 0, 'No step count in the header');
+    // the corner: Stop while Claude works, beside the setup chip (no status badge on the dashboard)
+    assert.equal(await f.locator('#badge').isVisible(), false);
+    await f.locator('.appbar #stopBtn:visible').waitFor();
+    // newest on top, each plan step's rows under its heading
+    assert.match(await f.locator('.task').first().innerText(), /Building Ring-Check/);
+    assert.deepEqual(await f.locator('.tasks .stage').allInnerTexts(), ['BUILD WITH VERIFY', 'STUDY THE IMAGES AND THE REQUEST']);
+    await page.evaluate(() => { const s = state.session; s.rev++; s.items.push({ id: 9, at: '10:00:30', stage: 'Run the training images', label: 'Next: Run the training images', note: 'Build with verify: checks passed', state: 'next' }); });
+    await f.locator('.task[data-state="next"]').waitFor();
+    assert.match(await f.locator('.task').first().innerText(), /Next: Run the training images[\s\S]*Build with verify: checks passed/);
+    assert.equal(await f.locator('.tasks .stage').first().innerText(), 'RUN THE TRAINING IMAGES');
+    await page.evaluate(() => { const s = state.session; s.rev++; s.items = s.items.filter(i => i.id !== 9); });
     await page.evaluate(() => { const s = state.session; s.rev++; s.busy = false; Object.assign(s.items[1], { state: 'done', seconds: 21, note: 'Built Ring-Check.jobx (412 cells)' }); delete s.items[1].step; });
     await f.locator('.task[data-state="done"]').nth(1).waitFor();
     await f.locator('#live').waitFor({ state: 'hidden' });
-    assert.equal(await f.locator('#streamCount').innerText(), '2/2');
-    assert.match(await f.locator('.task').nth(1).innerText(), /412 cells/);
+    assert.equal(await f.locator('#stopBtn').isVisible(), false);
+    assert.match(await f.locator('.task').first().innerText(), /412 cells/);
     // no setup chips and no run card: the board is Claude's work
     assert.equal(await f.locator('#dashMeta, #result').count(), 0);
     // the picture pane shows the newest step's picture by itself; a step without one is not a button
     assert.equal(await f.locator('.task.pic').count(), 1);
-    assert.equal(await f.locator('.task').nth(1).getAttribute('role'), null);
+    assert.equal(await f.locator('.task').first().getAttribute('role'), null);
     await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#shotImg')?.naturalWidth > 0);
     assert.match(await f.locator('#shotTitle').innerText(), /Looking at an image: img_01\.png/);
     assert.equal(await f.locator('.task.pic').getAttribute('aria-pressed'), 'true');
@@ -141,50 +151,45 @@ const server = http.createServer((req, res) => {
     await page.evaluate(() => { const s = state.session; s.rev++; s.items.push({ id: 3, at: '10:01:00', label: 'Image 7 - gap at the top', detail: 'img_07.png', state: 'done', seconds: 0.5, image: true, says: "The band breaks at 12 o'clock." }); });
     await f.locator('#shotTitle').filter({ hasText: 'Image 7 - gap at the top' }).waitFor();
     assert.match(await f.locator('#shotSays').innerText(), /12 o'clock/);
-    await f.locator('.task.pic').first().click();
+    await f.locator('.task.pic').last().click();
     await f.locator('#shotTitle').filter({ hasText: 'img_01.png' }).waitFor();
     await f.locator('#shotLatest:visible').click();
     await f.locator('#shotTitle').filter({ hasText: 'Image 7' }).waitFor();
-    await f.locator('.task.pic').first().focus(); await page.keyboard.press('Enter');
+    await f.locator('.task.pic').last().focus(); await page.keyboard.press('Enter');
     await f.locator('#shotTitle').filter({ hasText: 'img_01.png' }).waitFor();
     // the setup sits in the corner: the camera on the chip, the rest on hover
     assert.equal(await f.locator('#setupChipText').innerText(), 'IS3905M');
     assert.equal(await f.locator('#facts').isVisible(), false);
     await f.locator('#setupChip').hover(); await f.locator('#facts:visible').waitFor();
     await page.mouse.move(5, 995);
-    // Stop is at hand while a step runs; the row, the header and the badge say stopped at once
+    // Stop is at hand in the corner while a step runs; the row and the header say stopped at once
     await page.evaluate(() => { const s = state.session; s.rev++; s.busy = true; s.items.push({ id: 4, at: '10:02:00', label: 'Running the job on images', detail: 'train', state: 'running', seconds: 2, step: 'Image 3 of 8' }); });
     await f.locator('#stopBtn:visible').click();
     await f.locator('#stopped:visible').waitFor();
-    assert.equal(await f.locator('#badge').innerText(), 'STOPPED');
+    assert.equal(await f.locator('#stopBtn').isVisible(), false);
     assert.equal(await f.locator('#dashEyebrow').innerText(), 'STOPPED BY YOU');
     await f.locator('.task[data-state="stopped"]').waitFor();
     assert.equal(await f.locator('#live').isVisible(), false);
     await page.evaluate(() => { const s = state.session; s.rev++; delete s.stop; });
     await f.locator('#stopped').waitFor({ state: 'hidden' });
-    // once document_job wrote the package: its files, opened or shown in File Explorer
-    assert.equal(await f.locator('#deliver').isVisible(), false);
+    // once document_job wrote the package: one button in the corner opens its report
+    assert.equal(await f.locator('#deliverBtn').isVisible(), false);
     await page.evaluate(() => { const s = state.session; s.rev++; s.deliverables = { name: 'Ring-Check', job: 'C:/Demo/Project/Ring-Check.jobx', folder: 'C:/Demo/Project/Claude-Docs/Ring-Check',
       jobFolder: 'C:/Demo/Project', pdf: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check.pdf', zip: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check-package.zip', zipKb: 2048, at: 'Oct 15, 10:37' } });
-    await f.locator('#deliver:visible').waitFor();
+    await f.locator('.appbar #deliverBtn:visible').waitFor();
     assert.equal(await f.locator('#dashEyebrow').innerText(), 'PACKAGE READY');
-    assert.match(await f.locator('#deliverFiles').innerText(), /Ring-Check\.pdf[\s\S]*Ring-Check-package\.zip · 2 MB[\s\S]*Ring-Check\.jobx/);
-    await f.locator('#deliverFiles button', { hasText: 'Open' }).first().click();
-    await f.locator('#status').filter({ hasText: 'Opened the report PDF' }).waitFor();
-    await f.locator('#deliverFiles li').nth(1).locator('button').click();
-    await f.locator('#status').filter({ hasText: 'Shown in File Explorer' }).waitFor();
-    await f.locator('#deliverFolder').click();
-    await page.waitForFunction(() => calls.filter(c => c.params && c.params.name === 'open_path').length === 3);
+    assert.match(await f.locator('#deliverBtn').getAttribute('title'), /Ring-Check report \(Ring-Check\.pdf\), written Oct 15, 10:37/);
+    await f.locator('#deliverBtn').click();
+    await f.locator('#status').filter({ hasText: 'Opened the Ring-Check report' }).waitFor();
     const opened = (await page.evaluate(() => calls)).filter(c => c.params && c.params.name === 'open_path').map(c => c.params.arguments);
-    assert.deepEqual(opened, [{ path: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check.pdf', reveal: false }, { path: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check-package.zip', reveal: true },
-                              { path: 'C:/Demo/Project/Claude-Docs/Ring-Check', reveal: false }]);
+    assert.deepEqual(opened, [{ path: 'C:/Demo/Project/Claude-Docs/Ring-Check/Ring-Check.pdf', reveal: false }]);
     // the application plan: one headline under the eyebrow, from session.plan (a failed evaluate, refine 1 of 5)
     assert.equal(await f.locator('#planLine').isVisible(), false, 'No plan, no headline');
     await page.evaluate(() => { const s = state.session; s.rev++; s.plan = { type: 'orientation', title: 'Orientation and polarity', variant: 'two_features', node: 'refine', index: 8, count: 11,
       state: 'current', loop: [1, 5], gates: [{ label: 'labels_match', ok: false, why: '11/12' }, { label: 'speed', ok: true, why: '21 ms' }], waiting: 'edit, dry_run, preview, import.' } });
     await f.locator('#planLine:visible').waitFor();
-    assert.equal(await f.locator('#planLine').innerText(), 'Plan · Orientation · 8/11 · evaluate failed · refine 1/5');
-    assert.equal(await f.locator('#planLine .bad').innerText(), 'evaluate failed');
+    assert.equal(await f.locator('#planLine').innerText(), 'Plan · Orientation');
+    assert.equal(await f.locator('#h-stream').count(), 0, 'No title over the feed');
     let calls = await page.evaluate(() => calls);
     assert.equal(calls.filter(c => c.method === 'tools/call' && c.params.name === 'workspace_setup' && c.params.arguments.action === 'ready').length, 1);
     assert.equal(calls.filter(c => c.method === 'ui/message').length, 1);
@@ -212,7 +217,7 @@ const server = http.createServer((req, res) => {
     assert.match(await pp.locator('#shotSays').innerText(), /Even coating/);
     await pp.locator('#stopBtn').click();
     await pp.locator('#stopped:visible').waitFor();
-    assert.equal(await pp.locator('#badge').innerText(), 'STOPPED');
+    assert.equal(await pp.locator('#stopBtn').isVisible(), false);
     await pp.locator('.task[data-state="stopped"]').waitFor();
     await pp.locator('#stoppedSub').filter({ hasText: 'Letting go' }).waitFor();
     pane.session.rev++; pane.session.stop.released = true;

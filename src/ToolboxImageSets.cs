@@ -73,7 +73,7 @@ namespace IsvsMcp
                 Description = "Loads images into Vision Suite's Record/Playback filmstrip with its open-folder button, so the user (or vision_suite_run_images " +
                               "frames=...) can play them back: images 'train', 'test', 'all' or a folder. A set is presented as a folder of hard links (no copies). " +
                               "Tell the user not to touch Vision Suite meanwhile.",
-                InputSchema = S.Object(S.Props("images", S.Str("'train', 'test', 'all', a folder, or a list of image files (e.g. one class of a labelled set).")), "images"),
+                InputSchema = S.Object(S.Props("images", S.StrOrArray("'train', 'test', 'all', a folder, or a list of image files (e.g. one class of a labelled set).")), "images"),
                 Handler = a => ImageSetsTool(Json.Obj("action", "filmstrip", "images", a["images"]))
             });
             server.Tools.Add(new ToolDef
@@ -206,7 +206,7 @@ namespace IsvsMcp
                 case "filmstrip":
                     {
                         // one name (a set or a folder) or a list of image files
-                        var list = args["images"] as List<object>;
+                        var list = args["images"] as List<object> ?? Session.JsonList(args.Str("images"));
                         var specs = list != null ? list.Select(Json.AsString).ToList() : new List<string> { args.Str("images") ?? "test" };
                         var which = list != null ? (list.Count == 1 ? Path.GetFileName(specs[0]) : list.Count + " images") : specs[0];
                         var files = ResolveImageList(specs);
@@ -214,7 +214,9 @@ namespace IsvsMcp
                         var job = VisionSuiteImport.CurrentJobTitle(VisionSuiteUi.MainWindow()) ?? "job";
                         return Tasks.Run("vision_suite_filmstrip", say =>
                         {
-                            var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(list != null ? "selection" : Path.GetFileName(which)), files);
+                            // a list gets a folder of its own (named by its files): Vision Suite keeps a loaded folder's frames,
+                            // so refilling the same folder with other files left it playing files that were gone
+                            var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(list != null ? "selection-" + JobFolders.ShortHash(string.Join("|", files.ToArray())) : Path.GetFileName(which)), files);
                             var frames = VisionSuiteImport.LoadFilmstripFolder(VisionSuiteUi.MainWindow(), folder, say);
                             return new ToolResult().Text("Loaded " + files.Count + " image(s) (" + which + ") into the Record/Playback filmstrip: " + frames.Count + " frame(s). " +
                                                          "The user can press Play (or Loop) in Record/Playback; vision_suite_run_images frames=[...] runs them one by one.");

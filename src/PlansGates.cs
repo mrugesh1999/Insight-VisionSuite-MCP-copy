@@ -108,7 +108,8 @@ namespace IsvsMcp
 
         static JsonObject LastImport(Ctx c)
         {
-            return c.Entries.LastOrDefault(IsImport);
+            // an unsaved edit (a training switch) or a save of the open job is no design of its own
+            return c.Entries.LastOrDefault(e => IsImport(e) && e.Str("kind") != "edit" && e.Str("kind") != "save");
         }
 
         static JsonObject CurrentDryRun(Ctx c)
@@ -708,6 +709,7 @@ namespace IsvsMcp
             int iDesign = p.Index("design");
             bool pastDesign = p.Node == "done" || p.Index(p.Node) > iDesign;
             if (tool == "import_to_vision_suite" && pastDesign && p.State("design").Str("state") == "done" &&
+                entry.Str("kind") != "edit" && entry.Str("kind") != "save" && entry.Str("design") != null &&
                 entry.Str("design") != p.State("design").Str("design"))
             {
                 if (p.Node == "refine") { p.State("refine")["state"] = "done"; p.State("refine")["at"] = Now(); }

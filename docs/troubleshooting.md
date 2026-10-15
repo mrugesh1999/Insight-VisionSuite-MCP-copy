@@ -120,7 +120,7 @@ it is added automatically. You can also edit `%APPDATA%\ISVS-MCP\config.json`.
 
 **Where are the job report and package?**
 In `Claude-Docs/<Job>/`, next to the job. Ask Claude to *open the job report* or *show the job package*, or use the
-buttons in the dashboard's deliverables.
+report button in the dashboard's top corner.
 
 **How do I stop Claude in the middle of a build or run?**
 Press **Stop** next to the running step in the dashboard (the chat panel or the browser pane). The Vision Suite step

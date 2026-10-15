@@ -396,6 +396,10 @@ namespace IsvsMcp
                 o.Remove("nodes");
                 o.Remove("plan_id");
                 o["state"] = p.Node == "done" ? "done" : p.State(p.Node).Str("state");
+                // the dashboard heads Claude's rows with the step they belong to, and names the job in them
+                var def = p.Node == "done" ? null : p.Def(p.Node);
+                o["node_title"] = def == null ? null : def.Str("title");
+                o["job"] = p.O.Str("job");
                 var from = p.Node == "done" ? "document" : p.Node == "refine" ? "evaluate" : p.Node;
                 o["gates"] = Objs(p.State(from)["gates"]).Select(g => (object)Json.Obj("label", g.Str("kind"), "ok", g.Bool("ok"), "why", g.Str("why"))).ToList();
                 o["waiting"] = NextText(p);
@@ -804,7 +808,7 @@ namespace IsvsMcp
                     message = "The user raised the refine cap to " + Json.AsInt(loop["cap"], 0) + ": \"" + Clip(words, 120) + "\".";
                     var str = Advance(p, er, null, project);
                     SavePlan(p);
-                    if (str.From != str.To) SessionNote(MoveNote(p, str));
+                    if (str.From != str.To) SessionNote(MoveRow(p, str));
                     return ActionResult(p, project, message, str);
                 }
                 var gate = Objs(def["gates"]).FirstOrDefault(g => g.Str("kind") == "user");
@@ -817,7 +821,7 @@ namespace IsvsMcp
                 message = "Recorded the user's approval of the " + name.Replace('_', ' ') + " (chat): \"" + Clip(words, 120) + "\".";
                 var st = Advance(p, e, null, project);
                 SavePlan(p);
-                if (st.From != st.To) SessionNote(MoveNote(p, st));
+                if (st.From != st.To) SessionNote(MoveRow(p, st));
                 return ActionResult(p, project, message, st);
             }
         }
@@ -863,7 +867,7 @@ namespace IsvsMcp
                 st.To = p.Node;
                 st.Waiting = st2.Waiting;
                 SavePlan(p);
-                SessionNote("Plan: " + node.Replace('_', ' ') + " done → " + (p.Node == "done" ? "complete" : p.Node.Replace('_', ' ')));
+                SessionNote(NextRow(p, StepTitle(p, node) + ": done"));
                 return ActionResult(p, project, "Completed '" + node + "'" + (open.Count > 0 ? " with open checks: " + string.Join("; ", open.Select(v => v.Why).ToArray()) : "") + ".", st);
             }
         }
@@ -893,7 +897,7 @@ namespace IsvsMcp
                 st.To = p.Node;
                 st.Waiting = st2.Waiting;
                 SavePlan(p);
-                if (st.From != st.To) SessionNote("Plan: " + node.Replace('_', ' ') + " skipped → " + (p.Node == "done" ? "complete" : p.Node.Replace('_', ' ')));
+                if (st.From != st.To) SessionNote(NextRow(p, StepTitle(p, node) + ": skipped"));
                 return ActionResult(p, project, "Skipped '" + node + "': " + Clip(note, 160) + (node != p.Node && p.Index(node) > p.Index(p.Node) ? " (the plan moves past it when it gets there)" : ""), st);
             }
         }
@@ -917,7 +921,7 @@ namespace IsvsMcp
                 st.Path.Add(node);
                 st.To = node;
                 SavePlan(p);
-                SessionNote("Plan: back to " + node);
+                SessionNote(BackRow(p, node));
                 return ActionResult(p, project, "Back to '" + node + "': it and every later step start again" +
                                                 (p.Index(node) <= p.Index("design") ? "; only evidence from now on counts for the design and later steps" : "; only evidence from now on counts, and their approvals are asked again") + ".", st);
             }

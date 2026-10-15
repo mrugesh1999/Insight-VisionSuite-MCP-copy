@@ -69,16 +69,18 @@ Then the panel turns into a **live dashboard** for the rest of the session, and 
 the **browser pane** beside the chat (it is a page the connector serves on this PC, `http://127.0.0.1:47800/`). It is
 the one place for the session's work; no other panel opens per step:
 
-- **Claude's steps** stream in on the left as it works (a check draws itself when a step finishes; the running step
-  shows what it is doing and for how long).
-- **The picture pane** on the right shows the picture of the newest step that returned one (an image, a contact sheet,
-  a Vision Suite screenshot), large, with what Claude wrote about it. Click an earlier step to see its picture;
+- **The picture** of the newest step that returned one (an image, a contact sheet, a Vision Suite screenshot) runs
+  front and centre across the full width, with what Claude wrote about it. Click an earlier step to see its picture;
   **Latest** follows Claude again.
-- **Stop** sits next to the running step. It ends the Vision Suite step at once (the row and the badge say
-  *Stopped* straight away), and Claude's next step is refused, so Claude stops and reports instead of going on.
-- **The setup** (camera, project, job, images) is a chip in the top corner: hover or tap it for the details.
-- Once Claude has written the report, the finished job's files are listed above the picture: open the report PDF,
-  show the package .zip or the job in File Explorer, or open the package folder.
+- **Claude's work** streams in underneath, newest on top, each row in the job's terms (*Building Cap-EdgeAI in Vision
+  Suite*, *Running Cap-EdgeAI on the 18 training images*) under a heading for its step of the application plan
+  (*Build with verify*), with the plan's next step on top (*Next: Run the training images*). It is one feed of the
+  whole session: scroll the box back through every step (a thin bar shows while the pointer is over it). A check draws
+  itself when a step finishes; the running step shows what it is doing and for how long.
+- **Stop** sits in the top corner while Claude works. It ends the Vision Suite step at once (the row says *Stopped*
+  straight away), and Claude's next step is refused, so Claude stops and reports instead of going on.
+- **The setup** (camera, project, job, images) is a chip in the top corner: hover or tap it for the details. Once
+  Claude has written the report, a button beside it opens the report PDF.
 
 **Start in chat** hands over.
 
@@ -139,7 +141,7 @@ to the job, listed in the dashboard. It contains:
 *Presentation preview using synthetic demo data and illustrative timings, not a new measured inspection run.*
 
 Reports use the Cognex wordmark and design system (Arial Black titles, yellow rules, OK/NG chips) and work offline.
-**Open** next to the report in the dashboard's deliverables opens the PDF.
+The report button in the dashboard's top corner opens the PDF.
 
 <details>
 <summary>Quick Start on a narrow screen</summary>

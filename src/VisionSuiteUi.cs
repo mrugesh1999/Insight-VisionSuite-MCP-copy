@@ -826,6 +826,11 @@ namespace IsvsMcp
             int w = r.R - r.L, h = r.B - r.T;
             if (w <= 0 || h <= 0) throw new ToolException("Vision Suite window is minimised or hidden.");
             var full = Grab(main, hwnd, w, h);
+            // Window positions are in screen pixels, but with display scaling Vision Suite paints at 96 DPI into the
+            // top-left of the capture (e.g. 1218x462 of 1523x578, the rest black). Keep only what it painted, so no
+            // screenshot carries a black border, and work in its pixels from here on.
+            double scale = PaintedScale(full);
+            if (scale < 1) full = CropTo(full, (int)Math.Round(w * scale), (int)Math.Round(h * scale));
             if (part == "display" || part == "window") return full;
 
             // The display shows the image and the grid side by side (split view), the grid over the image (overlay
@@ -861,9 +866,7 @@ namespace IsvsMcp
             // a scroll bar along the bottom limits the image, unless it is the spreadsheet's own (right of the split)
             foreach (var b in bars)
                 if (splitX < 0 || b.L - r.L < splitX - 8) bottom = Math.Min(bottom, b.T - r.T);
-            // Window positions are in screen pixels, but with display scaling Vision Suite paints at 96 DPI: the capture
-            // holds a smaller picture (e.g. 1218x462 of 1523x578, the rest black). Scale the positions to it.
-            double scale = PaintedScale(full);
+            // the child windows' positions are screen pixels too: scale them to the painted picture
             if (scale < 1)
             {
                 if (splitX >= 0) splitX = (int)Math.Round(splitX * scale);
@@ -878,12 +881,16 @@ namespace IsvsMcp
                 try { grid.Toggle(); }
                 catch (ElementNotEnabledException) { return full; }   // the toolbar is disabled for a moment after a job opens
                 catch (InvalidOperationException) { return full; }
+                int pw = full.Width, ph = full.Height;
                 full.Dispose();
                 try { Thread.Sleep(600); full = Grab(main, hwnd, w, h); }
                 finally { try { grid.Toggle(); } catch (ElementNotAvailableException) { } catch (ElementNotEnabledException) { } catch (InvalidOperationException) { } }
-                splitX = w;
+                if (scale < 1) full = CropTo(full, pw, ph);
+                splitX = full.Width;
             }
-            var rect = part == "image" ? new Rectangle(0, 0, Math.Max(1, splitX), Math.Max(1, bottom)) : new Rectangle(splitX, 0, Math.Max(1, w - splitX), h);
+            splitX = Math.Max(0, Math.Min(splitX, part == "image" ? full.Width : full.Width - 1));
+            bottom = Math.Min(bottom, full.Height);
+            var rect = part == "image" ? new Rectangle(0, 0, Math.Max(1, splitX), Math.Max(1, bottom)) : new Rectangle(splitX, 0, Math.Max(1, full.Width - splitX), full.Height);
             if (part == "image") rect = TrimMargins(full, rect);
             var crop = full.Clone(rect, full.PixelFormat);
             full.Dispose();
@@ -902,6 +909,17 @@ namespace IsvsMcp
             while (ph > h / 3) { bool any = false; for (int x = 0; x < pw && !any; x += 3) any = lit(x, ph - 1); if (any) break; ph--; }
             double sx = (double)pw / w, sy = (double)ph / h;
             return sx < 0.98 && Math.Abs(sx - sy) < 0.02 ? (sx + sy) / 2 : 1;
+        }
+
+        /// <summary>The top-left w x h of a capture (the part the window painted); the original is disposed.</summary>
+        private static Bitmap CropTo(Bitmap b, int w, int h)
+        {
+            w = Math.Max(1, Math.Min(w, b.Width));
+            h = Math.Max(1, Math.Min(h, b.Height));
+            if (w == b.Width && h == b.Height) return b;
+            var c = b.Clone(new Rectangle(0, 0, w, h), b.PixelFormat);
+            b.Dispose();
+            return c;
         }
 
         private static Bitmap Grab(AutomationElement main, IntPtr hwnd, int w, int h)

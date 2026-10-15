@@ -12,6 +12,9 @@
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "d1"}, "expect": {"node": "design", "contains": ["Next: preview_sheet of the same design (d1)"]}}
 {"tool": "preview_sheet", "args": {}, "evidence": {"design": "d1"}, "expect": {"node": "build"}}
 {"tool": "import_to_vision_suite", "args": {}, "evidence": {"kind": "build", "design": "d1", "verify": "passed"}, "expect": {"node": "train_run"}}
+{"comment": "A training switch flipped without saving, and a save of the open job without pasting: recorded, the plan stays"}
+{"tool": "import_to_vision_suite", "args": {"start_from": "open", "save": false, "cells": [{"cell": "I7", "name": "Setting_CollectSamples"}]}, "evidence": {"kind": "build", "design": "e1"}, "expect": {"node": "train_run", "case": "unsaved_edit_holds"}}
+{"tool": "import_to_vision_suite", "args": {"start_from": "open", "save_as": "Cap-Orientation.jobx", "overwrite": true}, "evidence": {}, "expect": {"node": "train_run", "case": "unsaved_edit_holds"}}
 {"comment": "The same design dry-run again: recorded, and the line says what the plan waits for"}
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "d1"}, "expect": {"node": "train_run", "line": "Plan (orientation, train_run): this dry run is recorded; still waiting: no 'train' run on the build yet"}}
 {"comment": "Another station's design: recorded, the plan stays"}

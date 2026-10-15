@@ -1,7 +1,45 @@
 # Changelog
 
-## Unreleased
+## 1.2.6 – 2026-10-15
 
+- **The picture first, Claude's work underneath.** The dashboard shows the picture of the selected step (the newest
+  while Claude works) front and centre across the full width, edge to edge at its own proportions with no letterbox, and
+  Claude's note under it. Claude's work runs full width below it as one feed of the whole session, newest on top: a
+  new row comes in at the top and the older ones move down. The box scrolls back through every row (the connector keeps
+  400 instead of 60); the newest-four fold and its "show all" line are gone, and a thin scroll bar shows while the
+  pointer is over the feed.
+- **Rows that follow the application.** Every row names the job and what it does for it ("Building Cap-EdgeAI in Vision
+  Suite", "Running Cap-EdgeAI on the 18 training images", "Running Cap-EdgeAI once on the 36 held-back test images",
+  "Checking the Cap-EdgeAI design (dry run)"), and a quiet heading over each group says which step of the application
+  plan the rows belong to, by name ("Build with verify"). When the plan moves on, the step that comes next is a row of
+  its own on top, under its heading ("Next: Run the training images", "Build with verify: checks passed"), instead of
+  "Plan: build checks passed → train run". The live line and the Stop banner use the same words.
+- **The corner of the product bar.** On the dashboard it holds Stop (while Claude works), one button that opens the
+  finished report (the deliverables card is gone) and the setup chip naming the camera. The Stopped badge is gone: the
+  heading and the stopped row say it. In the side pane the bar stays in view while the page scrolls.
+- **Cleaner status squares.** Done is a solid green square with a white check, failed a solid red square with a white
+  cross, stopped a red outline with a stop square. A failed row no longer also drew the stop square inside its box.
+- **Full screenshots, focused on the step.** With display scaling (125 % on this PC) Vision Suite paints at 96 DPI into
+  the top-left of a capture, so window and display screenshots were about 80 % picture and the rest black. Every capture
+  is now cut to what Vision Suite painted, and the image and sheet parts are found in those pixels. A build's picture
+  is the spreadsheet it wrote; runs and image steps show the picture.
+- **Plain words in the feed.** A switched setting reads "Collect samples switched on (not saved)" instead of
+  "Changing ... Setting_CollectSamples"; a list of images reads "6 images" instead of the raw list; a program error reads
+  "The connector could not do this (...)". The plan line names the plan only ("Plan · Edge AI classification"), the
+  feed has no title, a plan step back reads "Going back to: ..." with why, and only rows that can be clicked (a step
+  with a picture) react to the pointer.
+- **Unsaved edits never move the plan.** Switching Collect samples on and off while collecting training images was
+  recorded as a build of a new design and sent the plan back to the design step. An unsaved edit and a save of the open
+  job without pasting are now recorded as such and leave the plan where it is.
+- **The filmstrip takes a list of images** (for example one class of the training set) as a real list, and every list
+  gets a playback folder of its own: refilling one shared folder left Vision Suite playing files that were gone
+  ("Unable to send image: Parameter is not valid").
+- **No more looping search for a refused cell.** When Vision Suite refused a build's paste, the connector looked for the
+  cell by pasting halves into blank jobs and judged each half by its first cell; a formatted empty cell (a speed panel
+  band such as N12) never shows anything, so it was blamed every time after minutes of new blank jobs. A half is now
+  judged by a cell that shows something, and a single text cell is pasted first: if Vision Suite refuses even that, it
+  takes no pastes at all and the build stops at once with that reason. A design with an Edge AI tool also gets 45 s
+  (instead of 15 s) for its paste to show, since Vision Suite creates the tool's model while it pastes.
 - **Switch emulator stops the emulator.** `workspace_setup action='switch_emulator'` always failed with "The emulator
   Stop button is not available": it pressed `StartStop_Button`, which in Vision Suite's Emulator window is the Start
   button of the configuration group, greyed out while any emulator runs. The running emulator's Stop is the button
@@ -23,6 +61,7 @@
   names left by older versions are read without their `_check_` parts, and work already in the newest backup is not
   backed up twice.
 - `--selftest knowledge` checks the backup folder choice and the job names read from tabs.
+
 
 ## 1.2.5 – 2026-10-15
 

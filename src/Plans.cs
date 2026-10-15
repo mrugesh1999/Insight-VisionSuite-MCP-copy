@@ -897,6 +897,7 @@ namespace IsvsMcp
             e["n"] = 0;
             e["at"] = DateTime.Now.ToString("HH:mm:ss", Inv);
             e["tool"] = tool;
+            string importKind = null;
             switch (tool)
             {
                 case "contact_sheet":
@@ -921,7 +922,12 @@ namespace IsvsMcp
                     e["action"] = args.Str("action") ?? "show";
                     break;
                 case "import_to_vision_suite":
-                    e["kind"] = args.Bool("dry_run") ? "dry_run" : "build";
+                    // an unsaved edit (a training switch, a value tried out) and a save of the open job without pasting
+                    // are not builds: recorded, but they never move the plan
+                    var cells = args.Arr("cells");
+                    bool edit = args.Has("save") && !args.Bool("save");
+                    bool saveOnly = args.Str("start_from") == "open" && (cells == null || cells.Count == 0) && !args.Has("layout") && !args.Has("spec_file");
+                    e["kind"] = importKind = args.Bool("dry_run") ? "dry_run" : edit ? "edit" : saveOnly ? "save" : "build";
                     if (ev == null && !args.Bool("dry_run")) e["verify"] = args.Obj("verify") != null ? "passed" : "unknown";
                     break;
                 case "vision_suite_run_images":
@@ -938,6 +944,8 @@ namespace IsvsMcp
                     if (kv.Key == "images") continue;
                     e[kv.Key == "n" ? "n_images" : kv.Key] = Clone(kv.Value);
                 }
+            // an unsaved edit or a plain save stays one, whatever the tool's evidence calls it
+            if (importKind == "edit" || importKind == "save") e["kind"] = importKind;
             if (r.IsError) e["error"] = true;
             return e;
         }
@@ -982,7 +990,7 @@ namespace IsvsMcp
             // a fresh Quick Start only suggests last time's project: until the user picks it, the work may be another customer's
             if (at == null || !at.Confirmed) { LastAfterToolMs = 0; LastAfterToolSplit = "no project chosen"; return; }
             var sw = Stopwatch.StartNew();
-            string line = null, moved = null;
+            string line = null; string[] moved = null;
             lock (Gate)
             {
                 MemQueue.Clear();
@@ -1018,7 +1026,7 @@ namespace IsvsMcp
                 SavePlan(p);
                 LastAfterToolSplit = "load " + tLoad.ToString("0.0", Inv) + ", gates " + (tAdvance - tLoad).ToString("0.0", Inv) +
                                      ", save " + (sw.Elapsed.TotalMilliseconds - tAdvance).ToString("0.0", Inv);
-                if (st.From != st.To) moved = MoveNote(p, st);
+                if (st.From != st.To) moved = MoveRow(p, st);
             }
             if (line != null) r.Text(line);
             if (moved != null) SessionNote(moved);
@@ -1066,16 +1074,48 @@ namespace IsvsMcp
             return PlanLine(p, st);
         }
 
-        /// <summary>The dashboard row for a move: "Plan: design checks passed → build", "Plan: evaluate failed → refine 1/5".</summary>
-        static string MoveNote(PlanDoc p, Step st)
+        /// <summary>A plan step's title ("Run the training images"); "Plan complete" at the end.</summary>
+        static string StepTitle(PlanDoc p, string node)
         {
-            var to = p.Node == "done" ? "complete" : p.Node.Replace('_', ' ');
-            if (p.Node == "refine") to += " " + Json.AsInt(p.Loop["count"], 0) + "/" + Json.AsInt(p.Loop["cap"], 5) + (p.State("refine").Str("state") == "needs_user" ? ", needs you" : "");
-            var from = (st.From ?? "").Replace('_', ' ');
-            if (st.Failed && st.Judged != null) return "Plan: evaluate failed → " + to;
-            if (p.Node == "design" && p.State("evaluate").Str("state") == "calibrated") return "Plan: calibration run measured → design";
-            if (p.Index(p.Node) >= 0 && (p.Index(st.From) < 0 || p.Index(p.Node) < p.Index(st.From))) return "Plan: back to " + to;
-            return "Plan: " + from + (p.Def(st.From) != null && p.Def(st.From).Str("kind") == "user" ? " approved" : " checks passed") + " → " + to;
+            if (string.IsNullOrEmpty(node)) return null;
+            if (node == "done") return "Plan complete";
+            var d = p.Def(node);
+            var t = d == null ? null : d.Str("title");
+            return string.IsNullOrEmpty(t) ? node.Replace('_', ' ') : t;
+        }
+
+        /// <summary>The dashboard row for a move: the step that comes next, under its own heading ("Next: Run the training
+        /// images", note "Build with verify: checks passed"), or "Going back to: Design, dry run, preview".</summary>
+        static string[] MoveRow(PlanDoc p, Step st)
+        {
+            var from = StepTitle(p, st.From);
+            if (st.Failed && st.Judged != null) return NextRow(p, "The training run did not match the labels");
+            if (p.Node == "design" && p.State("evaluate").Str("state") == "calibrated") return NextRow(p, "Calibration run measured");
+            if (p.Index(p.Node) >= 0 && (p.Index(st.From) < 0 || p.Index(p.Node) < p.Index(st.From))) return BackRow(p, p.Node);
+            return NextRow(p, from + (p.Def(st.From) != null && p.Def(st.From).Str("kind") == "user" ? ": approved" : ": checks passed"));
+        }
+
+        /// <summary>"Next: (the plan's current step)" with why, under that step's heading.</summary>
+        static string[] NextRow(PlanDoc p, string why)
+        {
+            if (p.Node == "done") return new[] { "Plan complete", why, "Plan complete" };
+            var to = StepTitle(p, p.Node);
+            var label = "Next: " + to;
+            if (p.Node == "refine")
+                label += " (round " + Json.AsInt(p.Loop["count"], 0) + " of " + Json.AsInt(p.Loop["cap"], 5) + ")" + (p.State("refine").Str("state") == "needs_user" ? ", needs you" : "");
+            return new[] { label, why, to };
+        }
+
+        static string[] BackRow(PlanDoc p, string node)
+        {
+            var to = StepTitle(p, node);
+            return new[] { "Going back to: " + to, "The job changed, so this step is checked again", to };
+        }
+
+        /// <summary>A plan move as a row of its own in the dashboard (not the note of the tool's row).</summary>
+        static void SessionNote(string[] row)
+        {
+            if (row != null) Session.Milestone(row[0], row[1], row[2]);
         }
 
         static void SessionNote(string text)

@@ -214,6 +214,13 @@ namespace IsvsMcp
         /// hard links: second names for the same files, so it takes no disk space (a copy only if a link is impossible,
         /// e.g. across drives).
         /// </summary>
+        /// <summary>Six hex characters of SHA-1: a short, stable name part for a list of files.</summary>
+        public static string ShortHash(string s)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""))).Replace("-", "").Substring(0, 6).ToLowerInvariant();
+        }
+
         public static string PlaybackFolder(string name, List<string> files)
         {
             var dir = Path.Combine(Housekeeping.PlaybackRoot, Slug(name));

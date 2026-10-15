@@ -210,6 +210,7 @@ namespace IsvsMcp
                             ? " The refused cell is " + bad.Address + ": " + bad.Expression + " (found by pasting parts of the block into a blank job). Change that cell (read_guide 'spreadsheet-primer' lists the paste rules) and build again."
                             : " No single cell is refused on its own: the refusal comes from cells together (for example a name used twice).";
                     }
+                    catch (ToolException tx) { found = " " + tx.Message; Log.Write("Refused cell search: " + tx.Message); }
                     catch (Exception bx) { Log.Write("Could not find the refused cell: " + bx.Message); }
                 }
                 ResetToClean(main, plan, step);
@@ -318,6 +319,10 @@ namespace IsvsMcp
             var sw = Stopwatch.StartNew();
             Func<List<Cell>, bool> refused = part =>
             {
+                // a part is judged by a cell that shows something: a formatted empty cell (a band) never does, and
+                // judging by it blamed such a cell for every refusal (N12 in a speed panel)
+                var probe = part.FirstOrDefault(c => c.Expression.Length > 0);
+                if (probe == null) return false;
                 tries++;
                 // a formula edit left open keeps the toolbar disabled: every try would look refused
                 VisionSuiteUi.CancelStrayEdit(main);
@@ -331,12 +336,18 @@ namespace IsvsMcp
                 try { FailOnNewDialog(before, 1500, "pasting a test part"); }
                 catch (ToolException tx) { return IsRefusedPaste(tx.Message); }
                 // no message: refused when nothing landed
-                var first = part.First().Address;
-                Select(main, display, first);
-                return !WaitFor(8000, () => !VisionSuiteUi.CellText(display, first).EndsWith("(Empty)"));
+                Select(main, display, probe.Address);
+                return !WaitFor(LandWaitMs(part), () => !VisionSuiteUi.CellText(display, probe.Address).EndsWith("(Empty)"));
             };
             // neighbours stay together: a part is a run of cells in row order
             var current = cells.OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+            // first one plain text cell on its own: when Vision Suite refuses even that, it takes no pastes at all right
+            // now and no cell of the design is to blame, so the search would only loop through blank jobs for minutes
+            var text = current.FirstOrDefault(c => c.Expression.StartsWith("'"));
+            if (text != null && refused(new List<Cell> { text }))
+                throw new ToolException("Vision Suite takes no pastes right now: even the text cell " + text.Address + " on its own did not appear, so no cell of the design is to blame. " +
+                                        "Look at Vision Suite for an open dialog or a cell left in edit mode.");
+            step("Vision Suite takes a plain text cell, so a cell of the design is refused: finding it");
             while (current.Count > 1)
             {
                 var a = current.Take(current.Count / 2).ToList();
@@ -350,6 +361,13 @@ namespace IsvsMcp
             step(alone ? "Vision Suite refuses " + current[0].Address + " on its own (" + tries + " tries, " + sw.Elapsed.TotalSeconds.ToString("0") + " s)"
                        : "The last cell pastes on its own; the refusal comes from cells together");
             return alone ? current[0] : null;
+        }
+
+        /// <summary>How long a paste may take to show in the sheet: Vision Suite creates an Edge AI tool (its model and
+        /// workspace) while it pastes, which can take far longer than plain cells, the first time after a start most.</summary>
+        static int LandWaitMs(IEnumerable<Cell> cells)
+        {
+            return cells != null && cells.Any(c => c.Expression.IndexOf("EdgeAI", StringComparison.OrdinalIgnoreCase) >= 0) ? 45000 : 15000;
         }
 
         /// <summary>Pastes single cells (each its own one-cell CopyBufferObject at its own address).</summary>
@@ -406,7 +424,7 @@ namespace IsvsMcp
                     try { if (first == null) first = VisionSuiteUi.Cell(display, plan.FirstCell); return first.Current.HelpText ?? ""; }
                     catch (ElementNotAvailableException) { first = null; return ""; }
                 };
-                if (!WaitFor(15000, () => !text().EndsWith("(Empty)")))
+                if (!WaitFor(LandWaitMs(plan.BlockCells), () => !text().EndsWith("(Empty)")))
                     throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty): Vision Suite refused it.");
                 step("Paste landed: " + Cell.Clip(text(), 90));
             }

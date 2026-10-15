@@ -392,8 +392,9 @@ namespace IsvsMcp
             bool playback = (args.Has("playback") ? args.Bool("playback") : true) && images.Count > 0;
             // the filmstrip the user loaded may already hold these images (frame "0096" = Image_0096_...bmp): then the run
             // steps through it with the Record/Playback buttons, as a person would, instead of opening every file
+            // a filmstrip that already holds the images is used as it is (loading it again opens the folder dialog for nothing)
             List<string> filmFiles = null, filmFrames = null;
-            if (!playback && images.Count > 0)
+            if (images.Count > 0)
             {
                 try
                 {
@@ -583,8 +584,11 @@ namespace IsvsMcp
                           (byFile ? ", each opened with File > Open Image" : ", shown from the Record/Playback filmstrip") +
                           ". Results are the job's own CSV log lines (" + log.File + "), from the job as it is open in Vision Suite; nothing was saved.");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
-            int idx = 0, passes = 0, fails = 0, shotsSent = 0;
+            int idx = 0, passes = 0, fails = 0, shotsSent = 0, resultErrors = 0;
             var times = new List<double>();
+            // the per-image results the application plan judges (against the labels) and the report shows
+            var perImage = new List<object>();
+            var design = JobPackage.BuiltDesign(jobFile);
             // frames are shown with the Record/Playback buttons in filmstrip order (one pass); each press runs the job once
             // and the job writes one line, which is also the sign that it has finished
             int filmPos = -1;
@@ -654,6 +658,20 @@ namespace IsvsMcp
                     }
                     if (send && png != null && shotsSent < 12) { result.Image(maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                     try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                    var values = new JsonObject();
+                    int resErrs = 0;
+                    foreach (var kv in named)
+                    {
+                        double v;
+                        if (double.TryParse(kv.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) values[kv.Key] = JsonNumber.From(v);
+                        else if (kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) && kv.Value.IndexOf("ERR", StringComparison.OrdinalIgnoreCase) >= 0) resErrs++;
+                    }
+                    resultErrors += resErrs;
+                    double ms = total == null ? double.NaN : Json.AsDouble(total, double.NaN);
+                    perImage.Add(Json.Obj("name", file != null ? Path.GetFileName(file) : label, "label", sets == null || file == null ? null : sets.LabelOf(file),
+                                          "set", set ?? (sets == null ? null : sets.SetOfName(label)),
+                                          "pass", pass.HasValue ? (object)pass.Value : null, "ms", double.IsNaN(ms) ? null : (object)Math.Round(ms, 1), "errs", 0,
+                                          "result_errs", resErrs, "values", values));
                 }
             }
             sb.AppendLine();
@@ -669,6 +687,14 @@ namespace IsvsMcp
                                        "at", DateTime.Now.ToString("HH:mm"));
             Session.Note("run", "Ran " + frames.Count + (setName != null ? " " + setName : "") + " image(s): " + passes + " PASS, " + fails + " FAIL" +
                          (times.Count > 0 ? ", avg " + times.Average().ToString("0") + " ms" : ""));
+            // the plan judges this run like any other: the CSV log path gave it no per-image results before ("0 train image(s)")
+            int testImages = perImage.OfType<JsonObject>().Count(i => i.Str("set") == "test");
+            var evSet = setName;
+            if ((evSet == null || evSet == "mixed") && testImages > 0 && testImages == perImage.Count) evSet = "test";
+            result.Evidence = Json.Obj("set", evSet, "test_images", testImages, "design", design, "n", frames.Count, "pass", passes, "fail", fails, "errors", 0,
+                                       "result_errors", resultErrors,
+                                       "max_ms", times.Count > 0 ? (object)Math.Round(times.Max(), 1) : null, "avg_ms", times.Count > 0 ? (object)Math.Round(times.Average(), 1) : null,
+                                       "images", perImage);
             // results and screenshots are recorded for the report; the report itself is written once, by document_job, when the job is final
             result.Text("Recorded for the report: " + frames.Count + " image(s). The report is written once, with document_job, when the job is final.");
             return result;

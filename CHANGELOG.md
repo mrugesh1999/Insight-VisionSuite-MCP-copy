@@ -34,6 +34,13 @@
 - **The filmstrip takes a list of images** (for example one class of the training set) as a real list, and every list
   gets a playback folder of its own: refilling one shared folder left Vision Suite playing files that were gone
   ("Unable to send image: Parameter is not valid").
+- **Runs read from the job's CSV log are judged.** A job that logs a line per image (the default layout) ran its images
+  from the log, but the run gave the application plan no per-image results ("0 train image(s)"), so the evaluate step
+  never judged it against the labels. It now gets the same results as a run read from the grid.
+- **The filmstrip is not loaded again for nothing.** `vision_suite_run_images` uses a Record/Playback filmstrip that
+  already holds the images, as its description said (it only did with `playback=false`). The folder dialog gets 20 s
+  (a folder of large images in the "Large icons" view kept it busy for over 8 s), and a dialog that does not close is
+  reported as still open instead of "closed again".
 - **No more looping search for a refused cell.** When Vision Suite refused a build's paste, the connector looked for the
   cell by pasting halves into blank jobs and judged each half by its first cell; a formatted empty cell (a speed panel
   band such as N12) never shows anything, so it was blamed every time after minutes of new blank jobs. A half is now

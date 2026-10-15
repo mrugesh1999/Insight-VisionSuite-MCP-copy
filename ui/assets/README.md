@@ -8,7 +8,7 @@ panels and the report use them.
   remains Cognex's; the outlines are unchanged.
 - `design-tokens.css`: colours, type stacks (Arial Black / Arial, system fonts, nothing downloaded), spacing and the
   shared controls of the in-chat panels, with light and dark values.
-- `quick-start.css`, `image-walkthrough.css`, `report-viewer.css`: the three in-chat panels.
+- `quick-start.css`: the in-chat panel and live dashboard (also the side-pane dashboard, `html.pane`).
 - `report.css`: the job and application report (16:9 pages, printed to PDF). It uses fixed paper colours.
 
 Run `python scripts/sync-ui-assets.py` after changing a stylesheet: it embeds the tokens and the panel's stylesheet

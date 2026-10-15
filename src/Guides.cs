@@ -15,19 +15,20 @@ namespace IsvsMcp
 
         // \n line breaks (not a verbatim string) so the length does not depend on the file's line endings
         public const string ServerInstructions =
-            "Connector for Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): Claude designs, builds, tests and documents spreadsheet jobs (.jobx) with the user.\n\n" +
-            "SAFETY: never write, edit or sign a .jobx file: only Vision Suite saves jobs. Never upload or copy the customer's images anywhere: " +
-            "contact_sheet, view_image and analyze_image read them on this PC. Keep backups: never pass backup_current=false unless the user said so. " +
+            "Cognex In-Sight Vision Suite on this PC (In-Sight 26.2): design, build, test and document spreadsheet jobs (.jobx) with the user.\n\n" +
+            "SAFETY: never write, edit or sign a .jobx file: only Vision Suite saves jobs. Never upload or copy the customer's images: the image tools " +
+            "read them on this PC. Keep backups: never pass backup_current=false unless the user said so. " +
             "Ask the user not to touch Vision Suite while a tool drives it.\n\n" +
-            "START: call quick_start first in a fresh session or for a new project, never otherwise. In its panel the user picks camera, project folder, " +
-            "job and images: do not ask in the chat; point to the panel in one sentence and end your turn. It then becomes a live dashboard. Within the same project, " +
-            "or without a panel, use workspace_setup (choose, ready, switch_emulator), never a new quick_start. When the user moves to a new project, " +
-            "recommend Quick Start.\n\n" +
+            "START: quick_start only in a fresh session or for a new project. In its panel the user picks camera, project folder, " +
+            "job and images: do not ask in the chat; point to the panel in one sentence and end your turn. Within the same project, " +
+            "or without a panel, use workspace_setup (choose, ready, switch_emulator). For a new project, recommend Quick Start.\n\n" +
+            "DASHBOARD: with a browser pane (Code tab), open the LIVE DASHBOARD url from quick_start/workspace_setup there once per session. " +
+            "STOPPED = the user's Stop: end your turn and report, never retry.\n\n" +
             "IN-SIGHT RULES (violations fail with 'WebException: NotFound'): only Cognex In-Sight functions, syntax from lookup_function; cell names " +
             "use letters, digits and _ only, unique; GetJobTimeOutElapsed/GetJobTimeOutRemaining is the whole formula, on single cells or comma lists (no ranges); " +
             "plot an If/Choose text result from its own cell; no circular references; A0 stays AcquireImage(); result text inside the image, top-left; " +
             "interactive regions and controls, not X/Y numbers; names Setting_*, Result_*, Speed_*; always report Speed_TotalMs.\n\n" +
-            "ORDER: study and label the images, solve it locally (analyze_image), then job_plan start picks the application graph; each result's Plan: " +
+            "ORDER: study and label the images, solve it locally (analyze_image), then job_plan start; each result's Plan: " +
             "line names the next step (dry_run, preview_sheet, import start_from='blank' with verify, run 'train', 'test' once, document_job). " +
             "job_memory keeps the user's facts. Connector bugs: report_issue, never edit its source.\n\n" +
             "Full method, layout template and rules: read_guide.";
@@ -45,13 +46,15 @@ The full working method. The server instructions carry only the short version, b
 - Within the same project never reopen Quick Start: another camera, job, image folder or a fresh emulator is a workspace_setup call (choose, ready, switch_emulator) from the user's words, and the dashboard follows.
 - When the user moves on to a new project (another customer or project folder), recommend Quick Start: say in one sentence that a fresh session (or the Quick Start panel, if they prefer to stay) checks the PC and sets up the new project cleanly, and call quick_start when they agree. Guide the user this way when they seem unsure how to begin or switch.
 - Without a panel, or when the user asks in the chat, use workspace_setup.
+- The live dashboard is also a local page (its address is the LIVE DASHBOARD line of quick_start and workspace_setup, http://127.0.0.1:47800/ or the next free port). In the Code tab of the Claude desktop app, open it once per session in your built-in browser pane (preview_start with that url): it is the one place for the session's work. Every step streams in, the picture each step returned shows large with your title and note, and the user has a Stop button there. No other panel opens per step.
+- Stop: the user's Stop button ends the Vision Suite operation running now at once (its work is aborted if it does not end at its next step), and your next call to the connector returns STOPPED (once). Then end your turn: say in a sentence or two what was done and what was not, and wait. Never retry or work around a stop; check Vision Suite (vision_suite_status) before the next build, because a dialog or a half-finished edit can be left.
 - Spreadsheet cameras: IS2802, 3800, 3900, 6900 controller, 8900 and L38. Advantage cameras are EasyBuilder-only.
 - quick_start also shows whether the Edge AI USB licence key is plugged in, and warns when a different connector version is installed than the one running: then the user quits the Claude desktop app from the tray and opens it again.
 
 ## Images
 
 - The connector reads images on this PC. Never upload or copy the customer's images into a chat sandbox.
-- Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a note saying what you check: it shows large in the chat so the user follows your reasoning). Measure with analyze_image.
+- Look with contact_sheet (many numbered thumbnails at once) and view_image (one image, with a title and a note saying what you check: it shows large in the live dashboard so the user follows your reasoning). Measure with analyze_image.
 - The project's images are all the images in its folder and sub-folders. Split them with image_sets: 80 % training, 20 % held-back test by default, adapted to the tools and the data. Edge AI tools learn from the labelled training images (every class in both sets, enough training images per class); rules-based tools are tuned on the training images, and with a large set a smaller training subset that covers every class and variation is enough to develop on. The test set measures the finished job once. Label every image.
 - A new job gets its own folder <project>\<Name>-Claude-<MMdd-HHmm>; images are never copied.
 

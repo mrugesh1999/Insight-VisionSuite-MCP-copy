@@ -17,7 +17,7 @@ Claude desktop app) to build, test and document Cognex In-Sight jobs in In-Sight
 
 | | |
 |---|---|
-| **Network** | None. No internet access, no telemetry, no update checks. |
+| **Network** | No internet access, no telemetry, no update checks. The only listener is the live dashboard page on the loopback address (`http://127.0.0.1:47800/`, or the next free port up to 47819): other PCs cannot reach it, it refuses other host names, and it only answers the dashboard's own calls (session state, step pictures, opening a deliverable, Stop). |
 | **Rights** | Runs as the signed-in user. Never needs or asks for administrator rights. |
 | **Reads** | The folders the user chooses (jobs, images), the installed Cognex In-Sight files (help, versions), Vision Suite's emulator settings. |
 | **Writes** | Next to the user's jobs: `Claude-Docs`, `Claude-Designs`, `Claude-Runs`, `Claude-Backups`. Its settings: `%APPDATA%\ISVS-MCP\config.json`. Its own log and caches: `%LOCALAPPDATA%\ISVS-MCP\` (`logs\` kept 14 days, `issues.md` from the report_issue tool, the reference-index cache, playback hard links). When installed: `%LOCALAPPDATA%\Programs\insight-vision-suite-mcp\` and the Claude configuration. |

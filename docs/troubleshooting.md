@@ -120,7 +120,17 @@ it is added automatically. You can also edit `%APPDATA%\ISVS-MCP\config.json`.
 
 **Where are the job report and package?**
 In `Claude-Docs/<Job>/`, next to the job. Ask Claude to *open the job report* or *show the job package*, or use the
-buttons in the job report panel.
+buttons in the dashboard's deliverables.
+
+**How do I stop Claude in the middle of a build or run?**
+Press **Stop** next to the running step in the dashboard (the chat panel or the browser pane). The Vision Suite step
+ends at once and Claude's next step is refused, so Claude stops and tells you what was done. Stopping Claude's turn in
+the chat alone does not end a Vision Suite operation that is already running in the connector.
+
+**The dashboard in the browser pane says the connector is not answering.**
+The Claude app restarted the connector. The page reconnects by itself when it is back (same address); the steps of the
+old connector are gone. If it stays offline, ask Claude for the dashboard address again (another connector process may
+have taken the port).
 
 ## Logs
 

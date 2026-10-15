@@ -1,13 +1,14 @@
 # How it works (for contributors)
 
 The connector is one Windows program, `isvs-mcp.exe`, written in C# 5 for .NET Framework 4.8 and compiled with the
-`csc.exe` that ships with Windows (`build.ps1`). There are no NuGet packages, no installer framework and no network
-access. The Claude desktop app (its Code tab and chats) or Claude Code in a terminal starts it and talks to it over
+`csc.exe` that ships with Windows (`build.ps1`). There are no NuGet packages, no installer framework and no internet
+access (the one listener is the live dashboard page on `127.0.0.1`, see below). The Claude desktop app (its Code tab and chats) or Claude Code in a terminal starts it and talks to it over
 stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io).
 
 ```
  Claude desktop app (Code tab, chats) / Claude Code in a terminal
-      |  MCP over stdio (JSON-RPC)             in-chat panels (MCP Apps): ui/quick-start.html, ui/job-report.html
+      |  MCP over stdio (JSON-RPC)             in-chat panel (MCP Apps): ui/quick-start.html, also served as the
+      |                                        side-pane dashboard on http://127.0.0.1:47800/ (Dashboard.cs)
       v
  McpServer.cs  ----------------------------  tools/list, tools/call, resources (guides + panels), prompts, progress
       |
@@ -110,16 +111,33 @@ waits up to 45 s (9 minutes for Claude Code). If the work is still running it re
 panel calls `wait_for_task`. `notifications/progress` is sent while waiting. Only one Vision Suite operation runs at a
 time.
 
-## In-chat panels (MCP Apps)
+## The in-chat panel and the side-pane dashboard
 
-Tools with `_meta.ui.resourceUri` show an HTML panel in hosts that support MCP Apps, such as Claude Desktop. The
-panels:
+Only `quick_start` has `_meta.ui.resourceUri`: it shows the Quick Start panel in hosts that support MCP Apps, such as
+Claude Desktop. Every other step streams into that one panel's dashboard instead of opening a panel of its own (the
+host gives each tool call with a panel its own copy, so per-step panels would pile up in the chat). The panel:
 
-- are plain HTML and JavaScript embedded in the exe, with no external scripts
-- talk to the host with JSON-RPC over `postMessage`: `ui/initialize`, `tools/call`, `ui/message`,
+- is plain HTML and JavaScript embedded in the exe, with no external scripts
+- talks to the host with JSON-RPC over `postMessage`: `ui/initialize`, `tools/call`, `ui/message`,
   `ui/request-display-mode`
-- receive tool results as `ui/notifications/tool-result`; the tools return `structuredContent` for them
-- fall back to the plain-text result in hosts without panels
+- receives the tool result as `ui/notifications/tool-result`; the tools return `structuredContent` for it
+- falls back to the plain-text result in hosts without panels
+- polls `session_status` for the stream of steps (`Session.cs`): every tool call is a row, a long Vision Suite task
+  keeps its row running until its background task ends, and a step that returned a picture keeps it (newest 12) for
+  `image_preview`. A picture step carries Claude's `title` and `note`.
+
+`Dashboard.cs` serves the same page at `http://127.0.0.1:47800/` (the next free port up to 47819 when another connector
+process holds it) with `<meta name="isvs-pane">`: the page then shows only the dashboard and sends its calls as
+`POST /call` instead of `postMessage`. Claude opens it in the Code tab's browser pane (the `LIVE DASHBOARD` line of
+`quick_start` and `workspace_setup`). The listener is loopback only, refuses other `Host` names, needs the
+`X-Isvs-Dashboard` header (which another site's page cannot send without a preflight) and answers only the panel tools:
+`session_status`, `image_preview`, `open_path`, `stop_task`.
+
+**Stop** (`stop_task`, `Tasks.StopFromUser`): the running Vision Suite task's result becomes STOPPED and its `Done`
+is set, so a waiting call returns at once and its row says *stopped*. The work throws at its next step report; after a
+1.5 s grace the thread is aborted (a long Vision Suite wait reports no steps). No new task starts until it has let go.
+Claude's next call is refused with STOPPED once (kept three minutes), unless a wait already handed Claude the stop.
+`--selftest dashboard` checks all of this on stand-in tasks.
 
 `browse_folders` lets the Quick Start panel choose the project folder without leaving the chat.
 

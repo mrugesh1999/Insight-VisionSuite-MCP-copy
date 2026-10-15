@@ -28,7 +28,6 @@ namespace IsvsMcp
                 Name = "import_to_vision_suite",
                 Title = "Build job in Vision Suite",
                 ReadOnly = false,
-                Meta = UiMeta(JobReportUi),
                 Description =
                     "Turns a Claude design into a real, signed .jobx in one call, with no manual steps. Describe the job with 'layout' (the standard layout " +
                     "template: title, notes, settings, steps of Cognex tools, results, per-part tables; see isvs://guide/design-files) and/or exact 'cells'. " +
@@ -103,7 +102,6 @@ namespace IsvsMcp
                 Name = "vision_suite_run_images",
                 Title = "Run job on test images",
                 ReadOnly = false,
-                Meta = UiMeta(JobReportUi),
                 Description = "Runs the job that is open in Vision Suite on test images and reports, per image, every named result cell " +
                               "(Claude-built jobs name them Result_* and Speed_*; Speed_TotalMs is the total inspection time in ms), the #ERR count and screenshots. " +
                               "images='train' while developing (fast), images='test' once at the end to measure the job on images it was never tuned on " +
@@ -129,13 +127,12 @@ namespace IsvsMcp
             {
                 Name = "vision_suite_snapshot",
                 Title = "Run on image & capture",
-                Meta = UiMeta(WalkthroughUi),
-                Description = "Shows what Vision Suite shows, big, in the chat: optionally loads an image file (or a filmstrip frame) so the job runs on it, " +
+                Description = "Shows what Vision Suite shows, big, in the live dashboard: optionally loads an image file (or a filmstrip frame) so the job runs on it, " +
                               "then returns a screenshot of the In-Sight image with its graphics (or the sheet / whole display). Add a 'note' saying what to look at.",
                 InputSchema = S.Object(S.Props(
                     "image", S.Str("Image file to load first (Open Image), e.g. 'images/part_07.bmp' in the project folder."),
-                    "title", S.Str("Short title shown above the screenshot in the chat."),
-                    "note", S.Str("What the user should look at - shown with the screenshot in the chat."),
+                    "title", S.Str("Short title shown above the screenshot in the dashboard."),
+                    "note", S.Str("What the user should look at - shown with the screenshot in the dashboard."),
                     "frame", S.Str("Filmstrip frame: its label, e.g. '0013', or its position, e.g. '#13' (labels repeat when two files share a number). Omit both to capture the current image."),
                     "part", S.Enum("What to capture (default image).", "image", "sheet", "display", "window"),
                     "max_size", S.Int("Longest side in pixels (default 1600).", 200, 4096)))
@@ -147,7 +144,6 @@ namespace IsvsMcp
                 Name = "document_job",
                 Title = "Job report & package",
                 ReadOnly = false,
-                Meta = UiMeta(JobReportUi),
                 Description = "Writes (or refreshes) the job package next to a job: the job and application report in the Cognex feasibility-deck style as " +
                               "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
                               "resolution from the reference data, results per training and test set with inspection times, OK/NG evidence images, how the job " +
@@ -168,16 +164,6 @@ namespace IsvsMcp
                     "open", S.Bool("Open the report (PDF if it was made) on the user's PC (default false).")), "job"),
                 Handler = DocumentJob
             });
-            server.Tools.Add(new ToolDef
-            {
-                Name = "job_report_view",
-                Title = "Job report (panel)",
-                // only the in-chat job report panel calls this (it returns the whole report page)
-                Meta = Json.Obj("ui", Json.Obj("visibility", Json.Arr("app"))),
-                Description = "Returns the HTML of a job's report for the in-chat job report panel. Not for the model: use document_job.",
-                InputSchema = S.Object(S.Props("job", S.Str("The .jobx.")), "job"),
-                Handler = JobReportView
-            });
         }
 
         /// <summary>What the report's application pages read (the design's "application" block).</summary>
@@ -193,21 +179,6 @@ namespace IsvsMcp
             "'How the job measures' pages: an image with the job's regions drawn on it (as in view_image), one figure per part type or variation " +
             "(e.g. a gray and a black part), two per page. " +
             "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
-
-        private ToolResult JobReportView(JsonObject args)
-        {
-            var job = Cfg.Resolve(args.Str("job"));
-            var html = Path.Combine(JobPackage.Folder(job), Path.GetFileNameWithoutExtension(job) + ".html");
-            // the panel shows the report there is; it never writes one (the report is written once, by document_job)
-            var r = new ToolResult().Text("Job report of " + Cfg.Display(job) + " shown in the chat.");
-            var o = JobPackage.Paths(job);
-            o["html"] = File.Exists(html) ? File.ReadAllText(html, Encoding.UTF8)
-                : "<!doctype html><meta charset=\"utf-8\"><body style=\"font:14px Arial,sans-serif;margin:24px\"><b>No report yet.</b> " +
-                  "The report is written once, when the job is final and every image has been run (document_job).</body>";
-            o["title"] = Path.GetFileNameWithoutExtension(job);
-            r.Structured = o;
-            return r;
-        }
 
         private ToolResult DocumentJob(JsonObject args)
         {

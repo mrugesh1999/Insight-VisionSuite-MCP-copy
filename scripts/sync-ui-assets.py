@@ -1,4 +1,4 @@
-"""Embed the canonical styles into the standalone MCP widgets. Python 3, stdlib only.
+"""Embed the canonical styles into the standalone MCP widget (the Quick Start panel and dashboard). Python 3, stdlib only.
 
 Run after editing ui/assets. Not required for Windows builds or end users.
 Use --check in a review to detect stale embedded assets.
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'ui' / 'assets'
-PAGES = [('quick-start.html', 'quick-start.css'), ('job-report.html', 'report-viewer.css'), ('image-walkthrough.html', 'image-walkthrough.css')]
+PAGES = [('quick-start.html', 'quick-start.css')]
 
 stale = []
 for page, css in PAGES:

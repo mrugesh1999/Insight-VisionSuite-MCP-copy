@@ -6,7 +6,13 @@ const http = require('node:http');
 const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const artifacts = path.join(root, 'artifacts/presentation');
-const report = fs.readFileSync(path.join(artifacts, 'demo-report.html'), 'utf8');
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+// the side pane: the connector serves the same page marked as the pane, and answers its calls over HTTP (POST /call)
+const pane = { calls: [], session: { rev: 3, latestPanel: 0, started: true, busy: true, sinceStep: 0, dashboardUrl: 'http://127.0.0.1:47800/',
+  choices: { emulatorModel: 'IS3905M', projectFolder: 'C:/Demo/Project', projectLabel: 'Accounts/Project', job: 'new', imageFolder: 'C:/Demo/Project' },
+  imageSets: { train: 8, test: 2 }, modelInfo: { IS3905M: { width: 2448, height: 2048, mp: 5 } },
+  items: [{ id: 1, at: '10:00:00', label: 'Image 1 - good ring', detail: 'img_01.png', state: 'done', seconds: 0.4, image: true, says: 'Even coating all the way round.' },
+          { id: 2, at: '10:00:05', label: 'Building the job in Vision Suite', detail: 'Ring-Check', state: 'running', seconds: 3, step: 'Pasting cells' }] } };
 // a fresh Quick Start: everything installed, nothing chosen yet, Vision Suite not running
 const fresh = {
   ready: false, installed: true, panelId: 1,
@@ -21,7 +27,7 @@ const fresh = {
   session: { rev: 1, latestPanel: 1, started: false, items: [] }
 };
 const host = `<!doctype html><html><head><style>body{margin:0}iframe{border:0;width:100%;height:1400px}</style></head><body><iframe title="MCP widget" src="/ui/quick-start.html"></iframe><script>
-window.calls=[];window.state=${JSON.stringify(fresh)};window.report=${JSON.stringify(report).replace(/</g, '\\u003c')};window.failNext=false;window.latestPanel=1;
+window.calls=[];window.state=${JSON.stringify(fresh)};window.failNext=false;window.latestPanel=1;
 const frame=document.querySelector('iframe');
 function send(method,params){frame.contentWindow.postMessage({jsonrpc:'2.0',method,params},'*')};window.send=send;
 addEventListener('message',async e=>{const m=e.data;if(!m||!m.method)return;window.calls.push(m);if(m.id===undefined)return;
@@ -39,10 +45,9 @@ if(m.method==='tools/call'){
   result={structuredContent:s};
  } else if(n==='session_status')result={structuredContent:Object.assign({},window.state.session,{rev:window.state.session.rev+(window.latestPanel>1?1:0),latestPanel:window.latestPanel})};
  else if(n==='browse_folders')result={structuredContent:{path:a.path||'C:/Demo',display:a.path?'Accounts/Project':'Accounts',parent:'C:/',folders:a.path?[]:[{name:'Project',path:'C:/Demo/Project',jobs:0,images:4}],here:{jobs:0,images:4}}};
- else if(n==='job_report_view')result={structuredContent:{job:'demo',title:'Ring integrity inspection',report:'demo.pdf',pdf:'demo.pdf',folder:'demo',zip:'demo.zip',html:window.report}};
- else if(n==='image_preview')result=a.step===1?{content:[{type:'image',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',mimeType:'image/png'},{type:'text',text:'step 1'}]}:{isError:true,content:[{type:'text',text:'No picture kept'}]};
+ else if(n==='image_preview')result=a.step===1||a.step===3?{content:[{type:'image',data:'${PNG}',mimeType:'image/png'},{type:'text',text:'step '+a.step}]}:{isError:true,content:[{type:'text',text:'No picture kept'}]};
  else if(n==='open_path')result={content:[{type:'text',text:'Opened'}]};
- else if(n==='document_job')result={structuredContent:{task:{id:'report-task',running:true,step:'Rendering',seconds:1}}};
+ else if(n==='stop_task'){const s=window.state.session;s.rev++;const run=s.items.filter(i=>i.state==='running').pop();if(run){run.state='stopped';run.note='Stopped by you at 10:02:04'}s.busy=false;s.stop={at:'10:02:04',label:run?run.label:'You pressed Stop',released:true};result={content:[{type:'text',text:'Stopped.'}]}}
  else if(n==='wait_for_task')result={structuredContent:{job:'demo'}};
 }
 frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},'*');});
@@ -50,6 +55,28 @@ frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},'*');});
 const server = http.createServer((req, res) => {
   const target = decodeURIComponent(req.url.split('?')[0]);
   if (target === '/host') { res.setHeader('Content-Type', 'text/html'); res.end(host); return; }
+  if (target === '/pane') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(fs.readFileSync(path.join(root, 'ui/quick-start.html'), 'utf8').replace('</head>', '<meta name="isvs-pane" content="1">\n</head>'));
+    return;
+  }
+  if (target === '/call' && req.method === 'POST') {
+    let body = ''; req.on('data', d => { body += d; });
+    req.on('end', () => {
+      const p = JSON.parse(body), s = pane.session; let r;
+      pane.calls.push({ name: p.name, mark: req.headers['x-isvs-dashboard'] });
+      if (p.name === 'session_status') r = { structuredContent: s };
+      else if (p.name === 'stop_task') {
+        s.rev++; const run = s.items.find(i => i.state === 'running');
+        if (run) { run.state = 'stopped'; run.note = 'Stopped by you at 10:00:09'; }
+        s.busy = false; s.sinceStep = 4; s.stop = { at: '10:00:09', label: run ? run.label : 'You pressed Stop', released: false };
+        r = { content: [{ type: 'text', text: 'Stopped.' }] };
+      } else if (p.name === 'image_preview') r = { content: [{ type: 'image', data: PNG, mimeType: 'image/png' }] };
+      else r = { isError: true, content: [{ type: 'text', text: 'Not a dashboard call' }] };
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(r));
+    });
+    return;
+  }
   const file = path.resolve(root, '.' + target);
   if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
   try { res.setHeader('Content-Type', file.endsWith('.html') ? 'text/html' : 'application/octet-stream'); res.end(fs.readFileSync(file)); } catch { res.writeHead(404); res.end(); }
@@ -103,17 +130,38 @@ const server = http.createServer((req, res) => {
     assert.match(await f.locator('.task').nth(1).innerText(), /412 cells/);
     // no setup chips and no run card: the board is Claude's work
     assert.equal(await f.locator('#dashMeta, #result').count(), 0);
-    // a step with a picture opens it below the stream; a step without one is not a button
+    // the picture pane shows the newest step's picture by itself; a step without one is not a button
     assert.equal(await f.locator('.task.pic').count(), 1);
     assert.equal(await f.locator('.task').nth(1).getAttribute('role'), null);
-    await f.locator('.task.pic').click();
-    await f.locator('#shot:visible').waitFor();
     await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#shotImg')?.naturalWidth > 0);
     assert.match(await f.locator('#shotTitle').innerText(), /Looking at an image: img_01\.png/);
-    assert.equal(await f.locator('.task.pic').getAttribute('aria-expanded'), 'true');
-    await f.locator('#shotClose').click(); await f.locator('#shot').waitFor({ state: 'hidden' });
-    await f.locator('.task.pic').focus(); await page.keyboard.press('Enter'); await f.locator('#shot:visible').waitFor();
-    await page.keyboard.press('Escape'); await f.locator('#shot').waitFor({ state: 'hidden' });
+    assert.equal(await f.locator('.task.pic').getAttribute('aria-pressed'), 'true');
+    assert.equal(await f.locator('#shotLatest').isVisible(), false);
+    // a newer picture takes over, with Claude's note; picking the older step holds it until Latest
+    await page.evaluate(() => { const s = state.session; s.rev++; s.items.push({ id: 3, at: '10:01:00', label: 'Image 7 - gap at the top', detail: 'img_07.png', state: 'done', seconds: 0.5, image: true, says: "The band breaks at 12 o'clock." }); });
+    await f.locator('#shotTitle').filter({ hasText: 'Image 7 - gap at the top' }).waitFor();
+    assert.match(await f.locator('#shotSays').innerText(), /12 o'clock/);
+    await f.locator('.task.pic').first().click();
+    await f.locator('#shotTitle').filter({ hasText: 'img_01.png' }).waitFor();
+    await f.locator('#shotLatest:visible').click();
+    await f.locator('#shotTitle').filter({ hasText: 'Image 7' }).waitFor();
+    await f.locator('.task.pic').first().focus(); await page.keyboard.press('Enter');
+    await f.locator('#shotTitle').filter({ hasText: 'img_01.png' }).waitFor();
+    // the setup sits in the corner: the camera on the chip, the rest on hover
+    assert.equal(await f.locator('#setupChipText').innerText(), 'IS3905M');
+    assert.equal(await f.locator('#facts').isVisible(), false);
+    await f.locator('#setupChip').hover(); await f.locator('#facts:visible').waitFor();
+    await page.mouse.move(5, 995);
+    // Stop is at hand while a step runs; the row, the header and the badge say stopped at once
+    await page.evaluate(() => { const s = state.session; s.rev++; s.busy = true; s.items.push({ id: 4, at: '10:02:00', label: 'Running the job on images', detail: 'train', state: 'running', seconds: 2, step: 'Image 3 of 8' }); });
+    await f.locator('#stopBtn:visible').click();
+    await f.locator('#stopped:visible').waitFor();
+    assert.equal(await f.locator('#badge').innerText(), 'STOPPED');
+    assert.equal(await f.locator('#dashEyebrow').innerText(), 'STOPPED BY YOU');
+    await f.locator('.task[data-state="stopped"]').waitFor();
+    assert.equal(await f.locator('#live').isVisible(), false);
+    await page.evaluate(() => { const s = state.session; s.rev++; delete s.stop; });
+    await f.locator('#stopped').waitFor({ state: 'hidden' });
     // once document_job wrote the package: its files, opened or shown in File Explorer
     assert.equal(await f.locator('#deliver').isVisible(), false);
     await page.evaluate(() => { const s = state.session; s.rev++; s.deliverables = { name: 'Ring-Check', job: 'C:/Demo/Project/Ring-Check.jobx', folder: 'C:/Demo/Project/Claude-Docs/Ring-Check',
@@ -153,19 +201,29 @@ const server = http.createServer((req, res) => {
     // a newer Quick Start panel shrinks this one to one line
     await page.evaluate(() => { latestPanel = 2 });
     await f.locator('#compact:visible').waitFor({ timeout: 20000 });
-    // the job report panel: actual generated report, refresh through a task, open errors
-    await page.evaluate(() => document.querySelector('iframe').src = '/ui/job-report.html');
-    await f.locator('#title').waitFor(); await page.evaluate(() => send('ui/notifications/tool-result', { structuredContent: { job: 'demo' } }));
-    await f.locator('#frame').locator('.slide.cover').waitFor(); await f.locator('#open:enabled').waitFor();
-    assert.equal(await f.locator('#frame').locator('.chip.ok').count(), 2);
-    await f.locator('#refresh').click(); await f.locator('#open:enabled').waitFor();
-    await page.waitForFunction(() => calls.some(c => c.params && c.params.name === 'wait_for_task'));
-    await page.evaluate(() => { failNext = true }); await f.locator('#open').click(); await f.locator('#msg.err').waitFor();
-    assert.match(await f.locator('#msg').innerText(), /Test error/);
+    // the side pane: the same dashboard from the connector over HTTP (no chat bridge), the setup steps gone, Stop with the header
+    const pp = await browser.newPage({ viewport: { width: 1000, height: 760 } }); pp.on('pageerror', e => errors.push(e.message));
+    await pp.goto(origin + '/pane');
+    await pp.locator('.task[data-state="running"]').waitFor();
+    assert.ok(await pp.evaluate(() => document.documentElement.classList.contains('pane')), 'The pane layout is on');
+    assert.equal(await pp.locator('#steps').isVisible(), false); assert.equal(await pp.locator('#primary').isVisible(), false);
+    assert.equal(await pp.locator('#h-dash').innerText(), 'Project');
+    assert.match(await pp.locator('#shotTitle').innerText(), /Image 1 - good ring/);
+    assert.match(await pp.locator('#shotSays').innerText(), /Even coating/);
+    await pp.locator('#stopBtn').click();
+    await pp.locator('#stopped:visible').waitFor();
+    assert.equal(await pp.locator('#badge').innerText(), 'STOPPED');
+    await pp.locator('.task[data-state="stopped"]').waitFor();
+    await pp.locator('#stoppedSub').filter({ hasText: 'Letting go' }).waitFor();
+    pane.session.rev++; pane.session.stop.released = true;
+    await pp.locator('#stoppedSub').filter({ hasText: 'Vision Suite is free' }).waitFor({ timeout: 8000 });
+    assert.ok(pane.calls.some(c => c.name === 'stop_task'), 'Stop goes to the connector');
+    assert.ok(pane.calls.every(c => c.mark === '1'), 'Every pane call carries the dashboard header');
+    await pp.close();
     // widths, dark mode and offline assets for every surface
     for (const width of [320, 390, 760, 1280]) {
       await page.setViewportSize({ width, height: 1000 });
-      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/quick-start.html#prepare', '/ui/image-walkthrough.html', '/artifacts/presentation/demo-report.html']) {
+      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/quick-start.html#prepare', '/ui/quick-start.html#pane', '/artifacts/presentation/demo-report.html']) {
         await page.goto(origin + file);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflow at ' + width + ' ' + file);
         assert.ok(await page.evaluate(() => Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)), 'Missing image');
@@ -180,12 +238,12 @@ const server = http.createServer((req, res) => {
     await page.setViewportSize({ width: 760, height: 1000 }); await page.goto(origin + '/ui/quick-start.html#screenshot');
     await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/quick-start-panel.png') });
     await page.setViewportSize({ width: 390, height: 1000 }); await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/quick-start-mobile.png') });
-    await page.setViewportSize({ width: 760, height: 1000 }); await page.goto(origin + '/ui/image-walkthrough.html'); await page.waitForTimeout(300);
-    await page.locator('.shell').screenshot({ path: path.join(root, 'docs/images/image-walkthrough.png') });
+    await page.setViewportSize({ width: 1100, height: 760 }); await page.goto(origin + '/ui/quick-start.html#pane'); await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(root, 'docs/images/dashboard-pane.png') });
     await page.setViewportSize({ width: 1120, height: 700 }); await page.goto(origin + '/artifacts/presentation/demo-report.html');
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, step pictures, deliverables, plan headline and chat hand-off, errors, superseded panel, report task refresh, 4 widths, dark mode, print and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, picture pane, setup popover, Stop, deliverables, plan headline and chat hand-off, errors, superseded panel, side pane over HTTP, 4 widths, dark mode, print and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

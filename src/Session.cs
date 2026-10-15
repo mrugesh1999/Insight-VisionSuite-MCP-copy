@@ -19,8 +19,10 @@ namespace IsvsMcp
         {
             public int Id;
             public DateTime At = DateTime.Now;
-            /// <summary>running, done, failed, or info (a milestone outside any tool call).</summary>
+            /// <summary>running, done, failed, stopped (the user pressed Stop), or info (a milestone outside any tool call).</summary>
             public string Tool, Label, Detail, State = "running", Note;
+            /// <summary>What Claude wrote with a picture (the tool's note), shown with it in the dashboard.</summary>
+            public string Says;
             public double Seconds;
             /// <summary>The background task that ends this row (Tasks.Run), instead of the tool call returning.</summary>
             public string LongTool;
@@ -33,6 +35,7 @@ namespace IsvsMcp
                 var o = Json.Obj("id", Id, "at", At.ToString("HH:mm:ss"), "label", Label, "state", State);
                 if (!string.IsNullOrEmpty(Detail)) o["detail"] = Detail;
                 if (!string.IsNullOrEmpty(Note)) o["note"] = Note;
+                if (!string.IsNullOrEmpty(Says)) o["says"] = Says;
                 if (ImageData != null) o["image"] = true;
                 if (State == "running")
                 {
@@ -137,7 +140,7 @@ namespace IsvsMcp
         {
             switch (tool)
             {
-                case "session_status": case "wait_for_task": case "browse_folders": case "image_preview": case "job_report_view": case "quick_start":
+                case "session_status": case "wait_for_task": case "browse_folders": case "image_preview": case "quick_start": case "stop_task":
                     return true;
                 case "workspace_setup":
                     var a = args == null ? null : args.Str("action");
@@ -152,9 +155,10 @@ namespace IsvsMcp
             if (Quiet(tool, args)) return 0;
             string label, detail;
             Describe(tool, args, out label, out detail);
+            var says = args == null ? null : args.Str("note");
             lock (Gate)
             {
-                var it = new Item { Id = ++_nextItem, Tool = tool, Label = label, Detail = detail };
+                var it = new Item { Id = ++_nextItem, Tool = tool, Label = label, Detail = detail, Says = string.IsNullOrWhiteSpace(says) ? null : Clip(says.Trim(), 900) };
                 Add(it);
                 return it.Id;
             }
@@ -187,12 +191,25 @@ namespace IsvsMcp
             {
                 it.State = "failed";
                 var msg = r.Content.OfType<JsonObject>().Where(c => c.Str("type") == "text").Select(c => c.Str("text")).FirstOrDefault() ?? "";
-                var line = msg.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "";
-                if (line.StartsWith("STOPPED:")) line = line.Substring(8).Trim();
-                it.Note = Clip(line, 140);
+                it.Note = Plain(msg);
             }
             else if (it.State == "running") it.State = "done";
         }
+
+        /// <summary>What went wrong, in the user's words: the STOPPED reason (or the last line) of an error, without plan
+        /// lines and without the sentences meant for Claude ("Call wait_for_task ...", "Tell the user ...").</summary>
+        public static string Plain(string msg)
+        {
+            var lines = (msg ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("Plan:")).ToList();
+            var line = lines.LastOrDefault(l => l.StartsWith("STOPPED:")) ?? lines.LastOrDefault() ?? "";
+            if (line.StartsWith("STOPPED:")) line = line.Substring(8).Trim();
+            var kept = SentenceRx.Split(line).Where(x => x.Length > 0 && !ToClaudeRx.IsMatch(x)).ToArray();
+            return Clip(kept.Length > 0 ? string.Join(" ", kept) : line, 160);
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex SentenceRx = new System.Text.RegularExpressions.Regex(@"(?<=[.!?;])\s+(?=[A-Z(])");
+        private static readonly System.Text.RegularExpressions.Regex ToClaudeRx = new System.Text.RegularExpressions.Regex(
+            @"^\(?(Call|Then call|Use|Pass|Run|Retry|Ask the user|Tell the user|Do not|Don't|Never|If the user|Stop here|See read_guide)\b|\b(wait_for_task|task_id|job_plan|read_guide|vision_suite_status)\b");
 
         /// <summary>Tasks.Run calls this on the tool call's thread: the current row now ends with the task.</summary>
         public static void TaskStarted(string tool)
@@ -213,6 +230,81 @@ namespace IsvsMcp
                 var it = Items.LastOrDefault(x => x.LongTool == tool && x.State == "running");
                 if (it != null) Finish(it, r, seconds);
                 _rev++;
+            }
+        }
+
+        // ---------------------------------------------------------------- the dashboard's Stop button
+
+        private static string _stopAt, _stopLabel;
+        private static int _stopId;
+        private static bool _stopReleased, _stopStuck;
+
+        /// <summary>The user pressed Stop (Tasks.StopFromUser): the running operation's row ends now. With nothing running,
+        /// a row of its own says that Claude's next step stops.</summary>
+        public static void Stopped(string tool, DateTime at, bool idle)
+        {
+            lock (Gate)
+            {
+                var it = tool == null ? null : Items.LastOrDefault(x => x.LongTool == tool && x.State == "running");
+                if (it != null)
+                {
+                    it.State = "stopped";
+                    it.Seconds = (at - it.At).TotalSeconds;
+                    it.Note = "Stopped by you at " + at.ToString("HH:mm:ss");
+                }
+                else
+                {
+                    it = new Item { Id = ++_nextItem, At = at, Tool = "stop", Label = "You pressed Stop", State = "stopped",
+                                    Note = idle ? "Nothing was running in Vision Suite. Claude stops at its next step and reports back." : null };
+                    Add(it);
+                }
+                _stopAt = at.ToString("HH:mm:ss");
+                _stopLabel = it.Label;
+                _stopId = it.Id;
+                _stopReleased = idle;
+                _stopStuck = false;
+                _rev++;
+            }
+        }
+
+        /// <summary>The stopped operation let go of Vision Suite (stuck: it is still inside one Vision Suite call).</summary>
+        public static void Released(string tool, bool stuck)
+        {
+            lock (Gate)
+            {
+                _stopReleased = !stuck;
+                _stopStuck = stuck;
+                _rev++;
+            }
+        }
+
+        /// <summary>The operation the latest Stop ended has let go of Vision Suite.</summary>
+        public static bool StopReleased { get { lock (Gate) return _stopAt != null && _stopReleased; } }
+
+        /// <summary>The latest Stop while it is the newest thing in the stream (null otherwise): the dashboards show it
+        /// until Claude's next step starts.</summary>
+        public static JsonObject LastStop()
+        {
+            lock (Gate)
+            {
+                if (_stopAt == null || Items.Any(x => x.Id > _stopId && x.State != "info")) return null;
+                var o = Json.Obj("at", _stopAt, "label", _stopLabel, "id", _stopId, "released", _stopReleased);
+                if (_stopStuck) o["stuck"] = true;
+                return o;
+            }
+        }
+
+        /// <summary>Seconds since the last step ended (0 while one runs, -1 before any): the dashboards keep Stop at hand
+        /// between Claude's steps for a short while.</summary>
+        public static int SinceLastStep()
+        {
+            lock (Gate)
+            {
+                var work = Items.Where(x => x.State != "info").ToList();
+                if (work.Count == 0) return -1;
+                if (work.Any(x => x.State == "running")) return 0;
+                var last = work.Max(x => x.At.AddSeconds(x.Seconds));
+                return (int)Math.Max(0, (DateTime.Now - last).TotalSeconds);
             }
         }
 
@@ -259,9 +351,27 @@ namespace IsvsMcp
             detail = First(a, "image", "path", "file", "job_file", "job", "query", "function", "name", "model", "emulator_model", "project_folder", "image_folder", "design_file");
             switch (tool)
             {
-                case "view_image": label = "Looking at an image"; break;
+                // a picture's row carries Claude's own title for it, when there is one
+                case "view_image": label = Titled(a, "Looking at an image"); break;
                 case "analyze_image": label = "Measuring " + (a.Str("mode") ?? "the image").Replace('_', ' '); break;
-                case "contact_sheet": label = "Contact sheet of the images"; detail = First(a, "images", "set", "folder"); break;
+                case "contact_sheet": label = Titled(a, "Contact sheet of the images"); detail = First(a, "images", "set", "folder"); break;
+                case "job_plan":
+                    switch (a.Str("action") ?? "status")
+                    {
+                        case "start": label = "Choosing the application plan"; break;
+                        case "approve": label = "Plan step approved"; break;
+                        case "complete": label = "Plan step done"; break;
+                        case "skip": label = "Plan step skipped"; break;
+                        case "back": label = "Plan: going back a step"; break;
+                        default: label = "Checking the plan"; break;
+                    }
+                    detail = First(a, "node", "goal");
+                    if (detail != null) detail = detail.Replace('_', ' ');
+                    break;
+                case "job_memory":
+                    var mem = a.Str("action") ?? "read";
+                    label = mem == "remember" ? "Remembering for this project" : mem == "forget" ? "Forgetting a project note" : mem == "answer" ? "Noting your answer" : "Reading the project memory";
+                    detail = null; break;
                 case "image_sets": label = "Training and test sets"; detail = a.Str("action"); break;
                 case "camera_reference": label = "Camera reference"; break;
                 case "search_reference": label = "Searching the reference library"; break;
@@ -279,7 +389,7 @@ namespace IsvsMcp
                     label = a.Bool("dry_run") ? "Checking the design" : "Building the job in Vision Suite";
                     detail = First(a, "save_as", "design_file", "job_file"); break;
                 case "vision_suite_run_images": label = "Running the job on images"; detail = First(a, "images", "image_folder"); break;
-                case "vision_suite_snapshot": label = "Looking at Vision Suite"; break;
+                case "vision_suite_snapshot": label = Titled(a, "Looking at Vision Suite"); detail = First(a, "image", "frame"); break;
                 case "vision_suite_filmstrip": label = "Loading the Record/Playback filmstrip"; detail = First(a, "images", "folder"); break;
                 case "vision_suite_status": label = "Checking Vision Suite"; detail = null; break;
                 case "document_job": label = "Writing the job report"; break;
@@ -293,6 +403,12 @@ namespace IsvsMcp
                     break;
                 default: label = char.ToUpper(tool[0]) + tool.Substring(1).Replace('_', ' '); break;
             }
+        }
+
+        private static string Titled(JsonObject a, string fallback)
+        {
+            var t = a.Str("title");
+            return string.IsNullOrWhiteSpace(t) ? fallback : Clip(t.Trim().Replace('\n', ' '), 90);
         }
 
         /// <summary>The first argument that is set, made short: a file or folder name, a word, or "12 images".</summary>

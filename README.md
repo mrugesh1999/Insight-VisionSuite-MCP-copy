@@ -6,7 +6,7 @@ Build, test and document **Cognex In-Sight spreadsheet jobs** by talking to Clau
 
 You show Claude the customer's images and say what must pass or fail. Claude then:
 
-1. Studies the images on your PC and walks you through what it sees, image by image, in the chat.
+1. Studies the images on your PC and walks you through what it sees, image by image, in one live dashboard.
 2. Designs the inspection with standard Cognex In-Sight functions, using the Cognex reference library for the
    camera, lens, lighting and wiring (plus your own manuals).
 3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder.
@@ -14,7 +14,7 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, results, inspection times
    and evidence images.
 
-The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no network service or telemetry. Your AI host (the Claude desktop app) controls what conversation and tool content is sent to its model provider.
+The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no internet service or telemetry: its only listener is the live dashboard page on `127.0.0.1`, which only this PC can open. Your AI host (the Claude desktop app) controls what conversation and tool content is sent to its model provider.
 
 <p align="center"><a href="https://github.com/fpresta0607/insight-vision-suite-mcp/releases/latest/download/insight-vision-suite-setup.exe"><img src="docs/images/button-install-claude-code.svg" height="56" alt="Install for Claude Code in the Claude desktop app"></a></p>
 
@@ -26,8 +26,8 @@ The connector runs on your Windows PC, and only Vision Suite writes and signs th
 
 - A **Windows 10 or 11** PC with **In-Sight Vision Suite 3.1+** and the **In-Sight 26.2** package: spreadsheet editor
   and emulator.
-- The **Claude desktop app** for Windows. The connector works best in its **Code** tab, where the Quick Start panel,
-  the image walkthrough and the report appear right in the conversation.
+- The **Claude desktop app** for Windows. The connector works best in its **Code** tab: the Quick Start panel appears
+  in the conversation, and Claude opens the live dashboard in the browser pane beside it.
 - Nothing else. The program needs .NET Framework 4.8, which is part of Windows.
 
 ## Install
@@ -65,11 +65,24 @@ conversation and takes you through three steps, one button each:
 3. **Prepare**: one click opens Vision Suite, starts (or switches) the emulator, connects the editor and loads an
    image. Leave Vision Suite untouched while it works.
 
-Then the panel turns into a **live dashboard** for the rest of the session: Claude's steps stream in as it works (a
-check draws itself when a step finishes; the running step shows what it is doing and for how long). Click a step that
-looked at a picture (an image, a contact sheet, a Vision Suite screenshot) to see that picture again. Once Claude has
-written the report, the finished job's files are listed beside the steps: open the report PDF, show the package .zip or
-the job in File Explorer, or open the package folder. **Start in chat** hands over.
+Then the panel turns into a **live dashboard** for the rest of the session, and in the Code tab Claude also opens it in
+the **browser pane** beside the chat (it is a page the connector serves on this PC, `http://127.0.0.1:47800/`). It is
+the one place for the session's work; no other panel opens per step:
+
+- **Claude's steps** stream in on the left as it works (a check draws itself when a step finishes; the running step
+  shows what it is doing and for how long).
+- **The picture pane** on the right shows the picture of the newest step that returned one (an image, a contact sheet,
+  a Vision Suite screenshot), large, with what Claude wrote about it. Click an earlier step to see its picture;
+  **Latest** follows Claude again.
+- **Stop** sits next to the running step. It ends the Vision Suite step at once (the row and the badge say
+  *Stopped* straight away), and Claude's next step is refused, so Claude stops and reports instead of going on.
+- **The setup** (camera, project, job, images) is a chip in the top corner: hover or tap it for the details.
+- Once Claude has written the report, the finished job's files are listed above the picture: open the report PDF,
+  show the package .zip or the job in File Explorer, or open the package folder.
+
+**Start in chat** hands over.
+
+<p align="center"><img src="docs/images/dashboard-pane.png" width="720" alt="Live dashboard in the browser pane: Claude's steps, the picture of the selected step with Claude's note, and the Stop button"></p>
 
 Claude waits for the panel instead of asking the same questions in the chat. **Use Quick Start for a fresh session or
 a new project only.** Within a project you don't go back through it: tell Claude what to change (*"switch to the
@@ -82,13 +95,11 @@ This walkthrough uses the included demo (synthetic images of 24 rings, so it can
 
 > *Project folder Accounts/Demo-Ring-Check. Build a job that finds every ring and fails the tray if any ring has a gap.*
 
-**1. Claude studies the images, locally.** A contact sheet shows all of them at once; single images open large in
-the chat with Claude's notes, so you can follow its reasoning. It measures the parts (positions, sizes, brightness,
+**1. Claude studies the images, locally.** A contact sheet shows all of them at once; single images show large in
+the dashboard's picture pane with Claude's notes, so you can follow its reasoning. It measures the parts (positions, sizes, brightness,
 lighting fall-off) so every region and threshold has a reason, splits the images into a **training set** and a
 held-back **test set**, labels each image with you, and explains the plan in plain language first. Nothing is
 uploaded.
-
-<p align="center"><img src="docs/images/image-walkthrough.png" width="560" alt="Image walkthrough panel with Claude's note"></p>
 
 **2. Claude designs the sheet and shows you a preview** before anything touches Vision Suite. Every job uses the same
 easy-to-read layout:
@@ -115,7 +126,7 @@ result is drawn inside the image at the top-left: PASS/FAIL, the counts and the 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>
 
 **5. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
-to the job, and in the chat. It contains:
+to the job, listed in the dashboard. It contains:
 
 - a cover and the assessment with three findings
 - the system overview and customer requirements, and the proposed system
@@ -128,7 +139,7 @@ to the job, and in the chat. It contains:
 *Presentation preview using synthetic demo data and illustrative timings, not a new measured inspection run.*
 
 Reports use the Cognex wordmark and design system (Arial Black titles, yellow rules, OK/NG chips) and work offline.
-**Open PDF** is the main action in the chat.
+**Open** next to the report in the dashboard's deliverables opens the PDF.
 
 <details>
 <summary>Quick Start on a narrow screen</summary>
@@ -197,7 +208,7 @@ including the signed job, so it's easy to e-mail.
 
 | Tool | What it does |
 |---|---|
-| `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, follow Claude's work. |
+| `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, then the live dashboard (also in the browser pane) with Stop. |
 | `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator). |
 | `browse_folders`, `choose_path` | Pick a project folder in the chat, or with the Windows picker. |
 | `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets with a label per image (no copies), many images at once, loading the Record/Playback filmstrip. |
@@ -208,7 +219,7 @@ including the signed job, so it's easy to e-mail.
 | `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots. |
-| `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the chat. |
+| `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the dashboard. |
 | `document_job`, `open_path` | Job and application report (PDF and HTML) and package; opens files and folders on your PC. |
 | `view_image`, `analyze_image` | Look at and measure the customer's images: blobs, bands, rings, sectors, ring inspection. |
 | `read_job`, `compare_jobs`, `validate_job`, `get_cells`, `search_jobs` | Read, diff and check any existing job, and find how a function was used before. |

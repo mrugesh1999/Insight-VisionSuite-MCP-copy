@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **One dashboard instead of a panel per step.** `view_image`, `contact_sheet`, `vision_suite_snapshot`,
+  `import_to_vision_suite`, `vision_suite_run_images` and `document_job` no longer open a panel of their own: the host
+  gave every such call a new panel, so a build tried three times left three job-report panels in the chat, and a build
+  that had no report yet showed its raw tool text (the instructions meant for Claude). The image walkthrough and job
+  report panels are removed; everything streams into the one dashboard.
+- **The dashboard opens in the browser pane.** The connector serves the dashboard as a page on this PC
+  (`http://127.0.0.1:47800/`, the next free port up to 47819 for another connector process), and `quick_start` and
+  `workspace_setup` tell Claude to open it in the Code tab's browser pane once per session. It is the same page as the
+  in-chat panel, without the setup steps, and reconnects by itself when the Claude app restarts the connector. The
+  listener is loopback only, refuses other host names, needs the dashboard's own header and answers only the panel's
+  calls (session state, step pictures, opening a deliverable, Stop).
+- **Stop.** A Stop button beside the running step ends the Vision Suite operation at once: its row turns into
+  *Stopped by you at <time>*, the badge reads Stopped, and Claude's waiting call returns STOPPED right away. The work
+  ends at its next step, or is aborted after 1.5 s if it is inside a long Vision Suite wait; no new Vision Suite task
+  starts until it has let go, and the dashboard says when Vision Suite is free. Pressed between steps, Stop makes
+  Claude's next call stop instead (once). Stopping Claude's turn in the chat never ended a running operation; this does.
+- **The picture pane.** The right of the dashboard shows the picture of the newest step that returned one, large, with
+  Claude's title and note under it; clicking an earlier step shows its picture until **Latest**. The setup (camera,
+  project, job, images) is a chip in the top corner with the details on hover or tap.
+- **Notes in plain words.** A failed step's note is its reason without the sentences meant for Claude ("Call
+  wait_for_task ...") or the Plan line; plan and memory steps have names ("Plan step approved", "Remembering for this
+  project").
+- A selected step row no longer breaks its layout (a folder-picker style leaked into it).
+- `--selftest dashboard` (also in CI) checks the page, its guards and Stop on stand-in tasks, without Vision Suite.
+
 ## 1.2.4 – 2026-10-15
 
 - **The Quick Start dashboard stays live while Claude works.** The connector answered every request in order on one

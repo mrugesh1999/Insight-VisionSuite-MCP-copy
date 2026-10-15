@@ -50,11 +50,10 @@ namespace IsvsMcp
             {
                 Name = "contact_sheet",
                 Title = "Contact sheet",
-                Meta = UiMeta(WalkthroughUi),
                 Description =
                     "One picture with many images as numbered thumbnails - the fast, local way to look through a whole image set (sort by orientation, " +
                     "colour, defect type, lighting) without opening each image or uploading anything. images: 'train', 'test', 'all', a folder or files " +
-                    "(default: the project's test images). In Claude Desktop it shows large in the chat with your note; write in 'note' what you are " +
+                    "(default: the project's test images). It shows large in the live dashboard with your title and note; write in 'note' what you are " +
                     "looking for and what you see, so the user can follow along.",
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test', 'all', a folder, or image files."),
@@ -62,8 +61,8 @@ namespace IsvsMcp
                     "count", S.Int("How many images (default 24, max 60).", 1, 60),
                     "columns", S.Int("Thumbnails per row (default: about square).", 1, 12),
                     "thumb", S.Int("Thumbnail width in pixels (default 260).", 80, 600),
-                    "title", S.Str("Short title shown above the sheet in the chat, e.g. 'All 54 cap images'."),
-                    "note", S.Str("What you are checking and what you notice - shown with the sheet in the chat."))),
+                    "title", S.Str("Short title shown above the sheet in the dashboard, e.g. 'All 54 cap images'."),
+                    "note", S.Str("What you are checking and what you notice - shown with the sheet in the dashboard."))),
                 Handler = ContactSheet
             });
             server.Tools.Add(new ToolDef
@@ -82,7 +81,7 @@ namespace IsvsMcp
                 Name = "image_preview",
                 Title = "Image preview (panel)",
                 Meta = AppOnly(),
-                Description = "One image, downscaled, for the in-chat panels (image walkthrough, the dashboard's steps). Not for the model: use view_image.",
+                Description = "One image, downscaled, for the dashboard (the picture a step returned). Not for the model: use view_image.",
                 InputSchema = S.Object(S.Props("path", S.Str("Image path."), "step", S.Int("Or: the dashboard row whose picture to show again (what the step returned)."),
                                                "max_size", S.Int("Longest side (default 1600).", 100, 4096))),
                 Handler = a =>

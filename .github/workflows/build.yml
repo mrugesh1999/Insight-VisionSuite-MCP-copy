@@ -45,6 +45,14 @@ jobs:
           .\bin\isvs-mcp.exe --selftest plans
           if ($LASTEXITCODE -ne 0) { throw 'The plans self-test failed (see the FAIL lines above).' }
 
+      - name: Dashboard self-test (side-pane page, its guards, the Stop button on stand-in tasks)
+        shell: powershell
+        env:
+          ISVS_MCP_CONFIG: ${{ runner.temp }}\isvs-mcp-config.json
+        run: |
+          .\bin\isvs-mcp.exe --selftest dashboard
+          if ($LASTEXITCODE -ne 0) { throw 'The dashboard self-test failed (see the FAIL lines above).' }
+
       - name: Check the demo design (layout template + In-Sight rules)
         shell: powershell
         env:

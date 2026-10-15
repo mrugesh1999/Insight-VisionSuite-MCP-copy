@@ -59,6 +59,7 @@ namespace IsvsMcp
                             "  --plan-replay <file.jsonl>   replay scripted tool results through the application plan (no Vision Suite)\n" +
                             "  --selftest [paths]           decode/re-encode every job found (format regression test)\n" +
                             "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
+                            "  --selftest dashboard         check the side-pane dashboard page and the Stop button on stand-in tasks (no In-Sight needed)\n" +
                             "  --selftest plans [folder]    check the application graphs, router, plan replays and project memory (no In-Sight\n" +
                             "                               needed; test data from tests\\plans or the copy built into the exe)\n" +
                             "  --vs <command>               Vision Suite automation diagnostics (status, capture, menu, title, open, newjob, saveas, dialog, profile)\n" +
@@ -90,6 +91,7 @@ namespace IsvsMcp
                       ", In-Sight editor: " + (tb.Install.ActiveEditor == null ? "none" : tb.Install.ActiveEditor.Version));
             Reference.StartIndex(tb.Cfg, tb.Install);   // index the In-Sight manuals and the user's documents in the background (cached: quick after the first time)
             Housekeeping.AtServerStart();                // old program copies, test temp folders, unused playback folders (background)
+            Dashboard.Start(server);                     // the live dashboard as a local page, for the Code tab's browser pane
             server.Run();
             return 0;
         }
@@ -258,6 +260,7 @@ namespace IsvsMcp
             if (paths.Length == 1 && string.Equals(paths[0], "knowledge", StringComparison.OrdinalIgnoreCase)) return KnowledgeSelfTest();
             if (paths.Length == 1 && string.Equals(paths[0], "rules", StringComparison.OrdinalIgnoreCase)) return RulesSelfTest();
             if (paths.Length >= 1 && string.Equals(paths[0], "plans", StringComparison.OrdinalIgnoreCase)) return PlansSelfTest(paths.Length > 1 ? paths[1] : null);
+            if (paths.Length == 1 && string.Equals(paths[0], "dashboard", StringComparison.OrdinalIgnoreCase)) return DashboardSelfTest.Run(CreateToolbox());
             var files = new List<string>();
             if (paths.Length == 0) foreach (var r in Config.Load().Roots) files.AddRange(JobLibrary.SafeEnumerate(r.Path).Where(JobLibrary.IsJobFile));
             else foreach (var p in paths) files.AddRange(Directory.Exists(p) ? JobLibrary.SafeEnumerate(p).Where(JobLibrary.IsJobFile) : new[] { p });

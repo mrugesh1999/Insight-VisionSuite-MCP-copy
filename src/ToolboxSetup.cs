@@ -11,8 +11,6 @@ namespace IsvsMcp
     public sealed partial class Toolbox
     {
         public const string QuickStartUi = "ui://insight-vision-suite/quick-start.html";
-        public const string JobReportUi = "ui://insight-vision-suite/job-report.html";
-        public const string WalkthroughUi = "ui://insight-vision-suite/image-walkthrough.html";
 
         /// <summary>Tool _meta that shows an in-chat panel (MCP Apps) with the tool's result.</summary>
         public static JsonObject UiMeta(string uri) { return Json.Obj("ui", Json.Obj("resourceUri", uri), "ui/resourceUri", uri); }
@@ -83,6 +81,16 @@ namespace IsvsMcp
             });
             server.Tools.Add(new ToolDef
             {
+                Name = "stop_task",
+                Title = "Stop (panel)",
+                ReadOnly = false,
+                Meta = AppOnly(),
+                Description = "The dashboard's Stop button: ends the Vision Suite operation running now at once, and Claude's next call stops. Not for the model.",
+                InputSchema = S.Object(S.Props()),
+                Handler = a => Tasks.StopFromUser()
+            });
+            server.Tools.Add(new ToolDef
+            {
                 Name = "choose_path",
                 Title = "Choose a file or folder",
                 ReadOnly = false,
@@ -129,22 +137,15 @@ namespace IsvsMcp
                     "wait_seconds", S.Int("How long to wait in this call (default 40).", 1, 600))),
                 Handler = a => Tasks.Wait(a.Str("task_id"), Math.Min(Json.AsInt(a["wait_seconds"] ?? 40, 40) * 1000, Tasks.WaitMs))
             });
-            foreach (var ui in new[]
+            // the one in-chat panel: Quick Start, then the live dashboard (the same page is the side pane's dashboard, see Dashboard)
+            server.Resources.Add(new ResourceDef
             {
-                new[] { JobReportUi, "Job report panel", "In-chat job report (MCP Apps): results and speed per test image, screenshots, sheet picture, settings; buttons to open the files.", "job-report.html" },
-                new[] { QuickStartUi, "Quick Start panel", "Interactive setup panel shown in the chat (MCP Apps): check the PC, choose camera and project, prepare Vision Suite, live recap.", "quick-start.html" },
-                new[] { WalkthroughUi, "Image walkthrough panel", "Shows the images Claude is studying, large, with its notes as it works (MCP Apps).", "image-walkthrough.html" }
-            })
-            {
-                var file = ui[3];
-                server.Resources.Add(new ResourceDef
-                {
-                    Uri = ui[0], Name = ui[1], Description = ui[2],
-                    MimeType = "text/html;profile=mcp-app",
-                    Meta = Json.Obj("ui", Json.Obj("prefersBorder", true)),
-                    Read = () => Guides.Embedded(file)
-                });
-            }
+                Uri = QuickStartUi, Name = "Quick Start panel",
+                Description = "Interactive setup panel shown in the chat (MCP Apps): check the PC, choose camera and project, prepare Vision Suite, then the live dashboard of Claude's work with a Stop button.",
+                MimeType = "text/html;profile=mcp-app",
+                Meta = Json.Obj("ui", Json.Obj("prefersBorder", true)),
+                Read = () => Guides.Embedded("quick-start.html")
+            });
         }
 
         // ================================================================= choices
@@ -570,6 +571,7 @@ namespace IsvsMcp
                 sb.AppendLine("The user now checks the PC, picks the camera model, project folder, job and test images in the panel and presses Prepare; the panel then sends you a message with the choices.");
                 sb.AppendLine("Do NOT ask for any of these in the chat, do not open choose_path, do not call workspace_setup or quick_start yourself, and do not upload or copy the project images anywhere.");
                 sb.AppendLine("Reply with one short sentence pointing to the panel (e.g. \"Pick your camera and project folder in the panel above - I'll take it from there.\") and end your turn.");
+                if (Dashboard.Url != null) sb.AppendLine(DashboardLine());
                 sb.AppendLine();
                 sb.AppendLine("This PC: " + (installed ? "Vision Suite " + Install.VisionSuiteVersion + " with In-Sight " + mm + " editor and emulator installed" : "something is missing (the panel shows what)") +
                               (newest != null ? "; newest In-Sight installed: " + newest : "") + ".");
@@ -608,6 +610,7 @@ namespace IsvsMcp
                 if (matching.Count > 0 && set != null && !matching.Contains(ch.Model)) sb.AppendLine("Camera models whose sensor matches the images: " + string.Join(", ", matching.ToArray()) + ".");
                 if (projectChosen) foreach (var l in PlanAndMemoryLines(ch.Project, false)) sb.AppendLine(l);
                 else if (!string.IsNullOrEmpty(Cfg.DefaultProject)) foreach (var l in PlanAndMemoryLines(Cfg.DefaultProject, true)) sb.AppendLine("Last used project: " + l);
+                if (Dashboard.Url != null) sb.AppendLine(DashboardLine());
             }
 
             // ---------------- structure for the panel
@@ -713,6 +716,9 @@ namespace IsvsMcp
             o["items"] = Session.Recent(full ? 40 : 12);
             o["busy"] = Session.Busy();
             o["elapsed"] = Session.Elapsed();
+            o["sinceStep"] = Session.SinceLastStep();
+            o["stop"] = Session.LastStop();
+            o["dashboardUrl"] = Dashboard.Url;
             o["lastRun"] = Session.LastRun;
             // the application plan and project memory of the chosen project (both cached until their file changes)
             if (Session.ProjectConfirmed)
@@ -735,6 +741,9 @@ namespace IsvsMcp
                                         "projectFolder", Session.ProjectConfirmed ? Cfg.DefaultProject : null,
                                         "projectLabel", Session.ProjectConfirmed && Cfg.DefaultProject != null ? Cfg.Display(Cfg.DefaultProject) : null,
                                         "job", Cfg.DefaultJob, "jobFolder", Cfg.JobFolder, "imageFolder", Cfg.DefaultImages);
+                // the side pane's setup popover has no Quick Start check to read the sensor from
+                var cam = Session.ModelConfirmed && Cfg.DefaultModel != null ? Reference.Camera(Cfg.DefaultModel) : null;
+                if (cam != null) o["modelInfo"] = Json.Obj(Cfg.DefaultModel, Json.Obj("width", cam.Width, "height", cam.Height, "mp", cam.Megapixels, "color", cam.Color));
                 var sets = JobFolders.Load(Cfg.JobFolder);
                 if (sets != null) o["imageSets"] = Json.Obj("train", sets.Train.Count, "test", sets.Test.Count);
                 o["lastCheck"] = Session.LastCheck;
@@ -765,6 +774,14 @@ namespace IsvsMcp
                 return o;
             }
             catch (Exception ex) { Log.Write("Deliverables: " + ex.Message); return null; }
+        }
+
+        /// <summary>Where the live dashboard is, for Claude: the side pane of the Claude desktop app's Code tab shows it.</summary>
+        private static string DashboardLine()
+        {
+            return "LIVE DASHBOARD: " + Dashboard.Url + " - if you have a built-in browser pane (Claude desktop app, Code tab) and it is not open there yet, open it now " +
+                   "(preview_start with this url), once per session. It is the one place for this session's work: every step, the picture each step returned " +
+                   "with your title and note, and the user's Stop button. Do not open other panels or pages per step.";
         }
 
         private ToolResult SessionStatus(JsonObject args)

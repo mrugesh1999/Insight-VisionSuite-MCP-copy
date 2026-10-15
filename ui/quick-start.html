@@ -182,18 +182,28 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .usebar .info { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .usebar .btn { min-height: 30px; padding: 0 var(--s3); font-size: 11px; }
 .recent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.selected { display: grid; grid-template-columns: 4px minmax(0, 1fr); gap: 10px; padding: 8px 10px 8px 0; background: var(--surface); }
-.selected::before { content: ""; background: var(--yellow); }
-.selected strong { display: block; overflow-wrap: anywhere; }
-.selected span { font-size: 12px; color: var(--muted); }
+#selected { display: grid; grid-template-columns: 4px minmax(0, 1fr); gap: 10px; padding: 8px 10px 8px 0; background: var(--surface); }
+#selected::before { content: ""; background: var(--yellow); }
+#selected strong { display: block; overflow-wrap: anywhere; }
+#selected span { font-size: 12px; color: var(--muted); }
 
 /* dashboard: once the workspace is ready the panel stops being a wizard and follows Claude's work.
    One moving thing at a time: the running row's travelling underline and the live label's shimmer. */
 .page.dash { min-height: 0; gap: var(--s4); }
-.dash-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3) var(--s4); }
+.dash-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3) var(--s4); }
 .dash-head h1 { font-size: 22px; line-height: 1.1; overflow-wrap: anywhere; }
 .dash-head .rule { margin-bottom: 0; }
-.dash-head > div:first-child { min-width: 0; max-width: 100%; }
+.dash-head > div:first-child { min-width: 0; flex: 1; }
+/* the setup in the corner: a chip naming the camera; camera, project, job and images on hover or a tap */
+.setup-pop { position: relative; flex: none; padding-bottom: 8px; margin-bottom: -8px; }
+.setup-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--raised); color: var(--ink); cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+.setup-chip .i { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; background: var(--ink); color: var(--bg);
+  font: 700 10px/1 Georgia, "Times New Roman", serif; font-style: italic; }
+.setup-chip:hover, .setup-pop.open .setup-chip { border-color: var(--ink); }
+.setup-pop .facts { display: none; position: absolute; right: 0; top: 100%; z-index: 30; width: min(300px, calc(100vw - 32px)); padding: 2px var(--s3) var(--s2);
+  background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }
+.setup-pop:hover .facts, .setup-pop.open .facts { display: grid; }
 /* the application plan in one line under the eyebrow: type, step, state and the refine loop */
 .plan-line { margin: 3px 0 4px; font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plan-line b { color: var(--ink); }
@@ -201,7 +211,8 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .plan-line .bad { color: var(--fail); font-weight: 700; }
 .plan-line .good { color: var(--ok); font-weight: 700; }
 @media (max-width: 420px) { .plan-line { white-space: normal; } .plan-line span { white-space: nowrap; } }
-.dash-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
+/* Claude's steps on the left, the picture of the step selected there (and the deliverables) on the right */
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: var(--s4); align-items: start; }
 @media (max-width: 640px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
 .card { border: 1px solid var(--line); background: var(--raised); min-width: 0; }
 
@@ -210,9 +221,21 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .stream-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
 .stream-head h2 { font: 700 10.5px/1.3 var(--font-body); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
 .stream-head .count { font-size: 12px; color: var(--muted); }
-.live { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: baseline; padding: var(--s2) 0 var(--s1); }
+.live { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px var(--s3); align-items: center; padding: var(--s2) 0 var(--s1); }
 .live .clock { font-size: 12px; color: var(--muted); }
 .live .live-step { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1em; }
+.live.between .shimmer { animation: none; background: none; color: var(--muted); }
+/* Stop: always at hand while Claude works; it ends the running Vision Suite step at once */
+.btn.stop { min-height: 26px; padding: 0 10px 0 8px; gap: 6px; border-color: var(--fail-chip); color: var(--fail); font-size: 11px; }
+.btn.stop:hover:not(:disabled) { background: var(--fail-chip); color: #fff; }
+.btn.stop:disabled { background: transparent; border-color: var(--line); color: var(--muted); }
+.sq { display: inline-block; width: 8px; height: 8px; background: currentColor; flex: none; }
+.stopped { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px var(--s2); align-items: center; margin: var(--s2) 0 var(--s1);
+  padding: var(--s2) var(--s3); border-left: 3px solid var(--fail-chip); background: var(--hover); }
+.stopped .sq { width: 10px; height: 10px; color: var(--fail-chip); }
+.stopped strong { font-size: 13px; overflow-wrap: anywhere; }
+.stopped .mono { font-size: 12px; color: var(--muted); }
+.stopped-sub { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
 .shimmer { font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @supports ((-webkit-background-clip: text) or (background-clip: text)) {
   .shimmer { background: linear-gradient(90deg, var(--muted) 0 38%, var(--ink) 50%, var(--muted) 62% 100%); background-size: 250% 100%;
@@ -243,6 +266,10 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .task[data-state="done"] .box .tick { stroke: var(--ok); stroke-dashoffset: 0; }
 .task[data-state="failed"] .box rect { stroke: var(--fail); fill: var(--fail); fill-opacity: .12; }
 .task[data-state="failed"] .box .cross { stroke: var(--fail); stroke-dashoffset: 0; }
+.task .box .halt { fill: none; stroke: none; }
+.task[data-state="stopped"] .box rect { stroke: var(--fail); fill: none; }
+.task[data-state="stopped"] .box .halt { fill: var(--fail); stroke: none; }
+.task[data-state="stopped"] .t-note { color: var(--fail); }
 .task.drawn .box path { animation: draw 260ms cubic-bezier(.23, 1, .32, 1) both; }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .task[data-state="info"] .box rect { stroke: none; fill: var(--yellow); fill-opacity: 1; }
@@ -265,7 +292,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .summary[aria-expanded="true"] .chev { transform: rotate(-135deg) translateY(-1px); }
 .stream .empty { margin: var(--s2) 0 var(--s3); color: var(--muted); font-size: 12.5px; max-width: 52ch; }
 
-/* steps that returned a picture open it below the stream */
+/* steps that returned a picture show it in the picture pane */
 .task.pic { cursor: pointer; }
 .task.pic .t-label::after { content: ""; display: inline-block; width: 13px; height: 11px; margin-left: 6px; vertical-align: -1px; background: currentColor; opacity: .6;
   -webkit-mask: var(--pic-icon) no-repeat center / contain; mask: var(--pic-icon) no-repeat center / contain; }
@@ -274,16 +301,22 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .task.pic:hover .t-label, .task.pic:focus-visible .t-label { text-decoration: underline; text-underline-offset: 2px; }
 .task.pic:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .task.pic.selected { opacity: 1; padding-left: 9px; padding-right: 4px; background: var(--hover); box-shadow: inset 3px 0 0 var(--yellow); }
-.shot { padding: var(--s3) var(--s4) var(--s4); border-top: 3px solid var(--yellow); margin: 0; }
-.shot-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s2); }
+.shot { padding: var(--s3) var(--s4) var(--s3); border-top: 3px solid var(--yellow); margin: 0; }
+.shot-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s2); min-height: 28px; }
 .shot-title { min-width: 0; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .shot-nav { display: flex; gap: 2px; flex: none; }
 .btn.icon { min-height: 28px; min-width: 28px; padding: 0 6px; font-size: 18px; line-height: 1; }
-.shot-frame { position: relative; background: var(--black); min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.btn.latest { min-height: 28px; padding: 0 var(--s2); font-size: 11px; }
+.shot-frame { position: relative; background: var(--black); min-height: 160px; display: flex; align-items: center; justify-content: center; }
+.shot-frame.empty { background: var(--surface); border: 1px dashed var(--line-strong); }
 .shot-frame img { display: block; max-width: 100%; max-height: 70vh; height: auto; }
-.shot-msg { margin: 0; padding: var(--s4); color: #bfbfbf; font-size: 12px; }
+.shot-msg { margin: 0; padding: var(--s4); color: #bfbfbf; font-size: 12px; max-width: 42ch; text-align: center; }
+.shot-frame.empty .shot-msg { color: var(--muted); }
+/* what Claude wrote about the picture: its reasoning, in the user's words */
+.shot-says { margin: var(--s2) 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.shot-meta { margin: var(--s2) 0 0; font-size: 11px; color: var(--faint); }
 
-/* side: the finished job's files (black, like the report's evidence pages) and the setup facts */
+/* side: the finished job's files (black, like the report's evidence pages) and the picture pane */
 .side { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .deliver { background: var(--black); border-color: var(--black); color: #f2f2f2; padding: var(--s3) var(--s4) var(--s4); }
 .deliver .eyebrow { color: var(--yellow); display: flex; justify-content: space-between; gap: var(--s2); }
@@ -297,6 +330,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 .btn.on-dark.wide { width: 100%; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; border-top: 2px solid var(--ink); }
 .facts dt, .facts dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.facts dt:last-of-type, .facts dd:last-of-type { border-bottom: 0; }
 .facts dt { font: 700 10px/1.7 var(--font-body); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); padding-right: var(--s4); }
 .facts dd { font-size: 12.5px; overflow-wrap: anywhere; }
 .facts dd .sub { display: block; font-size: 11.5px; color: var(--muted); }
@@ -320,6 +354,17 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 
 /* the chat runs an older copy of the connector than the one installed: say so above everything */
 .restart { display: flex; gap: var(--s2); align-items: baseline; padding: 8px var(--s4); background: var(--yellow); color: var(--black); font-size: 12px; font-weight: 700; }
+
+/* the side pane (the connector serves this page to the browser pane of the Claude desktop app): the dashboard fills the
+   pane, the stream and the picture use its height, the picture stays in view while the stream scrolls */
+html.pane .steps, html.pane #expand, html.pane .demo-note, html.pane #back, html.pane #setupBtn, html.pane #primary { display: none !important; }
+html.pane .shell { min-height: 100vh; display: flex; flex-direction: column; }
+html.pane #main { flex: 1; display: flex; flex-direction: column; }
+html.pane .page.dash { flex: 1; }
+html.pane .viewport { max-height: calc(100vh - 250px); min-height: 180px; }
+html.pane .side { position: sticky; top: var(--s3); }
+html.pane .shot-frame img { max-height: calc(100vh - 290px); }
+@media (max-width: 640px) { html.pane .viewport { max-height: 45vh; } html.pane .side { position: static; } }
 
 /* superseded panel: one quiet line */
 .compact { display: flex; align-items: center; gap: var(--s3); padding: 10px var(--s4); background: var(--black); color: #bfbfbf; font-size: 12px; }
@@ -407,11 +452,22 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     <section class="page dash" id="p-dash" aria-labelledby="h-dash" hidden>
       <div class="dash-head">
         <div><span class="eyebrow" id="dashEyebrow">Workspace ready</span><p class="plan-line" id="planLine" hidden></p><h1 id="h-dash">Ready to build</h1><div class="rule"></div></div>
+        <!-- the setup at a glance: a chip in the corner, the details on hover, focus or tap -->
+        <div class="setup-pop" id="setupPop">
+          <button class="setup-chip" id="setupChip" type="button" aria-expanded="false" aria-controls="facts"><span class="mono" id="setupChipText">Setup</span><span class="i" aria-hidden="true">i</span></button>
+          <dl class="facts" id="facts" aria-label="Setup"></dl>
+        </div>
       </div>
       <div class="dash-grid">
         <section class="card stream" aria-labelledby="h-stream">
           <div class="stream-head"><h2 id="h-stream">Claude's work</h2><span class="count mono" id="streamCount"></span></div>
-          <div class="live" id="live" role="status" aria-live="polite" hidden><span class="shimmer" id="liveLabel"></span><span class="clock mono" id="liveClock"></span><span class="live-step mono" id="liveStep"></span></div>
+          <!-- what runs now, with the user's Stop; after a Stop, what it ended -->
+          <div class="live" id="live" role="status" aria-live="polite" hidden>
+            <span class="shimmer" id="liveLabel"></span><span class="clock mono" id="liveClock"></span>
+            <button class="btn stop" id="stopBtn" type="button" title="Ends the Vision Suite step running now at once; Claude's next step stops and Claude reports back"><span class="sq" aria-hidden="true"></span><span id="stopText">Stop</span></button>
+            <span class="live-step mono" id="liveStep"></span>
+          </div>
+          <div class="stopped" id="stopped" role="status" aria-live="assertive" hidden><span class="sq" aria-hidden="true"></span><strong id="stoppedTitle"></strong><span class="mono" id="stoppedAt"></span><span class="stopped-sub" id="stoppedSub"></span></div>
           <div class="viewport" id="viewport"><ol class="tasks" id="tasks" aria-label="Claude's steps in this session"></ol></div>
           <p class="empty" id="streamEmpty">Nothing yet. Describe the inspection in the chat and Claude's steps stream in here as it works.</p>
           <button class="summary" id="summary" type="button" aria-controls="viewport" aria-expanded="false" hidden><span id="summaryText"></span><span class="chev" aria-hidden="true"></span></button>
@@ -423,20 +479,22 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
             <ul class="files" id="deliverFiles"></ul>
             <button class="btn on-dark wide" id="deliverFolder" type="button">Open the package folder</button>
           </section>
-          <dl class="facts" id="facts"></dl>
+          <!-- the picture of the step selected in the stream (the newest one while Claude works), with Claude's note -->
+          <figure class="card shot" id="shot" aria-labelledby="shotTitle">
+            <figcaption class="shot-head">
+              <span class="shot-title" id="shotTitle">Pictures</span>
+              <span class="shot-nav">
+                <button class="btn ghost latest" id="shotLatest" type="button" hidden>Latest</button>
+                <button class="btn ghost icon" id="shotPrev" type="button" aria-label="Previous step with a picture">&#8249;</button>
+                <button class="btn ghost icon" id="shotNext" type="button" aria-label="Next step with a picture">&#8250;</button>
+              </span>
+            </figcaption>
+            <div class="shot-frame" id="shotFrame"><p class="shot-msg" id="shotMsg">The pictures from Claude's steps show here as it works: the images it studies, contact sheets and Vision Suite screenshots.</p></div>
+            <p class="shot-says" id="shotSays" hidden></p>
+            <p class="shot-meta mono" id="shotMeta" hidden></p>
+          </figure>
         </div>
       </div>
-      <figure class="card shot" id="shot" hidden>
-        <figcaption class="shot-head">
-          <span class="shot-title" id="shotTitle"></span>
-          <span class="shot-nav">
-            <button class="btn ghost icon" id="shotPrev" type="button" aria-label="Previous step with a picture">&#8249;</button>
-            <button class="btn ghost icon" id="shotNext" type="button" aria-label="Next step with a picture">&#8250;</button>
-            <button class="btn ghost icon" id="shotClose" type="button" aria-label="Close the picture">&#215;</button>
-          </span>
-        </figcaption>
-        <div class="shot-frame" id="shotFrame"><p class="shot-msg" id="shotMsg" hidden></p></div>
-      </figure>
     </section>
 
     <div class="actions">
@@ -456,10 +514,27 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   var PAGES = ["check", "choose", "prepare", "dash"];
   var S = { data: null, session: null, rev: -1, page: "check", panelId: 0, busy: false, browse: null, sent: false, superseded: false, userNav: false, lastChange: Date.now() };
   var host = {}, hostOk = false, pending = {}, nextId = 1, pollTimer = null;
+  // the side pane: the connector serves this page itself (http://127.0.0.1:47800/) as the dashboard only, and answers the
+  // panel's own calls over HTTP instead of the chat's MCP Apps bridge
+  var PANE = !!document.querySelector('meta[name="isvs-pane"]');
 
   // ---- MCP Apps bridge: JSON-RPC 2.0 over postMessage with the Claude app ----
-  function post(msg) { window.parent.postMessage(msg, "*"); }
+  function post(msg) { if (!PANE) window.parent.postMessage(msg, "*"); }
+  function paneCall(method, params, ms) {
+    return new Promise(function (resolve, reject) {
+      if (method !== "tools/call") { reject(new Error("Not available in the side pane")); return; }
+      var x = new XMLHttpRequest();
+      x.open("POST", "/call");
+      x.timeout = ms || 15000;
+      x.setRequestHeader("Content-Type", "application/json");
+      x.setRequestHeader("X-Isvs-Dashboard", "1");
+      x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error("The connector sent no answer")); } };
+      x.onerror = x.ontimeout = function () { reject(new Error("The connector is not answering")); };
+      x.send(JSON.stringify(params || {}));
+    });
+  }
   function request(method, params, ms) {
+    if (PANE) return paneCall(method, params, ms);
     var id = nextId++;
     post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
     return new Promise(function (resolve, reject) {
@@ -551,6 +626,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     if (!se) return;
     if (se.rev !== S.rev) S.lastChange = Date.now();
     S.session = se; S.rev = se.rev;
+    if (se.sinceStep != null) S.stepEndAt = se.sinceStep > 0 ? Date.now() - se.sinceStep * 1000 : se.sinceStep === 0 ? Date.now() : null;
     if (S.panelId && se.latestPanel && se.latestPanel > S.panelId) supersede();
   }
   function supersede() {
@@ -564,6 +640,12 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   function installed() { return !!(S.data && S.data.installed); }
   function started() { return !!(S.session && S.session.started); }
   function working() { var se = S.session || {}; return !!(se.busy || se.activity); }
+  // the user's Stop, while it is the newest thing in the stream
+  function stopped() { return (S.session || {}).stop || null; }
+  // Stop stays at hand for a short while between Claude's steps (the next one is refused)
+  var BETWEEN = 20;
+  function sinceStep() { return S.stepEndAt ? Math.floor((Date.now() - S.stepEndAt) / 1000) : -1; }
+  function between() { var s = sinceStep(); return !working() && !stopped() && s >= 0 && s < BETWEEN; }
 
   // ---- rendering ----
   var ICON = {
@@ -741,8 +823,10 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   function renderDash() {
     var c = choices(), se = S.session || {};
     var name = (c.projectLabel || c.projectFolder || "").split(/[\\\/]/).filter(Boolean).pop();
-    $("h-dash").textContent = name || "Ready to build";
-    $("dashEyebrow").textContent = working() ? "Claude is working" : se.deliverables ? "Package ready" : started() ? "Workspace" : "Workspace ready";
+    // the side pane only knows the session, not the Quick Start check: it never claims the workspace is ready
+    $("h-dash").textContent = name || (PANE ? "Claude's work" : "Ready to build");
+    $("dashEyebrow").textContent = stopped() ? "Stopped by you" : working() ? "Claude is working" : se.deliverables ? "Package ready" :
+      PANE ? "Live dashboard" : started() ? "Workspace" : "Workspace ready";
     renderPlan(); renderStream(); renderDeliver(); renderFacts(); renderShot();
   }
 
@@ -776,7 +860,7 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     el.title = p.waiting ? "Next: " + p.waiting : "";
   }
 
-  var BOX = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="1"/><path class="tick" pathLength="1" d="M3.5 7.5 6 10l4.5-5.5"/><path class="cross" pathLength="1" d="M5 5l4 4M9 5 5 9"/></svg>';
+  var BOX = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="1"/><path class="tick" pathLength="1" d="M3.5 7.5 6 10l4.5-5.5"/><path class="cross" pathLength="1" d="M5 5l4 4M9 5 5 9"/><rect class="halt" x="4.5" y="4.5" width="5" height="5"/></svg>';
   var rows = {}, primed = false, stick = true, expanded = false, clockBase = null, clockTimer = null;
   function dur(s) {
     if (s == null) return "";
@@ -789,16 +873,16 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   function makeRow(id) {
     var li = document.createElement("li"); li.className = "task"; li.dataset.id = id;
     li.innerHTML = '<span class="box">' + BOX + '</span><span class="t-main"><span class="t-label"></span><span class="t-detail"></span><span class="t-note"></span></span><span class="t-time"></span>';
-    // a step that returned a picture (an image, a contact sheet, a Vision Suite screenshot) opens it again
-    li.addEventListener("click", function () { if (li.classList.contains("pic")) toggleShot(id); });
+    // a step that returned a picture (an image, a contact sheet, a Vision Suite screenshot) shows it in the picture pane
+    li.addEventListener("click", function () { if (li.classList.contains("pic")) pickShot(id); });
     li.addEventListener("keydown", function (e) {
       if (!li.classList.contains("pic") || (e.key !== "Enter" && e.key !== " ")) return;
-      e.preventDefault(); toggleShot(id);
+      e.preventDefault(); pickShot(id);
     });
     return li;
   }
   function updateRow(li, it) {
-    var prev = li.dataset.state, end = it.state === "done" || it.state === "failed";
+    var prev = li.dataset.state, end = it.state === "done" || it.state === "failed" || it.state === "stopped";
     if (prev !== it.state) {
       li.dataset.state = it.state;
       // the check draws itself when a step finishes in front of the user
@@ -813,9 +897,10 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       li.classList.toggle("pic", pic);
       if (pic) { li.tabIndex = 0; li.setAttribute("role", "button"); } else { li.removeAttribute("tabindex"); li.removeAttribute("role"); }
     }
-    li.classList.toggle("selected", pic && shot.id === it.id);
-    if (pic) li.setAttribute("aria-expanded", shot.id === it.id ? "true" : "false");
-    li.title = pic ? (shot.id === it.id ? "Hide the picture" : "Show the picture from this step") + (it.at ? " (" + it.at + ")" : "") : it.at || "";
+    var shown = pic && shownId() === it.id;
+    li.classList.toggle("selected", shown);
+    if (pic) li.setAttribute("aria-pressed", shown ? "true" : "false");
+    li.title = pic ? (shown ? "Shown in the picture pane" : "Show the picture from this step") + (it.at ? " (" + it.at + ")" : "") : it.at || "";
   }
   function renderStream() {
     var se = S.session || {}, items = se.items || [], ol = $("tasks"), seen = {};
@@ -833,12 +918,12 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     $("streamCount").textContent = work.length ? done + "/" + work.length : "";
     $("streamEmpty").hidden = items.length > 0;
     var running = items.filter(function (i) { return i.state === "running"; }).pop(), a = se.activity, busy = !!(running || a);
-    $("live").hidden = !busy;
     if (busy) {
-      setText($("liveLabel"), (running ? running.label : a.label) + "\u2026");
+      setText($("liveLabel"), (stopping ? "Stopping " : "") + (running ? running.label : a.label) + "\u2026");
       setText($("liveStep"), (running && running.step) || (a && a.step && a.step !== "starting" ? a.step : "") || (running && running.detail) || "");
       clockBase = { at: Date.now(), s: running ? running.seconds || 0 : a.seconds || 0 };
     }
+    renderLive();
     // idle: the newest four rows, the rest behind one quiet summary line
     var li = ol.children, n = li.length, peek = !busy && !expanded && n > 4;
     for (var k = 0; k < n; k++) li[k].classList.toggle("older", peek && k < n - 4);
@@ -853,10 +938,52 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     fades();
     tick();
   }
+  // the live strip: what runs now with the Stop button, or between steps (Stop still at hand), or the Stop that ended it
+  var stopping = false;
+  function renderLive() {
+    var st = stopped(), busy = working() && !st, gap = !busy && between();
+    var live = $("live"), stp = $("stopped");
+    live.hidden = !(busy || gap);
+    live.classList.toggle("between", gap);
+    if (gap) {
+      setText($("liveLabel"), "Between steps");
+      setText($("liveStep"), "Stop now and Claude's next step is refused");
+    }
+    var b = $("stopBtn");
+    b.disabled = stopping;
+    setText($("stopText"), stopping ? "Stopping…" : "Stop");
+    b.setAttribute("aria-label", stopping ? "Stopping" : busy ? "Stop " + ($("liveLabel").textContent || "the running step").replace(/…$/, "") : "Stop Claude before its next step");
+    stp.hidden = !st;
+    if (st) {
+      setText($("stoppedTitle"), st.label && st.label !== "You pressed Stop" ? "Stopped: " + st.label : "Stopped by you");
+      setText($("stoppedAt"), st.at || "");
+      setText($("stoppedSub"), st.stuck ? "Vision Suite is still finishing one action; the connector lets go when it returns. Claude reports back." :
+        st.released ? "Vision Suite is free. Claude stops at its next step and reports back." : "Letting go of Vision Suite…");
+    }
+  }
+  function stopNow() {
+    if (stopping || !hostOk) { if (!hostOk) status("This is a preview. In the Claude desktop app this stops Claude's work.", false); return; }
+    stopping = true;
+    // the row ends in front of the user at once; the connector confirms in the same moment
+    var se = S.session || {}, run = (se.items || []).filter(function (i) { return i.state === "running"; }).pop();
+    renderStream();
+    request("tools/call", { name: "stop_task", arguments: {} }, 10000).then(function (r) {
+      stopping = false;
+      if (r && r.isError) { status(errorText(r), true); renderStream(); return; }
+      var now = new Date(), at = [now.getHours(), now.getMinutes(), now.getSeconds()].map(function (x) { return (x < 10 ? "0" : "") + x; }).join(":");
+      if (run) { run.state = "stopped"; run.note = "Stopped by you at " + at; }
+      if (S.session && !S.session.stop) S.session.stop = { at: at, label: run ? run.label : "You pressed Stop", released: !run };
+      if (S.session) S.session.busy = false;
+      renderDash(); renderActions();
+      poll(true, 0);
+    }, function (e) { stopping = false; status("Could not reach the connector to stop: " + e.message, true); renderStream(); });
+  }
+  $("stopBtn").addEventListener("click", stopNow);
   function tick() {
-    var busy = !$("live").hidden && S.page === "dash" && !S.superseded;
-    if (busy && !clockTimer) clockTimer = setInterval(tick, 1000);
-    if (!busy) { if (clockTimer) { clearInterval(clockTimer); clockTimer = null; } return; }
+    var on = (working() || between()) && !stopped() && S.page === "dash" && !S.superseded;
+    if (on && !clockTimer) clockTimer = setInterval(tick, 1000);
+    if (!on) { if (clockTimer) { clearInterval(clockTimer); clockTimer = null; } if (!$("live").hidden) renderLive(); return; }
+    if (!working()) { setText($("liveClock"), clock(sinceStep()) + " ago"); return; }
     var s = clockBase ? clockBase.s + Math.floor((Date.now() - clockBase.at) / 1000) : 0;
     setText($("liveClock"), clock(s));
     var run = $("tasks").querySelectorAll('.task[data-state="running"]');
@@ -915,33 +1042,42 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     $("deliverFolder").onclick = function () { openPath(dv.folder || dv.jobFolder, false, "the package folder"); };
   }
 
-  // ---- the picture a step returned, shown again below the stream ----
-  var shot = { id: null, cache: {}, seq: 0 };
+  // ---- the picture pane: the picture of the step selected in the stream, with what Claude wrote about it ----
+  // It follows the newest picture while Claude works; picking an older step holds that one until "Latest".
+  var shot = { id: null, follow: true, cache: {}, seq: 0 };
+  var EMPTY_SHOT = "The pictures from Claude's steps show here as it works: the images it studies, contact sheets and Vision Suite screenshots.";
   function picIds() { return ((S.session || {}).items || []).filter(function (i) { return i.image; }).map(function (i) { return i.id; }); }
-  function toggleShot(id) { showShot(shot.id === id ? null : id); }
-  function showShot(id) {
-    shot.id = id;
+  function shownId() {
+    var ids = picIds();
+    if (!shot.follow && ids.indexOf(shot.id) >= 0) return shot.id;
+    return ids.length ? ids[ids.length - 1] : null;
+  }
+  function pickShot(id) {
+    var ids = picIds();
+    shot.follow = id == null || id === ids[ids.length - 1];
+    shot.id = shot.follow ? null : id;
     renderStream(); renderShot();
-    if (id != null) {
-      var fig = $("shot");
-      if (fig.scrollIntoView) fig.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
+    var fig = $("shot");
+    if (fig.scrollIntoView && fig.getBoundingClientRect().top > window.innerHeight - 80) fig.scrollIntoView({ block: "nearest", behavior: "smooth" });
     sizeChanged();
   }
   function renderShot() {
-    var fig = $("shot"), id = shot.id, ids = picIds();
-    if (id != null && ids.indexOf(id) < 0) id = shot.id = null;     // the row scrolled out of the session
-    fig.hidden = id == null;
-    if (id == null) return;
+    var id = shownId(), ids = picIds(), k = ids.indexOf(id);
+    if (!shot.follow && id !== shot.id) shot.follow = true;      // the held row scrolled out of the session
     var it = ((S.session || {}).items || []).filter(function (i) { return i.id === id; })[0] || {};
-    setText($("shotTitle"), (it.label || "Step") + (it.detail ? ": " + it.detail : "") + (it.at ? "  \u00b7  " + it.at.slice(0, 5) : ""));
-    var k = ids.indexOf(id);
+    setText($("shotTitle"), id == null ? "Pictures" : (it.label || "Step") + (it.detail && it.label !== it.detail ? ": " + it.detail : ""));
     $("shotPrev").disabled = k <= 0; $("shotNext").disabled = k < 0 || k >= ids.length - 1;
+    $("shotLatest").hidden = shot.follow || k === ids.length - 1;
+    var says = $("shotSays"); setText(says, it.says || ""); says.hidden = !it.says;
+    var meta = $("shotMeta"); setText(meta, id == null ? "" : "Step " + id + (it.at ? " \u00b7 " + it.at : "") + (ids.length > 1 ? " \u00b7 picture " + (k + 1) + " of " + ids.length : ""));
+    meta.hidden = id == null;
     var frame = $("shotFrame"), msg = $("shotMsg");
     if (frame.dataset.id === String(id)) return;
-    frame.dataset.id = String(id);
+    frame.dataset.id = id == null ? "" : String(id);
     // the img exists only while it has a picture (an empty one would count as a broken image)
     var old = $("shotImg"); if (old) frame.removeChild(old);
+    frame.classList.toggle("empty", id == null);
+    if (id == null) { msg.hidden = false; msg.textContent = EMPTY_SHOT; return; }
     function put(src) {
       var img = document.createElement("img"); img.id = "shotImg"; img.alt = (it.label || "Step") + (it.detail ? ": " + it.detail : "");
       img.onload = sizeChanged; img.src = src; frame.insertBefore(img, msg); msg.hidden = true;
@@ -966,14 +1102,14 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       return "data:" + (im.mimeType || "image/jpeg") + ";base64," + im.data;
     });
   }
-  $("shotClose").addEventListener("click", function () { var id = shot.id; showShot(null); if (rows[id]) rows[id].focus(); });
-  $("shotPrev").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shot.id); if (k > 0) showShot(ids[k - 1]); });
-  $("shotNext").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shot.id); if (k >= 0 && k < ids.length - 1) showShot(ids[k + 1]); });
-  // Escape closes the picture from its row or the picture; the arrows step through the pictures from the picture
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && shot.id != null) { e.preventDefault(); $("shotClose").click(); } });
+  $("shotLatest").addEventListener("click", function () { pickShot(null); });
+  $("shotPrev").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shownId()); if (k > 0) pickShot(ids[k - 1]); });
+  $("shotNext").addEventListener("click", function () { var ids = picIds(), k = ids.indexOf(shownId()); if (k >= 0 && k < ids.length - 1) pickShot(ids[k + 1]); });
+  // the arrows step through the pictures from the picture pane; Escape goes back to the newest
   $("shot").addEventListener("keydown", function (e) {
     if (e.key === "ArrowLeft") $("shotPrev").click();
     else if (e.key === "ArrowRight") $("shotNext").click();
+    else if (e.key === "Escape" && !shot.follow) { e.preventDefault(); pickShot(null); }
   });
 
   function renderFacts() {
@@ -988,9 +1124,24 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     item("Camera", c.emulatorModel, c.emulatorModel ? describeModel(c.emulatorModel) : null);
     item("Project", c.projectLabel || c.projectFolder);
     item("Job", c.newJob ? "New job" : c.jobFile ? c.jobFile.split("\\").pop() : null, c.jobFolder ? c.jobFolder.split("\\").pop() : c.newJob ? "Gets its own folder on the first build" : null);
-    var img = d.images;
-    item("Images", img ? img.count + " images" : null, d.imageSets ? d.imageSets.train + " training, " + d.imageSets.test + " test" : img && img.width ? img.width + " x " + img.height : null);
+    var img = d.images, sets = d.imageSets;
+    item("Images", img ? img.count + " images" : sets ? (sets.train + sets.test) + " images" : c.imageFolder ? fileName(c.imageFolder) : null,
+      sets ? sets.train + " training, " + sets.test + " test" : img && img.width ? img.width + " x " + img.height : null);
+    // the corner chip names the camera; the rest opens on hover, focus or a tap
+    setText($("setupChipText"), c.emulatorModel || "Setup");
+    $("setupChip").title = "Setup: " + [c.emulatorModel, c.projectLabel || c.projectFolder].filter(Boolean).join(", ");
   }
+  $("setupChip").addEventListener("click", function () {
+    var pop = $("setupPop"), open = !pop.classList.contains("open");
+    pop.classList.toggle("open", open); this.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.addEventListener("click", function (e) {
+    var pop = $("setupPop");
+    if (pop.classList.contains("open") && !pop.contains(e.target)) { pop.classList.remove("open"); $("setupChip").setAttribute("aria-expanded", "false"); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("setupPop").classList.contains("open")) { $("setupPop").classList.remove("open"); $("setupChip").setAttribute("aria-expanded", "false"); $("setupChip").focus(); }
+  });
 
   function renderSteps() {
     var idx = PAGES.indexOf(S.page);
@@ -1019,13 +1170,14 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       if (S.busy) label = "Preparing";
     } else if (S.page === "dash") { label = "Start in chat"; }
     b.textContent = label; b.disabled = !enabled;
-    // on the dashboard the only button left is the hand-off, until Claude has started
-    b.hidden = S.page === "dash" && (S.sent || started());
-    var badge = $("badge"), live = S.page === "dash" && working();
+    // on the dashboard the only button left is the hand-off, until Claude has started (the side pane has none: setup is in the chat)
+    b.hidden = S.page === "dash" && (S.sent || started() || PANE);
+    if (PANE) { back.hidden = true; $("setupBtn").hidden = true; }
+    var badge = $("badge"), halted = S.page === "dash" && !!stopped(), live = S.page === "dash" && working() && !halted;
     badge.innerHTML = "";
     if (live) { var dot = document.createElement("span"); dot.className = "live-dot"; dot.setAttribute("aria-hidden", "true"); badge.appendChild(dot); }
-    badge.appendChild(document.createTextNode(!S.data ? "Checking" : live ? "Live" : ready() ? "Ready" : installed() ? "Setup" : "Missing"));
-    badge.className = "chip " + (!S.data ? "" : live ? "brand" : ready() ? "ok" : installed() ? "brand" : "fail");
+    badge.appendChild(document.createTextNode(!S.data ? (PANE ? "Connecting" : "Checking") : halted ? "Stopped" : live ? "Live" : ready() ? "Ready" : PANE ? "Idle" : installed() ? "Setup" : "Missing"));
+    badge.className = "chip " + (!S.data ? "" : halted ? "fail" : live ? "brand" : ready() ? "ok" : PANE ? "" : installed() ? "brand" : "fail");
   }
   function render() {
     if (S.superseded) return;
@@ -1105,9 +1257,11 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   // the model reads the panel's state without the user typing it again
   var lastContext = "";
   function tellModel() {
-    if (!hostOk || !S.data) return;
-    var c = choices();
-    var t = (S.page === "dash" ? "Quick Start is done; the panel is now a live dashboard of your steps. Changes within this project: use workspace_setup from the user's words, never quick_start again. A new project: recommend Quick Start or a fresh session. Setup: camera "
+    if (!hostOk || !S.data || PANE) return;
+    var c = choices(), url = (S.session || {}).dashboardUrl;
+    var t = (S.page === "dash" ? "Quick Start is done; the panel is now a live dashboard of your steps" +
+                                 (url ? " (also at " + url + ": open it in your browser pane if you have one and it is not open yet)" : "") +
+                                 ". Changes within this project: use workspace_setup from the user's words, never quick_start again. A new project: recommend Quick Start or a fresh session. Setup: camera "
                                : "Quick Start panel (the user is setting up here; do not ask for these in the chat): camera ") + (c.emulatorModel || "not chosen yet") +
       ", project folder " + (c.projectFolder || "not chosen yet") + ", job " + (c.newJob ? "new (own folder)" : c.jobFile || "-") +
       ", images " + (c.imageFolder ? "all in " + c.imageFolder : "none yet") + ", workspace " + (ready() ? "ready" : "not ready yet") + "." + (S.page === "dash" ? standing() : "");
@@ -1171,19 +1325,31 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
   $("useFolder").addEventListener("click", function () { if (S.browse && S.browse.path) chooseProject(S.browse.path); });
 
   // ---- following the conversation: what Claude is doing, newer panels ----
-  function poll(soon) {
+  // the side pane has no Quick Start check: the setup popover reads the session's choices
+  function paneData(sc) {
+    var c = sc.choices || {}, job = c.job;
+    S.data = { checks: [], installed: true, ready: !!(sc.lastCheck && sc.lastCheck.ready), running: sc.lastCheck ? sc.lastCheck.running : null,
+      choices: { emulatorModel: sc.modelConfirmed === false ? null : c.emulatorModel, emulatorVersion: c.emulatorVersion,
+                 projectFolder: c.projectFolder, projectLabel: c.projectLabel, newJob: job === "new", jobFile: job && job !== "new" ? job : null,
+                 jobFolder: c.jobFolder, imageFolder: c.imageFolder },
+      imageSets: sc.imageSets, modelInfo: sc.modelInfo || {} };
+  }
+  var offline = false;
+  function poll(soon, ms) {
     if (pollTimer) clearTimeout(pollTimer);
     if (!hostOk || S.superseded) return;
     // fast only while something runs; a quiet panel asks rarely (a tiny local call either way)
     var since = Date.now() - S.lastChange;
-    var wait = soon || working() || S.busy ? 1200 : since < 60000 ? 2500 : since > 30 * 60 * 1000 ? 30000 : 8000;
+    var wait = ms != null ? ms : soon || working() || S.busy || between() ? 1200 : since < 60000 ? 2500 : since > 30 * 60 * 1000 ? 30000 : 8000;
     pollTimer = setTimeout(function () {
       if (document.hidden) { poll(); return; }
       request("tools/call", { name: "session_status", arguments: { since: S.rev } }, 20000).then(function (r) {
         var sc = r && r.structuredContent;
+        if (offline) { offline = false; status("", false); }
         if (sc && !sc.unchanged) {
           var wasStarted = S.session && S.session.started;
           mergeSession(sc);
+          if (PANE) { paneData(sc); render(); poll(); return; }
           if (sc.lastCheck && sc.lastCheck.running && S.data) { S.data.running = sc.lastCheck.running; S.data.ready = sc.lastCheck.ready; }
           if (sc.choices && S.data) {
             var c = S.data.choices || {};
@@ -1204,7 +1370,11 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
           if (!S.superseded) { if (S.page === "dash") renderDash(); if (S.busy && sc.activity) status(sc.activity.label + ": " + sc.activity.step, false, true); renderSteps(); renderActions(); sizeChanged(); }
         } else if (sc && sc.latestPanel && S.panelId && sc.latestPanel > S.panelId) supersede();
         poll();
-      }, function () { poll(); });
+      }, function () {
+        // the side pane outlives a connector restart (the Claude app restarts it): it says so and reconnects by itself
+        if (PANE && !offline) { offline = true; status("The connector is not answering. It restarts with the Claude app; this page reconnects by itself.", true); }
+        poll(false, PANE ? 3000 : null);
+      });
     }, wait);
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(true); });
@@ -1226,8 +1396,10 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
     checks: [{ id: "job", state: "ok", detail: "New job" }, { id: "images", state: "ok" }, { id: "dialogs", state: "ok" }],
     session: { rev: 9, latestPanel: 1, started: true, busy: true, elapsed: 312,
       activity: { label: "Running the job on test images", step: "Image 2 of 2: demo_04_gap", seconds: 6 },
-      items: [{ id: 1, at: "10:30:12", label: "Contact sheet of the images", detail: "all", state: "done", seconds: 1.4, image: true },
-              { id: 2, at: "10:30:20", label: "Looking at an image", detail: "demo_01_ok.png", state: "done", seconds: 0.6, image: true },
+      items: [{ id: 1, at: "10:30:12", label: "All 4 ring images", detail: "all", state: "done", seconds: 1.4, image: true,
+                says: "Two good rings and two with a gap in the coating. The lighting is even across the set, so one threshold should do." },
+              { id: 2, at: "10:30:20", label: "Image 1 - good ring, even coating", detail: "demo_01_ok.png", state: "done", seconds: 0.6, image: true,
+                says: "The coated band is bright and unbroken all the way round: this is the PASS reference. The ring sits near the centre, so a search region of the middle 60 % is enough." },
               { id: 3, at: "10:30:31", label: "Training and test sets", detail: "create", note: "Image sets: 2 training, 2 test", state: "done", seconds: 0.1 },
               { id: 4, at: "10:31:02", label: "Searching the reference library", detail: "ring gap inspection", state: "done", seconds: 0.2 },
               { id: 5, at: "10:31:40", label: "Checking the design", detail: "Ring-Check", state: "done", seconds: 0.4 },
@@ -1271,7 +1443,9 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
                 { name: "Label-Check", path: "C:\\Users\\you\\Documents\\Accounts\\Label-Check", jobs: 0, images: 0 }] });
   }
   function demo() {
-    $("demo").hidden = /screenshot/.test(location.hash);
+    $("demo").hidden = /screenshot|pane/.test(location.hash);
+    // #pane: the side pane's layout with the sample data
+    document.documentElement.classList.toggle("pane", /pane/.test(location.hash));
     var page = (/(check|choose|prepare)/.exec(location.hash) || [])[1] || "dash";
     // #done: the finished job, with its files
     var se = SAMPLE.structuredContent.session;
@@ -1279,11 +1453,22 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
       se.items.forEach(function (i) { if (i.state === "running") { i.state = "done"; i.seconds = 8.9; delete i.step; } });
       se.busy = false; se.activity = null; se.deliverables = DEMO_DELIVER;
     }
+    // #stopped: the user pressed Stop during the test run
+    if (/stopped/.test(location.hash)) {
+      se.items.forEach(function (i) { if (i.state === "running") { i.state = "stopped"; i.seconds = 6; i.note = "Stopped by you at 10:35:18"; delete i.step; } });
+      se.busy = false; se.activity = null; se.stop = { at: "10:35:18", label: "Running the job on images", released: true };
+    }
     onResult(SAMPLE, false);
     S.page = page; render();
     if (/live/.test(location.hash)) demoStream();
   }
-  if (window.parent === window) { demo(); window.addEventListener("hashchange", demo); }
+  if (PANE) {
+    // the side pane: the dashboard only, fed by the connector that served the page
+    document.documentElement.classList.add("pane");
+    hostOk = true; S.page = "dash"; S.userNav = true;
+    render(); poll(true, 0);
+  }
+  else if (window.parent === window) { demo(); window.addEventListener("hashchange", demo); }
   else {
     request("ui/initialize", { appInfo: { name: "isvs-quick-start", version: "1.1.0" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }, protocolVersion: "2026-01-26" }, 4000)
       .then(function (r) {

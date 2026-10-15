@@ -1,7 +1,7 @@
 # In-Sight Vision Suite MCP: design system
 
-Version 1.1, 13 October 2026. Applies to the three in-chat panels (`ui/quick-start.html`, `ui/image-walkthrough.html`,
-`ui/job-report.html`), the job and application report (HTML and PDF, `src/JobDocument.cs`), the extension icon and
+Version 1.2, 15 October 2026. Applies to the one in-chat panel and live dashboard (`ui/quick-start.html`, also the
+side-pane dashboard), the job and application report (HTML and PDF, `src/JobDocument.cs`), the extension icon and
 the README screenshots. It does not govern the imported In-Sight spreadsheet (its cells, colours and formulas are set
 by `JobLayout`).
 
@@ -62,10 +62,17 @@ reuses Vision Suite, starts or switches the emulator, connects the editor, opens
 connector's session state, so it moves to Ready by itself when Claude starts working, and an older panel shrinks to one
 line when a newer one opens.
 
-## 6. The image walkthrough panel
+## 6. The live dashboard
 
-The image Claude is studying, full width on a dark viewport, with Claude's note beside it as it is written. Contact
-sheets are clickable: a thumbnail opens full size inside the panel (Previous, Next, Back to sheet).
+One surface for the whole session (the in-chat panel after Quick Start, and the same page in the browser pane); no
+panel opens per step. Left: Claude's steps (drawn checks, the running row's travelling underline, a red square for a
+stopped step). Right: the picture pane, the picture of the selected step on a black frame with Claude's note under it
+in body text; it follows the newest picture until the user picks an earlier step (Latest goes back). Above it, once
+the report exists, the black deliverables card. The setup is a chip in the top-right corner (camera model and an
+"i"), with camera, project, job and images in a popover on hover or tap. **Stop** is a red-outlined button beside the
+running step's clock; after a stop the strip turns into a grey card with a red rule and square ("Stopped: <step>",
+the time, whether Vision Suite is free), and the header badge turns red (Stopped). In the side pane the page fills the
+pane and the picture stays in view while the stream scrolls.
 
 ## 7. The job and application report
 

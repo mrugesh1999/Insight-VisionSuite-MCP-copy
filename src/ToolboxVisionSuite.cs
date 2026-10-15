@@ -434,16 +434,34 @@ namespace IsvsMcp
                     if (positions != null) { list = positions; byFile = false; }
                     else say("The filmstrip shows " + labels.Count + " frame(s) that do not match the " + images.Count + " image file(s) by name; opening the images one by one instead");
                 }
-                if (log != null) return RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
+                ToolResult done;
+                if (log != null) done = RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
                 // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
                 // needed); a saved copy per image only when asked
-                if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
-                    return RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
-                // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
-                Directory.CreateDirectory(runDir);
-                var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
-                return RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved);
+                else if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
+                    done = RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
+                else
+                {
+                    // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
+                    Directory.CreateDirectory(runDir);
+                    var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
+                    done = RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved);
+                }
+                // where the times come from: the emulator on this PC times nothing a camera does, so the plan only reports them
+                if (done != null && done.Evidence != null) done.Evidence["emulator"] = OnEmulator(title);
+                return done;
             });
+        }
+
+        /// <summary>True when the job open in Vision Suite runs on the emulator of this PC ("Job@&lt;this PC's name&gt;"), not on a
+        /// camera ("Job@IS2802M-..."): its inspection times then say nothing about the camera's.</summary>
+        internal static bool OnEmulator(string title)
+        {
+            int at = (title ?? "").LastIndexOf('@');
+            var device = at < 0 ? "" : title.Substring(at + 1).Trim();
+            int sp = device.IndexOf(' ');
+            if (sp > 0) device = device.Substring(0, sp);
+            return device.Length == 0 || string.Equals(device, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>The job's own CSV log on this PC and the names of its columns.</summary>

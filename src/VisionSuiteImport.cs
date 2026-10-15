@@ -988,7 +988,7 @@ namespace IsvsMcp
         {
             // the file dialog builds its controls after its window appears (its title can still be empty then), so the
             // File name box is looked for over several seconds rather than once; a folder of large images in the "Large
-            // icons" view keeps it busy drawing thumbnails for well over 8 s
+            // icons" view (the folder it opens in is the last one loaded) keeps it busy drawing thumbnails for up to a minute
             var cond = new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
@@ -1005,13 +1005,13 @@ namespace IsvsMcp
                 }
                 catch (ElementNotAvailableException) { }
                 p = null;
-                if (sw.ElapsedMilliseconds > 20000) break;
+                if (sw.ElapsedMilliseconds > 60000) break;
                 Thread.Sleep(250);
             }
             if (p == null)
             {
                 bool closed = CloseDialog(fileDialog);
-                throw new ToolException("File name box not found in the file dialog within 20 s; " +
+                throw new ToolException("File name box not found in the file dialog within 60 s; " +
                                         (closed ? "the dialog was closed again, nothing changed." : "the dialog is still open in Vision Suite (press Cancel in it); nothing changed."));
             }
             ((ValuePattern)p).SetValue(path);

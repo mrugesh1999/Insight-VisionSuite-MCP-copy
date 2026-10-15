@@ -449,7 +449,12 @@ namespace IsvsMcp
                 if (run != null && run["max_ms"] != null) max = Json.AsDouble(run["max_ms"], double.NaN);
             }
             if (double.IsNaN(max)) return Wait(g, "speed: no inspection time (Speed_TotalMs) reported");
-            return V(g, max <= budget, Fmt(max) + " ms " + (max <= budget ? "≤ " : "> ") + Fmt(budget) + " (" + from + "emulator)");
+            // times measured on the emulator on this PC are not the camera's: they are reported, never make or break the
+            // job (the user's rule); a run on a camera is held to the budget
+            bool camera = c.Ev != null && c.Ev["emulator"] != null && !c.Ev.Bool("emulator");
+            if (!camera) return V(g, true, Fmt(max) + " ms on the emulator, budget " + Fmt(budget) + (from.Length > 0 ? " (" + from.TrimEnd(',', ' ') + ")" : "") +
+                                          ": for information only; time it on the camera");
+            return V(g, max <= budget, Fmt(max) + " ms " + (max <= budget ? "≤ " : "> ") + Fmt(budget) + " (" + from + "camera)");
         }
 
         static Verdict GTestOnce(JsonObject g, Ctx c)

@@ -55,7 +55,8 @@ namespace IsvsMcp
                     "The Quick Start steps without the panel, and the current state. action 'status' (default): what is installed and running, and the chosen " +
                     "camera model, project folder, job and test images. 'choose': set any of them (remembered). 'ready': start Vision Suite, start the In-Sight " +
                     "26.2 emulator for the camera model, connect the spreadsheet editor (Offline), open the job (the open one is backed up first) and load the first " +
-                    "test image. 'switch_emulator': back up the open job, stop the running emulator and start the chosen model (also: ready with switch_emulator=true). " +
+                    "test image. 'switch_emulator': back up the open job (next to its own file) and close its tab, stop the running emulator, start the chosen model " +
+                    "and connect (also: ready with switch_emulator=true). " +
                     "Single steps: start_vision_suite, start_emulator, connect, open_job, load_image, stop_leftover_emulators. 'start': record that setup is " +
                     "finished. Use it when the user asks in the chat or no panel is shown; while the Quick Start panel is open the user does this there. " +
                     "Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Long steps return a task id: call wait_for_task.",
@@ -345,20 +346,22 @@ namespace IsvsMcp
             });
         }
 
-        /// <summary>Saves the job open in Vision Suite to &lt;project&gt;\Claude-Backups before anything replaces it.</summary>
-        private void BackupOpenJob(Choices ch, Action<string> step)
+        /// <summary>Backs up the job open in Vision Suite before anything replaces it, in Claude-Backups next to its own file
+        /// (its own project, whichever job Claude works on); a job never saved to a file goes to the chosen job's or
+        /// project's Claude-Backups. Returns the open job's tab caption after the check (null when no job is open).</summary>
+        private string BackupOpenJob(Choices ch, Action<string> step)
         {
             var main = Setup.MainWindowOrNull();
-            if (main == null) return;
+            if (main == null) return null;
             var title = VisionSuiteImport.CurrentJobTitle(main) ?? "";
-            if (title.Length == 0) return;
+            if (title.Length == 0) return null;
             var status = VisionSuiteUi.Status();
             var notOffline = VisionSuiteUi.NotOfflineReason(status);
             if (notOffline != null) throw new ToolException(notOffline);
             var home = Cfg.JobFolder != null && Directory.Exists(Cfg.JobFolder) ? Cfg.JobFolder
                      : ch.Project != null && Directory.Exists(ch.Project) ? ch.Project : Cfg.Roots.Select(r => r.Path).FirstOrDefault();
-            if (home == null) throw new ToolException("No folder to save the backup of the open job in: choose the project folder first.");
-            VisionSuiteImport.BackupIfChanged(main, Path.Combine(home, "Claude-Backups"), FindJobFile, step);
+            VisionSuiteImport.BackupIfChanged(main, home == null ? null : Path.Combine(home, "Claude-Backups"), FindJobFile, step);
+            return VisionSuiteImport.CurrentJobTitle(main);
         }
 
         private void RunSetupAction(string action, Choices ch, Action<string> step, bool switchEmulator)
@@ -380,7 +383,10 @@ namespace IsvsMcp
                     if (!switchEmulator)
                         throw new ToolException("An " + other.Describe() + " emulator is running, but the camera chosen is " + ch.Model + " (In-Sight " + ch.Version + "). " +
                                                 "Switch it (the open job is backed up first): workspace_setup action='switch_emulator' - or choose " + other.Model + " as the camera.");
-                    BackupOpenJob(ch, step);
+                    var checkedTitle = BackupOpenJob(ch, step);
+                    // a tab left on the stopped emulator would pass for the spreadsheet being connected
+                    var closed = Setup.CloseEmulatorJobTab(checkedTitle, step);
+                    if (closed != null) step(closed);
                     step(Setup.StopEmulator(step));
                 }
                 running = Setup.RunningEmulators().Where(e => e.FromVisionSuite).ToList();

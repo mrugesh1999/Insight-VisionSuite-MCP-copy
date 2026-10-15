@@ -483,8 +483,15 @@ namespace IsvsMcp
                               (tail.Length >= 3 ? PickComboItem(modelBox, t => ModelKey(t).EndsWith(tail), out opts) : null);
                 if (mPicked == null) throw new ToolException("Camera model " + model + " is not offered for In-Sight " + version + " (offered: " + string.Join(" | ", opts.ToArray()) + ").");
                 say("Camera model: " + mPicked);
-                var start = Child(win, "StartStop_Button", 5000, TreeScope.Descendants);
-                if (start == null || !start.Current.IsEnabled) throw new ToolException("The emulator Start button is not available.");
+                // greyed out while an emulator still runs, or without an offline programming key (its tooltip says which)
+                AutomationElement start = null;
+                if (!VisionSuiteImport.WaitFor(10000, () => (start = Child(win, "StartStop_Button", 1000, TreeScope.Descendants)) != null && start.Current.IsEnabled))
+                {
+                    string why = null;
+                    try { why = start == null ? null : start.Current.HelpText; } catch (ElementNotAvailableException) { }
+                    throw new ToolException("The emulator Start button " + (start == null ? "is not there" : "is greyed out") + " in Vision Suite's Emulator window" +
+                                            (string.IsNullOrEmpty(why) ? "." : " (Vision Suite: \"" + why + "\")."));
+                }
                 Click(start, "Start");
                 say("Starting the " + model + " emulator (" + version + ")");
                 var sw = Stopwatch.StartNew();
@@ -515,8 +522,23 @@ namespace IsvsMcp
         }
 
         /// <summary>
+        /// The running emulator's Stop in Vision Suite's Emulator window: the button beside "Currently Running Emulator"
+        /// (no AutomationId; its command is enabled whenever an emulator runs, whatever is connected to it).
+        /// StartStop_Button is the Start button of the configuration group under it, greyed out while any emulator runs.
+        /// </summary>
+        private static AutomationElement StopButton(AutomationElement win)
+        {
+            foreach (AutomationElement b in win.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)))
+            {
+                var c = b.Current;
+                if (c.AutomationId != "StartStop_Button" && string.Equals((c.Name ?? "").Trim(), "Stop", StringComparison.OrdinalIgnoreCase)) return b;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Stops the emulator Vision Suite is running (Home > gear > Emulator > Stop) and waits for its process to
-        /// end. The caller saves a backup of the open job first: stopping closes the spreadsheet that is connected to it.
+        /// end. The caller backs up and closes the job connected to it first (CloseEmulatorJobTab).
         /// </summary>
         public static string StopEmulator(Action<string> say)
         {
@@ -527,8 +549,11 @@ namespace IsvsMcp
             var win = OpenEmulatorWindow(main, say);
             try
             {
-                var button = Child(win, "StartStop_Button", 5000, TreeScope.Descendants);
-                if (button == null || !button.Current.IsEnabled) throw new ToolException("The emulator Stop button is not available.");
+                AutomationElement button = null;
+                if (!VisionSuiteImport.WaitFor(10000, () => (button = StopButton(win)) != null && button.Current.IsEnabled))
+                    throw new ToolException("Vision Suite's Emulator window " + (button == null ? "shows no Stop button" : "has Stop greyed out") + " for the running " +
+                                            running[0].Describe() + " emulator. Stop it in Vision Suite (Home > gear > Emulator > Stop), then run workspace_setup " +
+                                            "action='switch_emulator' again. If Stop stays greyed out, close Vision Suite and run workspace_setup action='ready'.");
                 var dialogsBefore = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
                 Click(button, "Stop");
                 say("Stopping the " + running[0].Model + " emulator");
@@ -558,6 +583,66 @@ namespace IsvsMcp
                 CloseWindow(win);
                 if (before != null) { try { SelectTab(before); } catch (ElementNotAvailableException) { } }
             }
+        }
+
+        private static string TabCaption(AutomationElement tab)
+        {
+            try
+            {
+                var caption = tab.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Caption"));
+                return caption == null ? "" : caption.Current.Name ?? "";
+            }
+            catch (ElementNotAvailableException) { return ""; }
+        }
+
+        /// <summary>
+        /// Closes the job tab connected to the emulator on this PC (the x on the tab), once the caller has checked and
+        /// backed up that job (<paramref name="checkedTitle"/>, its tab's caption now): the spreadsheet then connects to
+        /// the next emulator instead of keeping a tab of the stopped one. Vision Suite asking whether to save the job is
+        /// answered No; any other question, or another job tab on the emulator, stops here. A tab connected to a camera
+        /// stays. Returns what happened, or null when no job tab is open on the emulator.
+        /// </summary>
+        public static string CloseEmulatorJobTab(string checkedTitle, Action<string> say)
+        {
+            var main = VisionSuiteUi.MainWindow();
+            Func<List<AutomationElement>> onEmulator = () => DocumentTabs(main).Where(t => VisionSuiteImport.OnEmulator(TabCaption(t))).ToList();
+            var tabs = onEmulator();
+            if (tabs.Count == 0) return null;
+            var names = tabs.Select(TabCaption).ToList();
+            if (tabs.Count > 1 || names[0] != checkedTitle)
+                throw new ToolException("Vision Suite has " + (tabs.Count > 1 ? tabs.Count + " job tabs" : "a job tab") + " open on the emulator (" + string.Join(", ", names.ToArray()) +
+                                        ") besides the job just checked. Save and close the ones you need in Vision Suite, then run workspace_setup action='switch_emulator' again.");
+            var close = tabs[0].FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+            var before = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
+            Click(close, "the x on the job tab " + names[0]);
+            say("Closing the job tab " + names[0] + " (its work is in its file or a backup)");
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 30000)
+            {
+                Thread.Sleep(500);
+                if (onEmulator().Count == 0) return "Closed the job tab " + names[0] + " (its work is in its file or a backup).";
+                foreach (var d in VisionSuiteUi.Dialogs())
+                {
+                    try
+                    {
+                        int h = d.Current.NativeWindowHandle;
+                        if (before.Contains(h)) continue;
+                        if (VisionSuiteUi.FindButton(d, "OK", "Cancel", "Yes", "No", "Close") == null) continue;   // progress
+                        var text = VisionSuiteUi.DialogText(d);
+                        if (text.IndexOf("save", StringComparison.OrdinalIgnoreCase) >= 0 && VisionSuiteUi.PressButton(d, "No"))
+                        {
+                            before.Add(h);
+                            say("Vision Suite: \"" + text.Trim() + "\" -> No (the job's work is in its file or a backup)");
+                            continue;
+                        }
+                        throw new ToolException("Vision Suite asked something while closing the job tab " + names[0] + ": " + (d.Current.Name + ": " + text).Trim() +
+                                                " - answer it in Vision Suite, then run workspace_setup action='switch_emulator' again.");
+                    }
+                    catch (ElementNotAvailableException) { }
+                }
+            }
+            throw new ToolException("The job tab " + names[0] + " did not close within 30 s. Close it in Vision Suite (its work is in its file or a backup), then run " +
+                                    "workspace_setup action='switch_emulator' again.");
         }
 
         /// <summary>The device the spreadsheet editor is connected to ("job@device" tab), or null.</summary>

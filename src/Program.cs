@@ -482,6 +482,27 @@ namespace IsvsMcp
                 Toolbox.UnsavedWorkAction(false, "Cap@IS3800", own, null, null)
             };
             check(string.Join(",", acts) == "same,save,save,stop,other,other,other,other,other,save,stop", "unsaved work before a run: " + string.Join(", ", acts));
+            // the open job is backed up next to its own file (another project's job in that project), also when an older
+            // version's check copy renamed its tab; only a job with no file goes to the chosen job's folder
+            const string fallback = @"C:\proj\Cap-Claude-1013\Claude-Backups", ringBackups = @"C:\proj\Other\Ring-Claude-1014\Claude-Backups";
+            Func<string, string> findRing = n => n == "Ring" ? @"C:\proj\Other\Ring-Claude-1014\Ring.jobx" : null;
+            Func<string, string> backupOf = t => VisionSuiteImport.BackupFolderFor(VisionSuiteImport.OpenJobFile(t, findRing), fallback) ?? "(none)";
+            var folders = new[]
+            {
+                backupOf("Ring@PC"), backupOf("Ring_check_20261015-125447_check_20261015-125608*@PC"), backupOf("[Unsaved Job]@PC"), backupOf("Gone@PC"),
+                VisionSuiteImport.BackupFolderFor(@"C:\proj\Cap-Claude-1013\Claude-Backups\Cap_backup_20261013-080800.jobx", fallback),
+                VisionSuiteImport.BackupFolderFor(@"C:\proj\Cap-Claude-1013\Claude-Runs\Cap__check.jobx", null),
+                VisionSuiteImport.BackupFolderFor(null, null) ?? "(none)"
+            };
+            check(string.Join("|", folders) == string.Join("|", new[] { ringBackups, ringBackups, fallback, fallback, fallback, fallback, "(none)" }),
+                  "backup folder of the open job: " + string.Join(", ", folders));
+            var jobNames = new[]
+            {
+                VisionSuiteImport.TabJobName("Ring_check_20261015-125447_check_20261015-125608*@PC"), VisionSuiteImport.TabJobName("[Unsaved Job]@PC"),
+                VisionSuiteImport.BaseJobName("Ring_check_20261015-125447_backup_20261015-125611@PC"), VisionSuiteImport.BaseJobName("Cap*@IS3800"),
+                VisionSuiteImport.BaseJobName("Cap__img_0012@IS3800"), VisionSuiteImport.BaseJobName("[Unsaved Job]@PC")
+            };
+            check(string.Join("|", jobNames) == "Ring|[Unsaved Job]|Ring|Cap|Cap|Unsaved Job", "job names from tabs and backups: " + string.Join(", ", jobNames));
             // what counts as unsaved work: a control value or Edge AI samples do, the last text of a FormatString does not
             Func<string, JsonObject> bin = b64 => Json.Obj("$type", "Byte[]", "sz", JsonNumber.From(1), "base64", b64);
             Func<string, string, int, int, string, string, JobArchive> job = (text, box, samples, seen, beadSettings, beadResult) =>

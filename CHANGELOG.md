@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **Switch emulator stops the emulator.** `workspace_setup action='switch_emulator'` always failed with "The emulator
+  Stop button is not available": it pressed `StartStop_Button`, which in Vision Suite's Emulator window is the Start
+  button of the configuration group, greyed out while any emulator runs. The running emulator's Stop is the button
+  beside "Currently Running Emulator" (Vision Suite enables it whenever an emulator runs, whatever is connected to it);
+  the switch now presses that one and waits up to 10 s for it, and for Start, to be enabled. If Stop cannot be pressed
+  it says what to do (Stop in Vision Suite, or close Vision Suite and run `ready`); a greyed-out Start quotes Vision
+  Suite's own tooltip.
+- **The job tab is closed before the switch.** After the backup the job tab on the emulator is closed (a question
+  about saving it is answered No: its work is in its file or the backup), so the spreadsheet connects to the new
+  emulator instead of a tab of the stopped one passing for connected. Another job tab on the emulator, or any other
+  question, stops the switch with what to do.
+- **Backups go to the open job's own project.** The job open in Vision Suite was backed up into the Claude-Backups of
+  the job Claude was working on, even when it belonged to another project. It now goes to Claude-Backups next to its
+  own file, and to the chosen job's folder only when it was never saved to a file. Builds back up the open job the
+  same way.
+- **The tab keeps its name.** The backup check saved the open job as `<name>_check_<time>.jobx`, and like any Save As
+  Vision Suite renamed the tab after it; a second try then did not find the job's file ("never saved to a file") and
+  backed it up again under the check copy's name. The check copy now has the tab's own name (in a folder of its own),
+  names left by older versions are read without their `_check_` parts, and work already in the newest backup is not
+  backed up twice.
+- `--selftest knowledge` checks the backup folder choice and the job names read from tabs.
+
 ## 1.2.5 – 2026-10-15
 
 - **One dashboard instead of a panel per step.** `view_image`, `contact_sheet`, `vision_suite_snapshot`,

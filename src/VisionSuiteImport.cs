@@ -713,42 +713,92 @@ namespace IsvsMcp
 
         // ------------------------------------------------------------------ backups that are worth keeping
 
-        /// <summary>The job's own name without the connector's suffixes ("Cap__img_0012", "Cap_backup_20261013-0808").</summary>
+        // the temporary copies older versions of BackupIfChanged saved the open job as ("Cap_check_20261015-125447"): Save
+        // As renamed the tab after them, and a later backup no longer found the job's own file
+        private static readonly System.Text.RegularExpressions.Regex CheckSuffixRx =
+            new System.Text.RegularExpressions.Regex(@"_check_\d{8}-\d{6}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>The job's own name without the connector's suffixes ("Cap__img_0012", "Cap_backup_20261013-0808",
+        /// "Cap_check_20261015-125447").</summary>
         public static string BaseJobName(string title)
         {
-            var name = (title ?? "").Split('@')[0].Trim('[', ']', ' ');
+            var name = (title ?? "").Split('@')[0].Trim().TrimEnd('*').Trim('[', ']', ' ');
             var i = name.IndexOf("_backup_", StringComparison.OrdinalIgnoreCase);
             if (i > 0) name = name.Substring(0, i);
+            name = CheckSuffixRx.Replace(name, "");
             i = name.IndexOf("__", StringComparison.Ordinal);
             if (i > 0) name = name.Substring(0, i);
             foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
             return name.Length == 0 ? "job" : name;
         }
 
+        /// <summary>The name of the job a document tab shows ("Ring" for "Ring_check_20261015-125447*@PC"):
+        /// before the '@', without the modified mark or check-copy suffixes. A never-saved job keeps its brackets
+        /// ("[Unsaved Job]").</summary>
+        public static string TabJobName(string title)
+        {
+            return CheckSuffixRx.Replace((title ?? "").Split('@')[0].Trim().TrimEnd('*').Trim(), "");
+        }
+
+        /// <summary>The .jobx of the job a tab shows, found by its name; null for a never-saved job or one not in the workspace.</summary>
+        internal static string OpenJobFile(string title, Func<string, string> findJobFile)
+        {
+            var tabName = TabJobName(title);
+            return tabName.Length == 0 || tabName.StartsWith("[", StringComparison.Ordinal) ? null : findJobFile(tabName);
+        }
+
+        /// <summary>Where the backup of the open job goes: Claude-Backups next to its own file, so a job of another project
+        /// is backed up in that project; <paramref name="fallback"/> only when it has no file (never saved, or not in
+        /// the workspace). A job opened from a backup is backed up beside it, one from a run copy in its job's folder.</summary>
+        internal static string BackupFolderFor(string jobFile, string fallback)
+        {
+            if (string.IsNullOrEmpty(jobFile)) return fallback;
+            var dir = Path.GetDirectoryName(Path.GetFullPath(jobFile));
+            var leaf = Path.GetFileName(dir);
+            if (leaf.Equals("Claude-Backups", StringComparison.OrdinalIgnoreCase)) return dir;
+            if (leaf.Equals("Claude-Runs", StringComparison.OrdinalIgnoreCase)) dir = Path.GetDirectoryName(dir);
+            return Path.Combine(dir, "Claude-Backups");
+        }
+
         /// <summary>
         /// Keeps a backup of the job open in Vision Suite only when it holds work that exists nowhere else. The open job is
         /// saved to a temporary file (Save As, so Vision Suite signs it) and compared cell by cell (formulas, enables,
-        /// names, region and control state) with its own file; identical or blank jobs are not kept. Returns the backup
-        /// path, or null. Note: like any Save As, the open document then refers to the saved copy, so callers use this
-        /// only right before they open, create or close a job.
+        /// names, region and control state) with its own file; identical or blank jobs, and work an earlier backup
+        /// already holds, are not kept. The backup goes to Claude-Backups next to the open job's own file (found by
+        /// <paramref name="findJobFile"/> from the tab's name), or to <paramref name="fallbackFolder"/> when it has none.
+        /// Returns the backup path, or null. Note: like any Save As, the open document then refers to the saved copy;
+        /// the copy has the tab's own name (in a folder of its own), so the tab keeps its name, but callers still use
+        /// this only right before they open, create or close a job.
         /// </summary>
-        public static string BackupIfChanged(AutomationElement main, string backupFolder, Func<string, string> findJobFile, Action<string> step)
+        public static string BackupIfChanged(AutomationElement main, string fallbackFolder, Func<string, string> findJobFile, Action<string> step)
         {
             var title = CurrentJobTitle(main) ?? "";
             if (title.Length == 0) return null;
-            var rawName = title.Split('@')[0].Trim();
+            var tabName = TabJobName(title);
             var name = BaseJobName(title);
-            var tmpDir = Path.Combine(Path.GetTempPath(), "isvs-mcp-check");
+            bool neverSaved = tabName.Length == 0 || tabName.StartsWith("[", StringComparison.Ordinal);
+            string file = OpenJobFile(title, findJobFile);
+            var backupFolder = BackupFolderFor(file, fallbackFolder);
+            if (backupFolder == null) throw new ToolException("No folder to save the backup of the open job (" + title + ") in: choose the project folder first.");
+            var tmpRoot = Path.Combine(Path.GetTempPath(), "isvs-mcp-check");
+            Directory.CreateDirectory(tmpRoot);
+            foreach (var old in Directory.GetFiles(tmpRoot, "*.jobx")) { try { if (File.GetLastWriteTime(old) < DateTime.Now.AddDays(-1)) File.Delete(old); } catch (Exception) { } }
+            foreach (var old in Directory.GetDirectories(tmpRoot)) { try { if (Directory.GetLastWriteTime(old) < DateTime.Now.AddDays(-1)) Directory.Delete(old, true); } catch (Exception) { } }
+            // Save As names the tab after the file: the copy keeps the tab's name. Not "[Unsaved Job]" though: New Job
+            // waits for that title to know the new job is there
+            var tmpDir = Path.Combine(tmpRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
             Directory.CreateDirectory(tmpDir);
-            foreach (var old in Directory.GetFiles(tmpDir, "*.jobx")) { try { if (File.GetLastWriteTime(old) < DateTime.Now.AddDays(-1)) File.Delete(old); } catch (Exception) { } }
-            var tmp = Path.Combine(tmpDir, name + "_check_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
+            var copyName = neverSaved ? name : tabName;
+            foreach (var ch in Path.GetInvalidFileNameChars()) copyName = copyName.Replace(ch, '_');
+            var tmp = Path.Combine(tmpDir, copyName + ".jobx");
+            Action dropCopy = () => { try { Directory.Delete(tmpDir, true); } catch (Exception) { } };
             SaveJobAs(main, tmp, false, s => { });
             string reason;
             bool keep = true;
-            string file = rawName.StartsWith("[", StringComparison.Ordinal) ? null : findJobFile(rawName.Trim('[', ']'));
+            JobArchive now = null;
             try
             {
-                var now = JobArchive.Load(tmp);
+                now = JobArchive.Load(tmp);
                 if (file != null && File.Exists(file))
                 {
                     keep = !SameCells(now, JobArchive.Load(file));
@@ -763,13 +813,27 @@ namespace IsvsMcp
             catch (Exception ex) { reason = "could not compare (" + ex.Message + "), kept to be safe"; }
             if (!keep)
             {
-                try { File.Delete(tmp); } catch (Exception) { }
+                dropCopy();
                 step("No backup needed: the open job (" + title + ") is " + reason + ".");
                 return null;
             }
+            // the same work backed up by an earlier try (a switch that stopped half way) is not kept twice
+            var last = Directory.Exists(backupFolder)
+                ? Directory.GetFiles(backupFolder, name + "_backup_*.jobx").OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault() : null;
+            try
+            {
+                if (now != null && last != null && SameCells(now, JobArchive.Load(last)))
+                {
+                    dropCopy();
+                    step("No new backup needed: the open job (" + title + ") is already backed up in " + last);
+                    return last;
+                }
+            }
+            catch (Exception) { }
             Directory.CreateDirectory(backupFolder);
             var backup = Path.Combine(backupFolder, name + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             File.Move(tmp, backup);
+            dropCopy();
             step("Backed up the open job (" + title + "; " + reason + ") to " + backup);
             JobFolders.PruneBackups(backupFolder, 5);
             return backup;

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Edge AI classifiers train in one call.** `edge_ai_train` trains the EdgeAIClassify cell of the job open on the
+  emulator from the job's labelled training images, the way an engineer does it by hand, one class at a time: the
+  class's images go into the Record/Playback filmstrip, Collect samples is ticked on frame 1 (an unsaved edit, whose run
+  collects frame 1) and Next collects the other frames, the box is unticked, and the classifier's property sheet labels
+  the new images on its Images tab: one image selected, Ctrl+A (sent only once the keyboard focus is checked to be inside
+  the property sheet), the class picked, Apply Label, and OK keeps them. Missing classes are added first (Add Class), a
+  class that already has its images is skipped, and the job is saved once at the end; the result gives the counts per
+  class read back from the saved job and Model Health. `classes={label: class name}` maps image-set labels to the
+  classifier's names (`{"good": "FORWARD"}`), `only=[...]` trains some classes, and `collect=false` labels images that
+  were collected before a stop or a crash. It stops, changing nothing, when the classifier already holds unlabelled
+  images (they would get the wrong class) or when a label has no class of its name. The image grid is read once per
+  round and only once Vision Suite is idle: walking it again and again while the classifier retrained crashed the
+  spreadsheet editor. No more scratch scripts.
+- **Ready for delivery.** `prepare_delivery` clears a finished job's emulator-only TEST LOG rows (the Output_Test*
+  cells that log a line per image for Claude's test runs, with their heading; B50:E52 in the cap orientation job) in the
+  job open in Vision Suite, saves it over its file and checks the saved file. It refuses when other cells read those
+  rows. The design keeps the rows and the application plan stays where it is.
+- The orientation graph's Edge AI variant (1.0.2) names `edge_ai_train` as the step after the build, and the Edge AI
+  reference card describes the training; the layout's Collect Samples check box is now known to work.
+
 ## 1.2.6 – 2026-10-15
 
 - **The picture first, Claude's work underneath.** The dashboard shows the picture of the selected step (the newest

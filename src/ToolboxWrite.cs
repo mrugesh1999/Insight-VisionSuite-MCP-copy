@@ -6,6 +6,7 @@ namespace IsvsMcp
         private void RegisterWriteTools(McpServer server)
         {
             RegisterVisionSuiteTools(server, CellItemSchema());
+            RegisterEdgeAiTools(server);
         }
 
         private static JsonObject CellItemSchema()

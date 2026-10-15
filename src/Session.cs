@@ -530,6 +530,14 @@ namespace IsvsMcp
                     label = "Running " + app.Of("job") + (set.Contains("held-back") ? " once on " : " on ") + set; detail = null; break;
                 case "vision_suite_snapshot": label = Titled(a, "Looking at Vision Suite"); detail = First(a, "image", "frame"); break;
                 case "vision_suite_filmstrip": label = "Loading " + app.Images(a) + " into the filmstrip"; detail = First(a, "folder"); break;
+                case "edge_ai_train":
+                    label = a.Bool("dry_run") ? "Checking how the " + app.Of("classifier") + " will be trained (dry run)"
+                          : a.Has("collect") && !a.Bool("collect") ? "Labelling the images the " + app.Of("classifier") + " collected"
+                          : "Training the " + app.Of("classifier") + " on the labelled training images";
+                    detail = First(a, "cell"); break;
+                case "prepare_delivery":
+                    label = a.Bool("dry_run") ? "Checking what goes before delivery (dry run)" : "Preparing " + app.Of("job") + " for delivery";
+                    detail = First(a, "range"); break;
                 case "vision_suite_status": label = a.Str("screenshot") != null && a.Str("screenshot") != "none" ? "Looking at Vision Suite" : "Checking Vision Suite"; detail = null; break;
                 case "document_job": label = "Writing the " + app.Of("report") + (a.Bool("clean_up") ? " and clearing what the runs left" : ""); detail = null; break;
                 case "open_path": label = "Opening on the PC"; break;

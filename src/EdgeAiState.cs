@@ -74,6 +74,17 @@ namespace IsvsMcp
             return "data stored with the job" + (fn.Length > 0 ? " (" + fn + ")" : "");
         }
 
+        /// <summary>A classifier's classes with their labelled samples, in the tool's order, and its unlabelled samples
+        /// (<paramref name="unlabelled"/>, null when that cannot be read); null when the labels cannot be read (no state,
+        /// an untouched tool).</summary>
+        public static List<KeyValuePair<string, int>> ClassCounts(JsonObject o, Func<string, byte[]> file, out int? unlabelled)
+        {
+            unlabelled = null;
+            if (o == null) return null;
+            unlabelled = Unlabelled(o, file);
+            return Labels(o, file);
+        }
+
         /// <summary>"46 samples (36 labelled: NG 20, OK 16; 10 unlabelled)", or just "46 samples" when the labels cannot be read.</summary>
         private static string Counts(JsonObject o, Func<string, byte[]> file)
         {

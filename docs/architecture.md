@@ -27,6 +27,7 @@ stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io)
       +-- Tasks.cs              long Vision Suite work in the background (task ids, progress)
       +-- Session.cs            what happened this session (events, current task) for the Quick Start panel's live view
       +-- ControlStates.cs      saved state of CheckBox, Button, ListBox, EditRegion, EditCompositeRegion (byte layout)
+      +-- EdgeAiTraining.cs     edge_ai_train: Collect Samples switch, the classifier's property sheet (classes, Ctrl+A labels, OK)
       +-- JobFolders.cs         <Name>-Claude-<MMdd-HHmm> job folders, images.json train/test sets and labels, playback folders
       +-- Reference.cs          reference cards + camera/lens/light data (docs/reference) and the user's indexed manuals
       +-- PdfText.cs            PDF text via the Windows PDF filter (no PDF library)

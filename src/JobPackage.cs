@@ -80,6 +80,20 @@ namespace IsvsMcp
             return SaveDesign(jobPath, design, builtHash);
         }
 
+        /// <summary>Notes in the job's design file that the delivered job had <paramref name="range"/> cleared (the
+        /// emulator-only test log rows). The design keeps them, so a rebuild for more development has its test log again;
+        /// the built design (and with it the application plan) stays as it is.</summary>
+        public static void NoteDelivery(string jobPath, string range, IEnumerable<string> cleared)
+        {
+            var path = DesignPath(jobPath);
+            if (!File.Exists(path)) return;
+            var design = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject;
+            if (design == null) return;
+            design["delivered"] = Json.Obj("at", DateTime.Now.ToString("s"), "cleared", range, "cells", cleared.Cast<object>().ToList(),
+                                           "note", "Cleared in the delivered job only: these rows are Claude's test log on the emulator.");
+            SaveDesign(jobPath, design, design.Str("built_design"));
+        }
+
         /// <summary>The design hash of the build that saved the job (kept in its design file), or null.</summary>
         public static string BuiltDesign(string jobPath)
         {

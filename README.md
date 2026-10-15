@@ -221,6 +221,8 @@ including the signed job, so it's easy to e-mail.
 | `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots. |
+| `edge_ai_train` | Trains an Edge AI classifier from the labelled training images, one class at a time as you would (filmstrip, Collect samples, Ctrl+A, Apply Label, OK), saves and reports the counts and Model Health. |
+| `prepare_delivery` | Clears the emulator-only test log rows of a finished job and saves it, before the report. |
 | `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the dashboard. |
 | `document_job`, `open_path` | Job and application report (PDF and HTML) and package; opens files and folders on your PC. |
 | `view_image`, `analyze_image` | Look at and measure the customer's images: blobs, bands, rings, sectors, ring inspection. |

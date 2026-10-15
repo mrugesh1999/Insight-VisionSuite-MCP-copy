@@ -124,8 +124,8 @@ Results to read (Result_* cells):
       "fixture": ["GetX({Find},0)", "GetY({Find},0)", "GetAngle({Find},0)"], "fixture_at": [1100, 950, 0]}}
   ]},
   {"title": "CLASSIFY", "rows": [
-    {"name": "Classifier", "label": "Edge AI classifier (train it in Vision Suite)", "formula": "EdgeAIClassify($A$0,0,0,0,GetX({Window}),GetY({Window}),GetWidth({Window}),GetHeight({Window}),GetAngle({Window}),{CollectSamples},1,{MinConfidence},0)", "timed": true,
-     "note": "Property sheet: add the training images, label each class, train until Model Health is high."}
+    {"name": "Classifier", "label": "Edge AI classifier (trained from the labelled images)", "formula": "EdgeAIClassify($A$0,0,0,0,GetX({Window}),GetY({Window}),GetWidth({Window}),GetHeight({Window}),GetAngle({Window}),{CollectSamples},1,{MinConfidence},0)", "timed": true,
+     "note": "Trained with edge_ai_train from the labelled training images; Model Health should be high."}
   ]}
 ],
 "results": [
@@ -139,8 +139,8 @@ Results to read (Result_* cells):
 
 "OK" stands for the good class exactly as named in the Train tab. `ErrFree` takes a cell, never a formula
 (`ErrFree(Exact(...))` is refused at paste), so the class text gets its own cell first. `GetPassed(tool)` is what Cognex's Classify snippet
-uses, but the user's own cells never use it. The layout checkbox standing in for Collect Samples is untested: check it
-with a dry run and in Vision Suite.
+uses, but the user's own cells never use it. The layout checkbox (`CollectSamples`, a CheckBox cell) works as the Collect
+Samples switch: `edge_ai_train` ticks and unticks it (checked on the emulator, 2026-10-15).
 
 ## Training workflow with the connector
 
@@ -148,11 +148,26 @@ with a dry run and in Vision Suite.
    rest as the test set. For anomaly detection, train on good parts plus at least one NG.
 2. Build the job (`import_to_vision_suite`). Untrained Edge AI cells show an error until they are trained: allow them in
    `verify` (`max_errors` = the AI cells plus the results that read them) and say so.
-3. `vision_suite_filmstrip images='train'` loads the training images into Record/Playback.
-4. The user trains in Vision Suite: select the Edge AI cell, open its property sheet, add the filmstrip images, label
-   each one (class, painted defect, OK/NG), train, and repeat until Model Health is high. Explain this step by step;
-   training is interactive and cannot be pasted.
-5. Save in Vision Suite, then `vision_suite_run_images images='test'` and report accuracy per class and the time.
+3. **Classifier:** `edge_ai_train` trains the EdgeAIClassify cell from the labelled training images on the emulator,
+   the way an engineer does it, one class at a time: the class's images go into Record/Playback, Collect Samples is
+   ticked on frame 1 (an unsaved edit; that run collects frame 1) and Next collects the rest, the box is unticked,
+   then the property sheet's Images tab labels the new images (one image selected, Ctrl+A, the class, Apply Label) and
+   OK keeps them. Missing classes are added first (Train tab, Add Class). The job is saved once at the end and the
+   counts per class and Model Health are reported. Run `dry_run=true` first; pass `classes={label: class name}` when
+   the image-set labels are not the classifier's class names (for example `{"good": "FORWARD"}`). After a stop or a
+   crash, `only=['<class>'] collect=false` labels the images already collected.
+4. **Segment and anomaly tools** are trained by the user in Vision Suite: `vision_suite_filmstrip images='train'` loads
+   the training images, then the property sheet (segment: an embedded web view the connector cannot drive) takes the
+   painted defects or OK/NG labels; train and repeat until Model Health is high. Explain this step by step.
+5. Save in Vision Suite, then `vision_suite_run_images images='train'`, and `images='test'` once at the end; report
+   accuracy per class and the time.
+
+Facts the training relies on (Vision Suite 3.1, In-Sight 26.2): the Images tab lists one row per class, "FORWARD 12
+(6)" = 12 images in the row, 6 labelled, not in collection order; the unlabelled images sit in one list per row (the
+class the tool guesses), and Ctrl+A selects one list (UI Automation multi-select does not work); labels are kept only
+on OK. Walking the image grid again and again while the classifier retrains crashed the spreadsheet editor: recover
+with `workspace_setup action='connect'` and Yes to "Break Existing Connection?" (classes and samples are kept, labels
+not confirmed with OK are lost), and save a trained job right away.
 
 ## Speed
 

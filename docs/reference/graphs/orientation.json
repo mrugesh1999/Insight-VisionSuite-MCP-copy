@@ -1,4 +1,4 @@
-{"id":"orientation","kind":"type","version":"1.0.1","insight":"24.4-26.2","title":"Orientation and polarity",
+{"id":"orientation","kind":"type","version":"1.0.2","insight":"24.4-26.2","title":"Orientation and polarity",
  "summary":"Which way does the part face? Two PatMax RedLine models searched in one window; the higher score wins only above Setting_MinScore and by Setting_WinBy, otherwise NO DECISION (fails).",
  "evidence":"4 field application families; two-model design proven in a connector-built reference job; classifier variants in 3 field jobs.",
  "playbook":"Orientation and polarity",
@@ -35,7 +35,7 @@
   {"id":"edge_ai","fragment":null,"requires":{"edge_ai_key":true},
    "when":"Only when two PatMax models cannot tell the orientations apart (deformable or textured parts, many colours).",
    "summary":"Hybrid: PatMax RedLine locates the part (rules first); an Edge AI classifier in a small region that follows it decides FORWARD, BACKWARD or NO DECISION. Its added time is measured.",
-   "build_note":"Hybrid: PatMax RedLine locates the part; EdgeAIClassify runs only in a small region fixtured to it (classes FORWARD, BACKWARD, NONE; confidence 70). Code from Exact(GetClassLabel(c,0),...); Result_Margin = the label's score - the confidence. Time both rows (timed: true): the classifier adds its time on the camera. The user trains it in Vision Suite; until then its cells show an error, so allow them in verify.max_errors (the AI cell and the results that read it).",
+   "build_note":"Hybrid: PatMax RedLine locates the part; EdgeAIClassify runs only in a small region fixtured to it (classes FORWARD, BACKWARD, NONE; confidence 70). Code from Exact(GetClassLabel(c,0),...); Result_Margin = the label's score - the confidence. Time both rows (timed: true): the classifier adds its time on the camera. After the build, edge_ai_train trains it from the labelled training images, one class at a time, and saves the job (dry_run first; classes={label: class name} when the labels are not the class names); until then its cells show an error, so allow them in verify.max_errors (the AI cell and the results that read it).",
    "nodes":{
     "design":{"gates":[{"kind":"design_has","functions":{"FindPatMaxRedLine":1,"EdgeAIClassify":1},
               "results":["Result_Pass","Result_Code","Result_Margin"],"settings":[]}]},

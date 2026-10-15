@@ -261,6 +261,10 @@ namespace IsvsMcp
             foreach (var f in trainFails) Console.WriteLine("EDGE AI TRAINING FAIL " + f);
             Console.WriteLine("Edge AI training (class rows, Collect Samples switch, classes from the labels, test log rows): " + (trainFails.Count == 0 ? "ok" : trainFails.Count + " failed"));
             if (trainFails.Count > 0) return 1;
+            var pasteFails = VisionSuiteImport.PasteSelfTest();
+            foreach (var f in pasteFails) Console.WriteLine("PASTE BANDS FAIL " + f);
+            Console.WriteLine("Paste bands (an Edge AI design in row bands, others whole): " + (pasteFails.Count == 0 ? "ok" : pasteFails.Count + " failed"));
+            if (pasteFails.Count > 0) return 1;
             if (paths.Length == 1 && string.Equals(paths[0], "knowledge", StringComparison.OrdinalIgnoreCase)) return KnowledgeSelfTest();
             if (paths.Length == 1 && string.Equals(paths[0], "rules", StringComparison.OrdinalIgnoreCase)) return RulesSelfTest();
             if (paths.Length >= 1 && string.Equals(paths[0], "plans", StringComparison.OrdinalIgnoreCase)) return PlansSelfTest(paths.Length > 1 ? paths[1] : null);

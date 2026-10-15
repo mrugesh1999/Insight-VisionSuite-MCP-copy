@@ -1229,8 +1229,9 @@ namespace IsvsMcp
             sb.AppendLine("Paste block: " + range + " on sheet \"" + sheetName + "\" — " + block.Count + " cells written, the rest of the block cleared (" +
                           baseSheet.Cells.Count(c => CellAddr.InRange(c.Address, range)) + " base cells in the block replaced)" +
                           (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
-            sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytes / 1000) + " KB each (" +
-                          (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total).");
+            sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytesFor(block) / 1000) + " KB each (" +
+                          (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total" +
+                          (VisionSuiteImport.ChunkBytesFor(block) == VisionSuiteImport.EdgeAiChunkBytes ? "; row bands, because Vision Suite creates the Edge AI tool while it pastes" : "") + ").");
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);

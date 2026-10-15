@@ -21,6 +21,13 @@
   rows. The design keeps the rows and the application plan stays where it is.
 - The orientation graph's Edge AI variant (1.0.2) names `edge_ai_train` as the step after the build, and the Edge AI
   reference card describes the training; the layout's Collect Samples check box is now known to work.
+- **Edge AI designs paste in row bands.** A blank build of the Edge AI cap layout (293 cells, 41 KB in one paste) did
+  not show in the sheet within the 45 s the connector waits, three times in a row, and the refused-cell search then
+  found that each half pastes fine ("the refusal comes from cells together"). Vision Suite creates the Edge AI tool
+  while it pastes; in row bands of 15 KB of cells, each pasted once Vision Suite is idle again, the same build landed
+  in 6 s and verified 293 of 293 cells. A block holding an Edge AI, ViDi EL or OneVision tool is now pasted in such
+  bands by default (`ISVS_MCP_PASTE_BYTES` still decides when set), and when such a paste only did not show in time,
+  Vision Suite named no cell: the build says it was slow and does not start the refused-cell search.
 - **Save Job As in OneDrive folders.** When the Save As dialog opened in a OneDrive folder (an items view with a cloud
   Status column), every look through the whole dialog crawled, so its File name box was "not found within 60 s" and
   builds and backups stopped, sometimes leaving the dialog open. The box is now reached through the dialog's own

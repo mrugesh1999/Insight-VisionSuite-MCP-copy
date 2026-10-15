@@ -64,6 +64,27 @@ namespace IsvsMcp
             }
         }
 
+        /// <summary>Row bands for a block that holds an Edge AI tool. Pasted whole, the Edge AI layout (293 cells, 41 KB)
+        /// did not show in the sheet within 45 s three times in a row while each half pasted fine; in bands of this size,
+        /// each pasted once Vision Suite was idle again, it landed in 6 s (2026-10-15).</summary>
+        public const int EdgeAiChunkBytes = 15000;
+
+        /// <summary>The paste size for a block: ISVS_MCP_PASTE_BYTES when set, row bands when the block holds an Edge AI
+        /// (or ViDi EL / OneVision) tool, otherwise the whole block in one paste.</summary>
+        public static int ChunkBytesFor(IEnumerable<Cell> block)
+        {
+            int set;
+            var env = Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES");
+            if (env != null && int.TryParse(env, out set) && set > 1000) return set;
+            return HoldsEdgeAi(block) ? EdgeAiChunkBytes : ChunkBytes;
+        }
+
+        /// <summary>True when one of the cells is an Edge AI, ViDi EL or OneVision tool.</summary>
+        public static bool HoldsEdgeAi(IEnumerable<Cell> cells)
+        {
+            return cells != null && cells.Any(c => EdgeAiState.IsLearnedTool(c.Expression));
+        }
+
         /// <summary>Selects a cell: near the top via the grid itself (a real cell selection, fast for low rows),
         /// further down via the formula bar's address box.</summary>
         private static void Select(AutomationElement main, AutomationElement display, string address)
@@ -89,9 +110,53 @@ namespace IsvsMcp
             VisionSuiteUi.SelectCell(display, address);
         }
 
-        /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most ChunkBytes each.</summary>
+        /// <summary>Checks the paste bands without Vision Suite: a block with an Edge AI tool goes in row bands of about
+        /// <see cref="EdgeAiChunkBytes"/> that cover every row once and every cell once; one without goes whole.</summary>
+        public static List<string> PasteSelfTest()
+        {
+            var fails = new List<string>();
+            if (Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES") != null) return fails;   // the variable decides then
+            Func<bool, List<Cell>> block = edgeAi =>
+            {
+                var cells = new List<Cell>();
+                for (int r = 0; r < 30; r++)
+                    for (int c = 1; c <= 8; c++)
+                        cells.Add(Cell.Create(CellAddr.Format(c, r), "'" + new string('x', 70)));
+                if (edgeAi) cells[17 * 8 + 2] = Cell.Create("D17", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)");
+                return cells;
+            };
+            var plain = block(false);
+            var whole = SplitIntoChunks(plain, 1, 0, 8, 29);
+            if (whole.Count != 1) fails.Add("a block without Edge AI is pasted whole (" + whole.Count + " parts)");
+            var ai = block(true);
+            var bands = SplitIntoChunks(ai, 1, 0, 8, 29);
+            if (bands.Count < 2) fails.Add("a block with an Edge AI tool is pasted in row bands (" + bands.Count + " part)");
+            int inBands = 0, nextRow = 0;
+            foreach (var band in bands)
+            {
+                inBands += ((List<object>)band.Value["cells"]).Count;
+                var range = Json.AsString(band.Value["range"]).Split(':');
+                int c0, r0, c1, r1;
+                CellAddr.TryParse(range[0], out c0, out r0);
+                CellAddr.TryParse(range[1], out c1, out r1);
+                if (r0 != nextRow || c0 != 1 || c1 != 8) fails.Add("band " + Json.AsString(band.Value["range"]) + " does not follow row " + (nextRow - 1));
+                nextRow = r1 + 1;
+                // a band holds whole rows up to the limit, measured on the cells as stored (a text cell's buffer also
+                // carries its text as the result, so the clipboard is larger)
+                long stored = ai.Where(c => c.Row >= r0 && c.Row <= r1).Sum(c => (long)Json.Write(c.Raw).Length + 1);
+                if (stored > EdgeAiChunkBytes) fails.Add("band " + Json.AsString(band.Value["range"]) + " holds " + stored + " bytes of cells");
+            }
+            if (inBands != ai.Count || nextRow != 30) fails.Add("the bands hold " + inBands + " of " + ai.Count + " cells and end at row " + (nextRow - 1));
+            if (!HoldsEdgeAi(ai) || HoldsEdgeAi(plain) || !HoldsEdgeAi(new[] { Cell.Create("A3", "ViDiELClassify($A$0,0,0,0,1,1,9,9,0,0,0,70,1)") }))
+                fails.Add("Edge AI tools are recognised (EdgeAI*, ViDiEL*)");
+            return fails;
+        }
+
+        /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most <see cref="ChunkBytesFor"/>
+        /// each (a row is never split).</summary>
         public static List<KeyValuePair<string, JsonObject>> SplitIntoChunks(IList<Cell> block, int c0, int r0, int c1, int r1)
         {
+            int maxBytes = ChunkBytesFor(block);
             var chunks = new List<KeyValuePair<string, JsonObject>>();
             var byRow = block.GroupBy(c => c.Row).ToDictionary(g => g.Key, g => g.ToList());
             int start = r0; long size = 0;
@@ -106,7 +171,7 @@ namespace IsvsMcp
                 List<Cell> rowCells;
                 if (!byRow.TryGetValue(row, out rowCells)) rowCells = new List<Cell>();
                 long rs = rowCells.Sum(c => (long)Json.Write(c.Raw).Length + 1);
-                if (size > 0 && size + rs > ChunkBytes) { emit(row - 1); start = row; cur.Clear(); size = 0; }
+                if (size > 0 && size + rs > maxBytes) { emit(row - 1); start = row; cur.Clear(); size = 0; }
                 cur.AddRange(rowCells);
                 size += rs;
             }
@@ -200,6 +265,11 @@ namespace IsvsMcp
                 // the stray edit explains it: the halves would paste fine and the search would take minutes)
                 string found = null;
                 if (stray) found = strayHint;
+                // an Edge AI paste that only did not show in time (Vision Suite named nothing) was slow, not refused: the
+                // search would paste halves into blank jobs for nothing and blame "cells together"
+                else if (ex.Message.IndexOf("did not appear in Vision Suite", StringComparison.OrdinalIgnoreCase) >= 0 && HoldsEdgeAi(plan.BlockCells))
+                    found = " The design holds an Edge AI tool, which Vision Suite creates while it pastes, and it named no refused cell: it was slow, not " +
+                            "refusing. Build again (it is pasted in row bands of " + (ChunkBytesFor(plan.BlockCells) / 1000) + " KB); a smaller ISVS_MCP_PASTE_BYTES makes the bands smaller.";
                 else if (plan.StartBlank && plan.BlockCells != null && plan.BlockCells.Count > 1 && IsRefusedPaste(ex.Message))
                 {
                     try

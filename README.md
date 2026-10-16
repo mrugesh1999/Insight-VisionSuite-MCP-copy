@@ -9,7 +9,8 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 1. Studies the images on your PC and walks you through what it sees, image by image, in one live dashboard.
 2. Designs the inspection with standard Cognex In-Sight functions, using the Cognex reference library for the
    camera, lens, lighting and wiring (plus your own manuals).
-3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder.
+3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder, and trains an
+   Edge AI classifier in it from your labelled images when the job uses one.
 4. Runs it on the training images while improving it, then once on held-back test images.
 5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, results, inspection times
    and evidence images.
@@ -121,6 +122,13 @@ about 20 seconds.
 
 ![The demo job in Vision Suite](docs/images/vision-suite-demo.png)
 
+**With an Edge AI classifier in the job**, Claude trains it in one step from the labelled training images, one class
+at a time, the way you would by hand: the class's images go into the Record/Playback filmstrip, *Collect samples* is
+ticked on the first frame and *Next* collects the rest, then the classifier's *Images* tab labels the new images (one
+image selected, Ctrl+A, the class, *Apply Label*, OK). Missing classes are added first. The job is saved once at the
+end, and Claude reports the images per class, read back from the saved job, and the Model Health. Leave the PC alone
+while it runs: Ctrl+A only goes to the classifier's window, and nothing is typed when another window has the focus.
+
 **4. Claude runs it** on the training images while improving it, then once on the held-back test images (optionally
 from Vision Suite's Record/Playback filmstrip), and reports PASS/FAIL per set and the total inspection time. The
 result is drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
@@ -128,7 +136,8 @@ result is drawn inside the image at the top-left: PASS/FAIL, the counts and the 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>
 
 **5. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
-to the job, listed in the dashboard. It contains:
+to the job, listed in the dashboard. Before it, Claude clears the rows that only logged its own test runs on the
+emulator (a *TEST LOG* block) and saves the job, so the delivered job holds only what runs on the camera. It contains:
 
 - a cover and the assessment with three findings
 - the system overview and customer requirements, and the proposed system
@@ -204,6 +213,7 @@ including the signed job, so it's easy to e-mail.
 - *Which lens and working distance for a 70 mm field of view on the IS3905M?*
 - *What is the pinout of the 3900 breakout cable?* / *How do I set up EtherNet/IP with a ControlLogix?*
 - *These scratches vary a lot. Would Edge AI be better here?*
+- *Train the classifier from the labelled training images.* / *Get the job ready for delivery.*
 - *Where are we in the plan?* / *Remember that we run 600 parts a minute.*
 
 ## The tools (for reference)
@@ -257,7 +267,9 @@ version first, cached on the PC). For anything that may have changed, Claude cro
 
 Edge AI (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead) is used where it beats rule-based tools: high
 part variation, cosmetic defects, long tuning. In the PC emulator these tools need the USB licence key; Quick Start
-shows whether it is plugged in.
+shows whether it is plugged in. Claude trains Edge AI classifiers itself from the labelled training images
+(`edge_ai_train`); segmenters and anomaly detectors you train in Vision Suite's property sheet, with Claude's
+step-by-step help.
 
 ## More
 

@@ -948,13 +948,19 @@ namespace IsvsMcp
         public static IDisposable ImageOnlyView()
         {
             TogglePattern grid = null;
+            int splits = 0;
+            var main = MainWindow();
             try
             {
-                var gb = Locate(MainWindow(), "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+                var gb = Locate(main, "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
                 object tp;
                 if (gb != null && gb.TryGetCurrentPattern(TogglePattern.Pattern, out tp)) grid = (TogglePattern)tp;
                 if (grid != null && grid.Current.ToggleState == ToggleState.On)
                 {
+                    // Show Grid works only with the grid over the image: from side by side or one above the other, Change
+                    // Split moves on to that view (it cycles side by side -> one above the other -> over the image), and
+                    // the view is put back afterwards
+                    while (!gb.Current.IsEnabled && splits < 2 && SplitterShown(main)) { NextSplit(main); splits++; }
                     // right after a job opens the toolbar is disabled for a moment
                     for (int t0 = Environment.TickCount; !gb.Current.IsEnabled && Environment.TickCount - t0 < 3000; ) Thread.Sleep(200);
                     grid.Toggle();
@@ -963,24 +969,44 @@ namespace IsvsMcp
                 else grid = null;   // already image only, or no toggle: nothing to restore
             }
             catch (ElementNotAvailableException) { grid = null; }
-            catch (ElementNotEnabledException) { grid = null; }   // still disabled: screenshots fall back to hiding it per look
+            catch (ElementNotEnabledException) { grid = null; }   // still disabled: screenshots fall back to cutting the image pane out
             catch (InvalidOperationException) { grid = null; }
-            return new Restore(grid);
+            return new Restore(main, grid, splits);
+        }
+
+        /// <summary>The image/sheet splitter is on the screen: side by side or one above the other (0 wide over the image).</summary>
+        private static bool SplitterShown(AutomationElement main)
+        {
+            var hwnd = new IntPtr(Display(main).Current.NativeWindowHandle);
+            foreach (var child in ChildWindows(hwnd))
+            {
+                RECT cr;
+                if (!IsWindowVisible(child) || !GetWindowRect(child, out cr) || cr.R - cr.L <= 0 || cr.B - cr.T <= 0) continue;
+                string id = "";
+                try { id = AutomationElement.FromHandle(child).Current.AutomationId; } catch (Exception) { }
+                if (id == "cvsSplitter") return true;
+            }
+            return false;
         }
 
         private sealed class Restore : IDisposable
         {
+            private readonly AutomationElement _main;
             private TogglePattern _grid;
-            public Restore(TogglePattern grid) { _grid = grid; }
+            private int _splits;
+            public Restore(AutomationElement main, TogglePattern grid, int splits) { _main = main; _grid = grid; _splits = splits; }
             public void Dispose()
             {
                 var g = _grid;
                 _grid = null;
-                if (g == null) return;
-                try { if (g.Current.ToggleState == ToggleState.Off) g.Toggle(); }
+                try { if (g != null && g.Current.ToggleState == ToggleState.Off) g.Toggle(); }
                 catch (ElementNotAvailableException) { }
                 catch (ElementNotEnabledException) { }
                 catch (InvalidOperationException) { }
+                // back to the user's split: the cycle has three views
+                try { for (int i = _splits == 0 ? 3 : _splits; i < 3; i++) NextSplit(_main); }
+                catch (ElementNotAvailableException) { }
+                _splits = 0;
             }
         }
 
@@ -1008,6 +1034,65 @@ namespace IsvsMcp
             var bmp = Capture("image", toggleGrid);
             if (bmp.Width < 64 || bmp.Height < 64) { bmp.Dispose(); bmp = Capture("display"); }
             return CropToImageFrame(bmp);
+        }
+
+        /// <summary>The image toolbar's Change Split (Shift+F7): side by side, one above the other, the grid over the image.</summary>
+        public static void NextSplit(AutomationElement main)
+        {
+            var b = Locate(main, "SpreadsheetEditor_NextSplitterTypeToolBarButton", required: false);
+            object ip;
+            if (b == null || !b.Current.IsEnabled || !b.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) return;
+            ((InvokePattern)ip).Invoke();
+            Thread.Sleep(500);
+        }
+
+        /// <summary>The view as one short text: whether Show Grid can be used (only in the overlay view) and is on, and
+        /// where the image/sheet splitter is (0 wide in the overlay view).</summary>
+        public static string ViewState(AutomationElement main)
+        {
+            var sb = new System.Text.StringBuilder();
+            var gb = Locate(main, "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+            object tp;
+            sb.Append("grid " + (gb == null ? "?" : (gb.Current.IsEnabled ? "enabled" : "disabled") +
+                      (gb.TryGetCurrentPattern(TogglePattern.Pattern, out tp) ? " " + ((TogglePattern)tp).Current.ToggleState : "")));
+            var hwnd = new IntPtr(Display(main).Current.NativeWindowHandle);
+            RECT r;
+            GetWindowRect(hwnd, out r);
+            foreach (var child in ChildWindows(hwnd))
+            {
+                string id = "";
+                try { id = AutomationElement.FromHandle(child).Current.AutomationId; } catch (Exception) { }
+                RECT cr;
+                if (id == "cvsSplitter" && GetWindowRect(child, out cr))
+                    sb.Append(", splitter at " + (cr.L - r.L) + "," + (cr.T - r.T) + " size " + (cr.R - cr.L) + "x" + (cr.B - cr.T) + (IsWindowVisible(child) ? "" : " hidden"));
+            }
+            return sb.ToString();
+        }
+
+        private static bool GridShown()
+        {
+            try
+            {
+                var gb = Locate(MainWindow(), "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+                object tp;
+                return gb != null && gb.TryGetCurrentPattern(TogglePattern.Pattern, out tp) && ((TogglePattern)tp).Current.ToggleState == ToggleState.On;
+            }
+            catch (ElementNotAvailableException) { return true; }
+        }
+
+        /// <summary>The image with its graphics while the grid is hidden (ImageOnlyView): the display is the image pane, so
+        /// only the plain margins are trimmed. No search for the blue image frame: a region drawn in the same Cognex blue
+        /// (the default region colour) would be taken for it and the picture cut down to that region.</summary>
+        public static Bitmap CaptureImageOnly()
+        {
+            if (GridShown()) return CaptureImagePane();   // the grid could not be hidden: cut the image pane out as before
+            var bmp = Capture("display");
+            if (bmp.Width < 64 || bmp.Height < 64) return bmp;
+            var inner = TrimMargins(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+            if (inner.Width == bmp.Width && inner.Height == bmp.Height) return bmp;
+            var crop = bmp.Clone(inner, bmp.PixelFormat);
+            bmp.Dispose();
+            return crop;
         }
 
         /// <summary>

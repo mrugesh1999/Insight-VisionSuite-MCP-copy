@@ -672,7 +672,7 @@ namespace IsvsMcp
                     if (shotMode != "none")
                     {
                         VisionSuiteImport.WaitForNewImage(before, 4000);
-                        using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                        using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                     }
                     if (send && png != null && shotsSent < 12) { result.Image(maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                     try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
@@ -896,9 +896,15 @@ namespace IsvsMcp
                 sb.AppendLine("  " + string.Join(", ", named.Select(kv => kv.Key + "=" + kv.Value).ToArray()) + (errs > 0 ? "   #ERR result cells: " + errs : ""));
                 // the grid now shows the result cells: select a blank one next to them, as a person clicks an empty cell
                 if (idx == 1 && blank != null) VisionSuiteUi.ClickBlankCell(main, blank);
-                // one screenshot per image, always: the report shows every image (the grid stays shown, the image pane is cut out)
+                // one screenshot per image, always: the report shows every image full size, so the grid is hidden for the
+                // shot (cutting the image pane out of the split or overlay view gave a small picture or a sliver of the
+                // sheet) and shown again, because the next image's results are read from it
                 byte[] png = null;
-                using (var bmp = VisionSuiteUi.CaptureImagePane(false)) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                using (VisionSuiteUi.ImageOnlyView())
+                {
+                    VisionSuiteUi.ZoomToFit(main);
+                    using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                }
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && png != null && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
@@ -996,7 +1002,7 @@ namespace IsvsMcp
                 sb.AppendLine("  " + NamedResults(sh) + (errs > 0 ? "   #ERR cells: " + errs : "") +
                               (commsErrs.Count > 0 ? "   #ERR expected without a PLC/FTP/TCP partner on the PC: " + commsErrs.Count : ""));
                 byte[] png = null;
-                using (var bmp = VisionSuiteUi.CaptureImagePane()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }

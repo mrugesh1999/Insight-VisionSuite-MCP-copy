@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.2.7 – 2026-10-16
 
+- **Run screenshots show the whole image.** The report's run pictures showed the spreadsheet: runs that read the
+  results from the grid cut the image pane out of the side-by-side view, which gave a small picture with a strip of the
+  sheet, or a sliver of row numbers when the pane was found at the wrong place. Each run screenshot is now taken with
+  the grid hidden and Zoom to Fit, so the picture is the full image with the job's graphics and the PASS/FAIL text, and
+  the grid comes back for the next image's results. Show Grid works only with the grid over the image, so from side by
+  side or one above the other Change Split moves on to that view for the shot and back to the user's view afterwards.
+  With the grid hidden the picture is no longer cut to the blue image frame: a region drawn in the same Cognex blue
+  (the default region colour) was taken for that frame and the picture was cut down to the region. Live on a
+  4096 x 3000 whole-tray job: 4 of 4 screenshots full image (675 x 462 at the PC's display size), the view back to
+  side by side after the run. `--vs split [n]` shows the view and presses Change Split.
 - **Edge AI classifiers train in one call.** `edge_ai_train` trains the EdgeAIClassify cell of the job open on the
   emulator from the job's labelled training images, the way an engineer does it by hand, one class at a time: the
   class's images go into the Record/Playback filmstrip, Collect samples is ticked on frame 1 (an unsaved edit, whose run

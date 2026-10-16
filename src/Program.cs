@@ -631,6 +631,18 @@ namespace IsvsMcp
                             }
                         break;
                     }
+                case "split":
+                    {
+                        // the image/sheet view: --vs split (state only) or --vs split 1 (press Change Split once)
+                        var main = VisionSuiteUi.MainWindow();
+                        Console.WriteLine("before: " + VisionSuiteUi.ViewState(main));
+                        for (int i = 0, n = args.Length > 2 ? int.Parse(args[2]) : 0; i < n; i++)
+                        {
+                            VisionSuiteUi.NextSplit(main);
+                            Console.WriteLine("after press " + (i + 1) + ": " + VisionSuiteUi.ViewState(main));
+                        }
+                        break;
+                    }
                 case "clickcell":
                     {
                         // one click on a grid cell sent as mouse messages (a CheckBox control cell toggles): --vs clickcell I7

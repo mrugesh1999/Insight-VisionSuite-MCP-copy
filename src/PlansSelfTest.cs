@@ -67,7 +67,9 @@ namespace IsvsMcp
             new[] { "unconfirmed_project_untouched", "a project not chosen in this session gets no evidence and no memory" },
             new[] { "jobs_keep_their_decisions", "a second job in the project keeps its own folder, plan and decisions" },
             new[] { "loop_cap_line", "the Plan line at the loop cap still names the failing checks" },
-            new[] { "long_task_keeps_its_job", "a long task's result goes to the job it started on, even when the user picks another job meanwhile" }
+            new[] { "long_task_keeps_its_job", "a long task's result goes to the job it started on, even when the user picks another job meanwhile" },
+            new[] { "frames_cover_train", "a run of filmstrip frames (or files) that holds every training image counts as the training run; part of the set does not" },
+            new[] { "licence_lost_not_recorded", "a run the emulator's lost tool licence stopped is never recorded, so the next test run is the first, not a re-run" }
         };
 
         const string TestDataPrefix = "IsvsMcp.plantests.";

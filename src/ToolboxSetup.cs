@@ -56,7 +56,7 @@ namespace IsvsMcp
                     "camera model, project folder, job and test images. 'choose': set any of them (remembered). 'ready': start Vision Suite, start the In-Sight " +
                     "26.2 emulator for the camera model, connect the spreadsheet editor (Offline), open the job (the open one is backed up first) and load the first " +
                     "test image. 'switch_emulator': back up the open job (next to its own file) and close its tab, stop the running emulator, start the chosen model " +
-                    "and connect (also: ready with switch_emulator=true). " +
+                    "and connect (also a restart of the same model, e.g. after 'Licenses not found'; ready with switch_emulator=true only switches another model). " +
                     "Single steps: start_vision_suite, start_emulator, connect, open_job, load_image, stop_leftover_emulators. 'start': record that setup is " +
                     "finished. Use it when the user asks in the chat or no panel is shown; while the Quick Start panel is open the user does this there. " +
                     "Spreadsheet cameras: " + Setup.SpreadsheetSeries + ". Long steps return a task id: call wait_for_task.",
@@ -377,7 +377,10 @@ namespace IsvsMcp
             if (all || action == "start_emulator" || action == "switch_emulator")
             {
                 var running = Setup.RunningEmulators().Where(e => e.FromVisionSuite).ToList();
-                var other = running.FirstOrDefault(e => Setup.ModelKey(e.Model) != Setup.ModelKey(ch.Model) || !Setup.VersionMatches(e.Version, ch.Version));
+                // action 'switch_emulator' always gives a fresh emulator, also of the same model: one that has lost its tool
+                // licence ('Licenses not found') works again only once it is restarted
+                var other = running.FirstOrDefault(e => Setup.ModelKey(e.Model) != Setup.ModelKey(ch.Model) || !Setup.VersionMatches(e.Version, ch.Version)) ??
+                            (action == "switch_emulator" ? running.FirstOrDefault() : null);
                 if (other != null)
                 {
                     if (!switchEmulator)

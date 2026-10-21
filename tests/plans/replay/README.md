@@ -36,6 +36,7 @@ characters, 4 lines) and every job_plan brief against 2,200 characters. The scri
 | `refine.jsonl` | #ERR in a result stops the training run but #ERR only in working cells (a part not found) does not, the starter reads scores through `ErrFree` on a cell, a calibration with nothing to propose, the same design run again at refine (not judged), a fixed label (judged again), the speed budget from the line rate. |
 | `variants.jsonl` | two_views waits for the backward model, edge_ai is a hybrid with its own checks, many_parts chosen from the counts with the expected number of parts. |
 | `privacy.jsonl` | A project not chosen in this session gets nothing, a held plan.json is never renamed, a second job keeps its own plan and decisions, a long build stays with the job it started on. |
+| `runs.jsonl` | Filmstrip frames that hold every training image (named by their files) count as the training run, 11 of 12 do not; a run stopped because the emulator lost its tool licence (an error, no evidence) is not recorded, so the next test run is the first. |
 
 Every fragment variant, alone and with each block, at 2448x2048 and 1920x1200, is compiled by the fragment section of
 `--selftest plans` itself.

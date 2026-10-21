@@ -207,7 +207,9 @@ namespace IsvsMcp
             check(formulas.Any(f => f == "Now($A$0)") && formulas.Any(f => System.Text.RegularExpressions.Regex.IsMatch(f, @"^GetClock\(\$?[A-Z]+\$?\d+,""[^""]+""\)$")), "the time stamp is Now() in one cell and GetClock(<that cell>, format)");
             var line = formulas.FirstOrDefault(f => f.StartsWith("Stringf(", StringComparison.Ordinal)) ?? "";
             check(line.Contains("\\r\\n\","), "the log line is a Stringf ending in \\r\\n (WriteData adds no line break)");
-            check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s", StringComparison.Ordinal), "the log prints text results with %s and the code without decimals: " + line);
+            check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,\\x22%s\\x22\\r\\n\",", StringComparison.Ordinal),
+                  "the log prints text results with %s in double quotes (\\x22) and the code without decimals: " + line);
+            LogChecks(check, lay, line);
             check(formulas.Any(f => f.StartsWith("WriteData(", StringComparison.Ordinal) && f.EndsWith(",\"logs\",\"cap-log\",3,1)", StringComparison.Ordinal)), "WriteData writes to the fixed folder on the camera");
             check(formulas.Any(f => f == "If(ErrFree($T$4),1,0)" || System.Text.RegularExpressions.Regex.IsMatch(f, @"^If\(ErrFree\(\$T\$\d+\),1,0\)$")), "OUT0 = PASS is 1 only for a pass (an error keeps it 0)");
             // Quick Start: a project folder whose jobs all sit in job folders, chosen with no job folder remembered, once
@@ -222,6 +224,91 @@ namespace IsvsMcp
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
             Console.WriteLine("Rules: " + (n - fails.Count) + " of " + n + " checks pass.");
             return fails.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// How a run reads the job's CSV log (a text result with commas once shifted every column after it), when it stops
+        /// because the emulator lost its tool licence, and how filmstrip frames match the image sets.
+        /// </summary>
+        private static void LogChecks(Action<bool, string> check, JobLayout.Result lay, string logLine)
+        {
+            // the layout's own log line: which of its columns are text (the time stamp is not: it holds no comma)
+            Func<string, string> addr = a => { int col, row; return CellAddr.TryParse((a ?? "").Replace("$", "").Trim(), out col, out row) ? CellAddr.Format(col, row) : ""; };
+            var formulaAt = lay.Cells.OfType<JsonObject>().GroupBy(c => addr(c.Str("cell"))).ToDictionary(g => g.Key, g => g.Last().Str("formula") ?? "", StringComparer.OrdinalIgnoreCase);
+            var call = Formula.CallArguments(logLine).FirstOrDefault(k => k.Key == "Stringf");
+            var format = call.Value == null ? null : call.Value[0].Trim().Trim('"');
+            var exprs = call.Value == null ? new List<string>() : call.Value.Skip(1).Select(a => { string f; return formulaAt.TryGetValue(addr(a), out f) ? f : a; }).ToList();
+            var text = Toolbox.TextColumns(format, exprs);
+            check(text != null && string.Join(",", text.Select(t => t ? "text" : "-").ToArray()) == "-,-,-,text",
+                  "the log line's text columns: only the text result (not the time stamp): " + (text == null ? "(none)" : string.Join(",", text.Select(t => t ? "text" : "-").ToArray())));
+
+            // what the emulator writes for it, read back by column name
+            var log = new Toolbox.JobLog { File = "x.csv", Text = text };
+            log.Columns.AddRange(new[] { "Output_Time", "Result_Pass", "Code", "Result_Class" });
+            int unread; string rejoined;
+            var fields = Toolbox.CsvFields("20261020_142301_123,1,2,\"x,y s0.9 | 12, 14\"");
+            var v = Toolbox.LogValues(fields, log, out unread, out rejoined);
+            check(fields.Count == 4 && v.Count == 3 && v["Result_Pass"] == "1" && v["Code"] == "2" && v["Result_Class"] == "x,y s0.9 | 12, 14" && unread == 0 && rejoined == null,
+                  "a quoted text result keeps its commas and the columns stay in place: " + string.Join("; ", v.Select(kv => kv.Key + "=" + kv.Value).ToArray()));
+            check(string.Join("|", Toolbox.CsvFields("a, \"say \"\"hi\"\"\",\"5\" mm\",,").ToArray()) == "a|say \"hi\"|5\" mm||",
+                  "CSV: doubled quotes are one quote, a quote inside a text stays, empty fields stay: " + string.Join("|", Toolbox.CsvFields("a, \"say \"\"hi\"\"\",\"5\" mm\",,").ToArray()));
+            // a job built before the quotes: the commas go back into its one text column, the columns after it read from the end
+            var old = new Toolbox.JobLog { File = "x.csv", Text = new List<bool> { false, false, true, false, false } };
+            old.Columns.AddRange(new[] { "Output_Time", "Result_Pass", "Result_PeakInfo", "Result_PickUp", "Speed_TotalMs" });
+            v = Toolbox.LogValues(Toolbox.CsvFields("20261020_142301_123,1,412.5,388.0 s0.91 | 77.1,1,23.4"), old, out unread, out rejoined);
+            check(v["Result_Pass"] == "1" && v["Result_PeakInfo"] == "412.5,388.0 s0.91 | 77.1" && v["Result_PickUp"] == "1" && v["Speed_TotalMs"] == "23.4" && rejoined == "Result_PeakInfo",
+                  "an unquoted text result's commas are put back into it (old jobs): " + string.Join("; ", v.Select(kv => kv.Key + "=" + kv.Value).ToArray()));
+            old.Text = new List<bool> { false, true, false, true, false };
+            v = Toolbox.LogValues(Toolbox.CsvFields("20261020_142301_123,a,b,1,c,d,23.4"), old, out unread, out rejoined);
+            check(unread == 3 && v.Count == 1 && v["Speed_TotalMs"] == "23.4", "commas in two unquoted text results: the columns between them are left out, not shifted");
+            // a log that starts with a header line is read by it when the job's columns do not fit the line
+            var hdr = new Toolbox.JobLog { File = "x.csv" };
+            hdr.Columns.AddRange(new[] { "Result_Pass", "Speed_TotalMs" });
+            hdr.Header = Toolbox.LogHeader(hdr, "Time,Pass,TotalMs");
+            v = Toolbox.LogValues(Toolbox.CsvFields("20261020_142301_123,0,18.2"), hdr, out unread, out rejoined);
+            check(hdr.Header != null && v.Count == 2 && v["Result_Pass"] == "0" && v["Speed_TotalMs"] == "18.2", "a header line names the columns (Pass = Result_Pass)");
+            check(Toolbox.LogHeader(hdr, "20261020_142301_123,1,18.2") == null && Toolbox.LogHeader(hdr, "Lot,Shift") == null, "a data line, or names the job does not log, is no header");
+
+            // the emulator's tool licence: the message in a cell or a logged value, or tools that did not run at all
+            check(Toolbox.LicenceText(new[] { "12.5", "#ERR Licenses not found. (-2147483517)" }) != null && Toolbox.LicenceText(new[] { "#ERR Error in input arguments" }) == null,
+                  "'Licenses not found' is the licence message; 'Error in input arguments' alone is not");
+            check(Toolbox.LooksToolless(false, 2.1) && Toolbox.LooksToolless(null, 1.0) && !Toolbox.LooksToolless(true, 2.1) && !Toolbox.LooksToolless(false, 25) && !Toolbox.LooksToolless(false, double.NaN),
+                  "an image without a PASS in under 3 ms looks as if its tools did not run");
+            check(Math.Abs(Toolbox.StatusMs("Total: 2.1 ms") - 2.1) < 1e-9 && double.IsNaN(Toolbox.StatusMs(null)) && double.IsNaN(Toolbox.StatusMs("Total:")),
+                  "the status bar's total time is read for a job without Speed_TotalMs");
+            check(Toolbox.LicenceLost(null, true, 2, 2) != null && Toolbox.LicenceLost(null, true, 2, 1) == null && Toolbox.LicenceLost(null, false, 2, 2) == null &&
+                  Toolbox.LicenceLost(null, true, 0, 0) == null && Toolbox.LicenceLost("Licenses not found.", false, 0, 0) != null,
+                  "licence lost: its message, or every image tool in #ERR on an image too fast for its tools; never a guess without the tools read");
+            var sh = new Sheet(new JsonObject());
+            sh.GetOrCreate("A0").Expression = "AcquireImage(0,1,2,3)";
+            sh.GetOrCreate("D5").Expression = "Filter($A$0,0,0,0,0,0,640,480,0,1)";
+            sh.GetOrCreate("D5").Result = Json.Obj("$type", "Error", "message", "Licenses not found.", "status", JsonNumber.From(-2147483517L));
+            sh.GetOrCreate("D8").Expression = "FindPatMaxRedLine(D5,0,0,0,10,10,100,100,0,D7,1,70)";
+            sh.GetOrCreate("D9").Expression = "TrainPatMaxRedLine($A$0,0,0,0,10,10,50,50,0)";
+            sh.GetOrCreate("E40").Expression = "WriteImage($A$0,$A$0,1,\"\",\"\",\"\",\"\",\"img\",2,-1,0,0)";
+            var tools = Toolbox.ImageToolCells(sh);
+            check(string.Join(",", tools.ToArray()) == "D5,D9", "the image tools are the cells that read A0 itself (not A0, not WriteImage): " + string.Join(",", tools.ToArray()));
+            check(Toolbox.LicenceText(sh.Cells.Where(c => c.IsError).Select(c => c.ErrorMessage)) != null, "a saved copy's cell error carries the licence message");
+            var msg = Toolbox.LicenceLostMessage("a cell shows 'Licenses not found.'", "image 1 of 4");
+            check(msg.Contains("switch_emulator") && msg.Contains("nothing was recorded") && msg.Contains("test set"),
+                  "the licence stop names the restart and that nothing was recorded, test set included");
+
+            // frames that are the training set: by file name, and two recordings of one frame number when they are alike
+            var sets = new JobFolders.ImageSets { Source = @"C:\x" };
+            sets.Train.AddRange(new[] { @"C:\x\Top_0008_a.bmp", @"C:\x\Top_0008_b.bmp", @"C:\x\Top_0009.bmp" });
+            sets.Test.Add(@"C:\x\Top_0010.bmp");
+            foreach (var f in sets.Train.Concat(sets.Test)) sets.Labels[Path.GetFileName(f)] = "good";
+            var film = new List<string> { "0008", "0008", "0009", "0010" };
+            var m = Toolbox.MatchFrames(new List<string> { "#1", "#2", "#3" }, film, sets);
+            check(m.CoversTrain && m.Files[2] != null && m.Files[2].EndsWith("Top_0009.bmp") && m.Files[0] == null && m.Sets[0] == "train" && m.Labels[1] == "good",
+                  "frames #1-#3 are the training set (two recordings of 0008 alike, 0009 by its number)");
+            check(!Toolbox.MatchFrames(new List<string> { "#1", "#3" }, film, sets).CoversTrain, "one of two 0008 frames does not cover both 0008 images");
+            check(!Toolbox.MatchFrames(new List<string> { "#1", "#2", "#3", "#4" }, film, sets).CoversTrain, "a test frame in the run: not the training run");
+            sets.Labels["Top_0008_b.bmp"] = "bad";
+            m = Toolbox.MatchFrames(new List<string> { "#1", "#2", "#3" }, film, sets);
+            check(!m.CoversTrain && m.Sets[0] == null, "two 0008 images with different labels cannot be told apart: not counted");
+            m = Toolbox.MatchFrames(new List<string> { "Top_0008_a", "Top_0008_b", "Top_0009" }, new List<string> { "Top_0008_a", "Top_0008_b", "Top_0009" }, sets);
+            check(m.CoversTrain && m.Files.All(f => f != null), "folder frames are labelled with their file names: matched one by one");
         }
 
         /// <summary>What the housekeeping removes and keeps, in a scratch folder (never this PC's own AppData or temp).</summary>

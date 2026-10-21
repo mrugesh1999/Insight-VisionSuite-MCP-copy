@@ -88,6 +88,31 @@
   such frames as such files, and the run steps through them by position (#7), so both 0008 images run. The same match
   places the images after a load (it knew file names only, so a set of Image_NNNN files was opened one by one
   instead), and `image_sets action='filmstrip'` leaves a filmstrip that already holds exactly the images as it is.
+- **Text results with commas no longer shift a run's results.** A job's CSV log line printed text results as they
+  are, and the run split the line at every comma: a diagnostic text such as `412.5,388.0 s0.91 | ...` moved every column
+  after it, so a PASS read as 0, results took their neighbours' values, extra `Column22` fields appeared and the plan
+  scored a run that mostly passed as 1 of 17. The layout's log line now writes text results in double quotes
+  (`\x22%s\x22` in the `Stringf` format, the help's escape for a character by its code), and the run reads the line as
+  CSV with quotes, naming the columns by the job's own `Stringf` (or by a header line the log starts with). A job built
+  before keeps its unquoted log: the commas of its one text result are put back into that text (the columns before it
+  are read from the start of the line, the ones after it from the end); with commas in two text results the columns
+  between them are left out and the run says so, never shifted.
+- **A run on an emulator that has lost its tool licence stops and records nothing.** After an hour or a few builds the
+  emulator can drop the licence of its vision tools: a Filter or PatMax RedLine cell shows `Licenses not found.`, every
+  tool after it `Error in input arguments`, and every image fails in about 2 ms. Runs took that for real FAILs, and one
+  was recorded as the held-back test set's re-run (0 of 4). `vision_suite_run_images` now stops with "The emulator has
+  lost its tool licence" when a result, a logged value or a saved copy's cell shows the message, or when an image
+  without a PASS ran in under 3 ms and every image tool cell (the tools that read `A0` itself) shows #ERR in the grid.
+  Such a run records nothing for the report (each image keeps its earlier results) and gives the plan no evidence, so
+  it never counts as a run, least of all as the test set's one run. `workspace_setup action='switch_emulator'` now
+  restarts an emulator of the same model too (it only ever stopped another model), which brings the licence back.
+- **Filmstrip frames that are the training set count as the training run.** A run by `frames` (`#1` .. `#17`) gave the
+  plan no set, so the training step kept waiting for `images='train'`. Frames are now matched to the job's image sets:
+  a frame loaded from a folder by its file name, a recorded frame by the number in one file name; two images that share
+  a number (two recordings) are covered by two such frames when both are in one set with one label, without guessing
+  which frame is which. A run that holds every training image and nothing else counts as the training run, whether it
+  ran frames, a folder or the files one by one (by file name); 11 of 12 do not. Replay `runs.jsonl` covers this and the
+  licence stop.
 
 ## 1.2.7 – 2026-10-16
 

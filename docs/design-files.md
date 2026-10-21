@@ -311,14 +311,16 @@ Save the FAIL images and, for `fail`, a failed or #ERR result).
 `path` (the folder, as for images), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`, the
 default, or `fail`) and `values` (default: every result and `Speed_TotalMs`; step rows such as `{Code}` can be listed
 too). Each line starts with the time stamp; numbers keep the decimals of their result or step row, text results are
-written as text. The line is a `Stringf` ending in `\r\n`: WriteData appends the text exactly as given, with no line
-break of its own. `Output_WriteData` uses the 10-argument form the user's jobs store:
+written in double quotes (`\x22%s\x22` in the format), so a comma inside one stays in its column. The line is a
+`Stringf` ending in `\r\n`: WriteData appends the text exactly as given, with no line break of its own. `Output_WriteData` uses the 10-argument form the user's jobs store:
 `WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, 3, 1)` (Format 3 = CSV before Append 1).
 WriteData writes Offline too.
 
 **Test runs read the log.** With `"storage": "local"` the emulator writes the log on this PC
 (`%LOCALAPPDATA%\Cognex\In-Sight Emulator\<path>\<file>.csv`), and `vision_suite_run_images` reads one line per image
 as it steps through the Record/Playback filmstrip: no job copy per image, nothing saved, the job stays open as it is.
+The columns are named by the job's own `Stringf` (or by a header line the log starts with). For a job built before
+text results were quoted, the commas of its one text result are put back into that text.
 A log for testing can be left out of the delivered job (build it once more without `data`).
 
 - On the PC there are no output lines, PLC or file partner, so these cells can show #ERR; `verify.max_errors` does

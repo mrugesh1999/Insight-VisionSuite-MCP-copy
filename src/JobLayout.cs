@@ -1093,13 +1093,14 @@ namespace IsvsMcp
                     var nm = OneName.IsMatch(v) ? v.Substring(1, v.Length - 2) : null;
                     int dec;
                     if (nm == null || !decimalsOf.TryGetValue(nm, out dec)) dec = nm != null && IsFloat(nm, decimalsOf) ? 1 : 3;
-                    fmt.Add(dec < 0 ? "%s" : "%." + dec + "f");
+                    // a text result goes in double quotes (\x22 in the Stringf format), so a comma in it stays in its column
+                    fmt.Add(dec < 0 ? "\\x22%s\\x22" : "%." + dec + "f");
                     cols.Add(nm != null ? Regex.Replace(nm, "^(Result|Setting|Speed)_", "") : v);
                 }
                 label(row, "Log line  (CSV)");
                 // Stringf, not FormatString: WriteData appends the text as it is, so the line carries its own CR LF
                 put(D, row, "Stringf(\"" + string.Join(",", fmt.ToArray()) + "\\r\\n\",{Output_Time}," + string.Join(",", vals.ToArray()) + ")", "Output_LogLine");
-                note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + ".");
+                note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + "." + (fmt.Any(x => x.Contains("x22")) ? " Text in double quotes." : ""));
                 row++;
                 label(row, "Log this image?");
                 var gate = gated("{Setting_LogData}");

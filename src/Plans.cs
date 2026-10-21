@@ -998,7 +998,7 @@ namespace IsvsMcp
                 if (e == null) return;
                 var folder = at.Folder;
                 var project = at.Project;
-                if (tool == "vision_suite_run_images") TagTestImages(e, r.Evidence, folder);
+                if (tool == "vision_suite_run_images") { TagTestImages(e, r.Evidence, folder); TagTrainingSet(e, r.Evidence, folder); }
                 var p = LoadPlan(folder);
                 if (p == null)
                 {
@@ -1045,6 +1045,29 @@ namespace IsvsMcp
             int count = e["test_images"] != null ? Json.AsInt(e["test_images"], 0) : set == "test" ? Json.AsInt(e["n_images"], names.Count) : names.Count;
             if (count > 0) e["test_images"] = count;
             if (names.Count > 0) e["test_seen"] = names.Take(50).Cast<object>().ToList();
+        }
+
+        /// <summary>A run of every training image and nothing else, named another way than images='train' (filmstrip
+        /// frames, a folder, the files one by one), is the training run: set "train", and "covers" says why.</summary>
+        static void TagTrainingSet(JsonObject e, JsonObject ev, string folder)
+        {
+            var set = e.Str("set");
+            if (set == "train" || set == "test" || set == "all" || folder == null || Json.AsInt(e["test_images"], 0) > 0) return;
+            var imgs = ev == null ? new List<JsonObject>() : Objs(ev["images"]);
+            if (imgs.Count == 0) return;
+            var sets = JobFolders.Load(folder);
+            if (sets == null || sets.Train.Count == 0) return;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var i in imgs)
+            {
+                var name = NameOf(i.Str("name"));
+                if (string.IsNullOrEmpty(name) || (i.Str("set") ?? sets.SetOfName(name)) != "train") return;
+                names.Add(name);
+                names.Add(Path.GetFileNameWithoutExtension(name));
+            }
+            if (!sets.Train.All(f => names.Contains(Path.GetFileName(f)) || names.Contains(Path.GetFileNameWithoutExtension(f)))) return;
+            e["set"] = "train";
+            e["covers"] = "train";
         }
 
         /// <summary>One line for a build, run, preview or report that the plan's current step does not judge: it is

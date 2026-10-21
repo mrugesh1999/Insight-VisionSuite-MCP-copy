@@ -114,6 +114,13 @@ and goes on while Vision Suite shows that it is saving.
 Vision Suite named no cell, the paste was tried twice, and each part of the design pasted fine on its own. Build again.
 Large designs are pasted in row bands; a smaller `ISVS_MCP_PASTE_BYTES` (e.g. 15000) makes the bands smaller.
 
+**"The emulator has lost its tool licence" during a run.**
+After a while, or after several builds, the emulator can lose the licence for its vision tools: a Filter or PatMax
+cell shows *Licenses not found*, every tool after it *Error in input arguments*, and every image fails in about 2 ms.
+The run stops and records nothing, so these errors never count as results (nor as the test set's one run). Ask
+Claude to restart the emulator (`workspace_setup` action `switch_emulator`, which backs up the open job and restarts
+the same model too), open the job again and run the images again.
+
 **"Error opening job" when opening a `.jobx`.**
 The file was changed by something other than Vision Suite, so its signature no longer matches. Rebuild it from its
 design: `Claude-Designs/<Job>.design.json`.

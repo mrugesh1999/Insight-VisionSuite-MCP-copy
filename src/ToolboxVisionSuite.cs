@@ -119,7 +119,7 @@ namespace IsvsMcp
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
                     "playback", S.Bool("Show the images from the Record/Playback filmstrip, stepped with its First/Next buttons (default true; a filmstrip that already holds them is used as it is). false = File > Open Image per image."),
                     "read", S.Enum("Where each image's results come from when the job keeps no CSV log: 'grid' (default) reads the job's named result cells from the spreadsheet as it runs - nothing is saved, no dialog opens, the job stays open and the user can keep working on the PC; 'copy' saves a copy of the job per image (slower, opens Save As each time).", "grid", "copy"),
-                    "frames", S.StrArray("Filmstrip frames to run instead: labels, e.g. ['0012','0013'], or positions, e.g. ['#12'] (the 12th frame; labels repeat when two files share a number). Default: every frame in the filmstrip."),
+                    "frames", S.StrArray("Filmstrip frames to run instead: labels, e.g. ['0012','0013'], or positions, e.g. ['#12'] (the 12th frame; labels repeat when two files share a number). Default: every frame in the filmstrip. Frames that hold every training image (by file name) count as images='train' for the plan."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
                     "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
                     "max_size", S.Int("Longest side of each screenshot (default 1200).", 200, 4096))),
@@ -442,21 +442,37 @@ namespace IsvsMcp
                     if (positions != null) { list = positions; byFile = false; }
                     else say("The filmstrip shows " + labels.Count + " frame(s) that do not match the " + images.Count + " image file(s) by name; opening the images one by one instead");
                 }
-                ToolResult done;
-                if (log != null) done = RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
-                // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
-                // needed); a saved copy per image only when asked
-                else if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
-                    done = RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null);
-                else
+                // frames named by the user: each frame's image file where its label is one image of the job's sets, so a run
+                // of the whole training set by frames counts as the training run
+                FrameMatch matched = null;
+                if (images.Count == 0 && sets != null)
                 {
-                    // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
-                    Directory.CreateDirectory(runDir);
-                    var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
-                    done = RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved);
+                    try { matched = MatchFrames(list, VisionSuiteImport.FrameNames(main), sets); playedFiles = matched.Files; }
+                    catch (Exception ex) { Log.Write("Could not match the frames to the image sets: " + ex.Message); }
                 }
+                bool emulator = OnEmulator(title);
+                // the images are recorded for the report once the run is through, and never when the emulator lost its licence
+                var records = new RunRecords();
+                ToolResult done;
+                try
+                {
+                    if (log != null) done = RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, emulator, records);
+                    // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
+                    // needed); a saved copy per image only when asked
+                    else if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
+                        done = RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, emulator, records);
+                    else
+                    {
+                        // the run re-opens the job file at the end: unsaved work in Vision Suite is saved (or the run stops) first
+                        Directory.CreateDirectory(runDir);
+                        var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
+                        done = RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved, emulator, records);
+                    }
+                }
+                finally { records.Flush(); }
+                if (matched != null && done != null && done.Evidence != null) TagFrameSets(done, matched, sets);
                 // where the times come from: the emulator on this PC times nothing a camera does, so the plan only reports them
-                if (done != null && done.Evidence != null) done.Evidence["emulator"] = OnEmulator(title);
+                if (done != null && done.Evidence != null) done.Evidence["emulator"] = emulator;
                 return done;
             });
         }
@@ -477,6 +493,11 @@ namespace IsvsMcp
         {
             public string File;
             public readonly List<string> Columns = new List<string>();
+            /// <summary>Per column: text that may hold a comma (printed with %s, not a time stamp); null when the format does
+            /// not print one cell per comma-separated field.</summary>
+            public List<bool> Text;
+            /// <summary>The log file's own header line (column names), when it starts with one.</summary>
+            public List<string> Header;
         }
 
         /// <summary>
@@ -511,11 +532,15 @@ namespace IsvsMcp
                                  Formula.CallArguments(data.Expression).FirstOrDefault(k => string.Equals(k.Key, "Stringf", StringComparison.OrdinalIgnoreCase) ||
                                                                                              string.Equals(k.Key, "FormatString", StringComparison.OrdinalIgnoreCase));
                         if (fs.Value != null)
+                        {
                             foreach (var arg in fs.Value.Skip(1))
                             {
                                 var src = CellAt(sh, arg);
                                 log.Columns.Add(src != null && src.Name.Length > 0 ? src.Name : arg.Trim());
                             }
+                            log.Text = TextColumns(fs.Value.Count > 0 ? TextValue(sh, fs.Value[0]) : null,
+                                                   fs.Value.Skip(1).Select(arg => { var src = CellAt(sh, arg); return src != null ? src.Expression : arg; }).ToList());
+                        }
                         return log;
                     }
             }
@@ -578,13 +603,382 @@ namespace IsvsMcp
             return null;
         }
 
+        // a Stringf conversion: group 1 is set when it prints an argument (%s, %.1f, %d ...); %%, and %H, %I, %M, %N, %T,
+        // %V (host name, IP, MAC, serial number, model, firmware) print none
+        static readonly Regex StringfConversionRx = new Regex(@"%(?:%|[-+ #0]*\d*(?:\.\d+)?([cdeEfgGiosuxX])|[HIMNTV]\d?)", RegexOptions.CultureInvariant);
+        static readonly Regex TimeStampRx = new Regex(@"^\s*=?\s*(GetClock|Now)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Which logged columns are text that may hold a comma, from the log line's Stringf format and the formulas it
+        /// prints: one entry per argument, true for a %s field that is not a time stamp (GetClock or Now prints none).
+        /// Null when the format does not print exactly one argument per comma-separated field.
+        /// </summary>
+        internal static List<bool> TextColumns(string format, IList<string> argFormulas)
+        {
+            if (format == null || argFormulas == null) return null;
+            // the line break at the end (\r\n, written as escapes) is no field of its own
+            var pieces = Regex.Replace(format, @"(\\[rn])+$", "").Split(',');
+            if (pieces.Length != argFormulas.Count) return null;
+            var text = new List<bool>();
+            for (int k = 0; k < pieces.Length; k++)
+            {
+                var printed = StringfConversionRx.Matches(pieces[k]).Cast<Match>().Where(m => m.Groups[1].Success).ToList();
+                if (printed.Count != 1) return null;
+                text.Add(printed[0].Groups[1].Value == "s" && !TimeStampRx.IsMatch(argFormulas[k] ?? ""));
+            }
+            return text;
+        }
+
+        /// <summary>
+        /// One CSV line split into its fields. A field in double quotes keeps its commas ("" inside it is one quote), and a
+        /// quote that is not followed by a comma or the end of the line is part of the text, so a text result holding a
+        /// quote still reads. Fields without quotes are trimmed.
+        /// </summary>
+        internal static List<string> CsvFields(string line)
+        {
+            var fields = new List<string>();
+            line = line ?? "";
+            int i = 0, n = line.Length;
+            while (true)
+            {
+                int start = i;
+                while (i < n && line[i] == ' ') i++;
+                if (i < n && line[i] == '"')
+                {
+                    var sb = new StringBuilder();
+                    i++;
+                    while (i < n)
+                    {
+                        if (line[i] == '"')
+                        {
+                            if (i + 1 < n && line[i + 1] == '"') { sb.Append('"'); i += 2; continue; }
+                            int j = i + 1;
+                            while (j < n && line[j] == ' ') j++;
+                            if (j >= n || line[j] == ',') { i = j; break; }
+                        }
+                        sb.Append(line[i]);
+                        i++;
+                    }
+                    fields.Add(sb.ToString());
+                }
+                else
+                {
+                    int comma = line.IndexOf(',', start);
+                    fields.Add((comma < 0 ? line.Substring(start) : line.Substring(start, comma - start)).Trim());
+                    i = comma < 0 ? n : comma;
+                }
+                if (i >= n) break;
+                i++;   // past the comma: a comma at the very end leaves an empty last field
+                if (i >= n) { fields.Add(""); break; }
+            }
+            return fields;
+        }
+
+        /// <summary>A logged column's short name, as the layout's note and a header line write it ("Result_Pass" -> "Pass").</summary>
+        static string ShortColumn(string name)
+        {
+            return Regex.Replace(name ?? "", "^(Result|Setting|Speed|Output)_", "", RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>The job's column a header name stands for (by its cell name or short name), or null.</summary>
+        static string ColumnOfHeader(JobLog log, string header)
+        {
+            return log.Columns.FirstOrDefault(c => string.Equals(c, header, StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(ShortColumn(c), header, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The log file's first line when it is a header naming the columns (no number in it, and a name of the
+        /// job's columns, or only names when the job's columns are not known), else null.</summary>
+        internal static List<string> LogHeader(JobLog log, string firstLine)
+        {
+            if (string.IsNullOrWhiteSpace(firstLine)) return null;
+            var fields = CsvFields(firstLine.Trim());
+            double d;
+            if (fields.Count < 2 || fields.Any(f => f.Length == 0 || double.TryParse(f, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d)))
+                return null;
+            // a data line starts with its time stamp (20261020_142301_123): no letter in it
+            if (!fields[0].Any(char.IsLetter)) return null;
+            bool known = log.Columns.Count > 0 ? fields.Any(f => ColumnOfHeader(log, f) != null)
+                                               : fields.All(f => Regex.IsMatch(f, @"^[A-Za-z][A-Za-z0-9_ .%()-]*$"));
+            return known ? fields : null;
+        }
+
+        /// <summary>The first line of the log file (null when there is none or it cannot be read now).</summary>
+        static string FirstLogLine(string file)
+        {
+            try
+            {
+                if (!File.Exists(file)) return null;
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(fs, Encoding.UTF8)) return r.ReadLine();
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>
+        /// The logged values of one line by column name (Output_* columns left out). The job's own Stringf columns name the
+        /// fields when the line has as many; else the log's header line when it has as many; else, for a log that writes
+        /// text without quotes (a job built before they were quoted), the commas in its one text column are put back into
+        /// that text: the columns before it are read from the start of the line, the ones after it from the end.
+        /// <paramref name="unread"/> counts the columns that could not be told apart (commas in more than one text column);
+        /// <paramref name="rejoined"/> names the text column whose commas were put back.
+        /// </summary>
+        internal static Dictionary<string, string> LogValues(List<string> fields, JobLog log, out int unread, out string rejoined)
+        {
+            unread = 0;
+            rejoined = null;
+            var pairs = new List<KeyValuePair<string, string>>();
+            var cols = log.Columns;
+            Action<string, string> add = (name, value) => pairs.Add(new KeyValuePair<string, string>(name, value));
+            if (cols.Count > 0 && cols.Count == fields.Count)
+                for (int k = 0; k < fields.Count; k++) add(cols[k], fields[k]);
+            else if (log.Header != null && log.Header.Count == fields.Count)
+                for (int k = 0; k < fields.Count; k++)
+                    add(ColumnOfHeader(log, log.Header[k]) ?? (Regex.IsMatch(log.Header[k], @"^(date ?)?time( ?stamp)?$", RegexOptions.IgnoreCase) ? "Output_Time" : log.Header[k]), fields[k]);
+            else if (fields.Count > cols.Count && log.Text != null && log.Text.Count == cols.Count && log.Text.Contains(true))
+            {
+                int first = log.Text.IndexOf(true), last = log.Text.LastIndexOf(true), extra = fields.Count - cols.Count;
+                for (int k = 0; k < first; k++) add(cols[k], fields[k]);
+                if (first == last) { add(cols[first], string.Join(",", fields.Skip(first).Take(extra + 1).ToArray())); rejoined = cols[first]; }
+                else unread = last - first + 1;
+                for (int k = last + 1; k < cols.Count; k++) add(cols[k], fields[k + extra]);
+            }
+            else
+            {
+                // the first field is the time stamp when the columns do not name it; the others are the logged cells, in order
+                int k0 = cols.Count == fields.Count ? 0 : 1;
+                for (int k = k0; k < fields.Count; k++) add(k - k0 < cols.Count ? cols[k - k0] : "Column" + k, fields[k]);
+            }
+            var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in pairs)
+                if (!kv.Key.StartsWith("Output_", StringComparison.OrdinalIgnoreCase)) named[kv.Key] = kv.Value;
+            return named;
+        }
+
+        // ------------------------------------------------------------------ the emulator's tool licence
+
+        /// <summary>What In-Sight shows in a tool's cell when the emulator has lost its licence ("Licenses not found."). Only
+        /// that message: a job's own text ("no license plate") is no sign of it.</summary>
+        internal static readonly Regex LicenceRx = new Regex(@"\blicen[cs]es?\s+not\s+found\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>A whole job that runs vision tools takes longer than this on the emulator: an image that took less and
+        /// did not pass may not have run its tools at all.</summary>
+        internal const double ToollessMs = 3.0;
+
+        // a vision tool that reads the camera image itself: Filter($A$0,...), FindPatMaxRedLine($A$0,...), TrainPatMaxRedLine($A$0,...)
+        static readonly Regex ImageToolRx = new Regex(@"^\s*=?\s*(?!Write|Get|Set|Plot)[A-Za-z]\w*\s*\(\s*\$?A\$?0\s*[,)]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>The first text that shows the licence message, or null.</summary>
+        internal static string LicenceText(IEnumerable<string> texts)
+        {
+            foreach (var t in texts ?? new string[0])
+                if (!string.IsNullOrEmpty(t) && LicenceRx.IsMatch(t)) return t.Trim().Length > 80 ? t.Trim().Substring(0, 80) + "..." : t.Trim();
+            return null;
+        }
+
+        /// <summary>The time in the status bar's "Total: 2.1 ms" (a job without Speed_TotalMs), NaN when there is none.</summary>
+        internal static double StatusMs(string statusTotal)
+        {
+            var m = Regex.Match(statusTotal ?? "", @"([0-9]+(?:\.[0-9]+)?)\s*ms\b", RegexOptions.IgnoreCase);
+            double v;
+            return m.Success && double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : double.NaN;
+        }
+
+        /// <summary>An image that looks as if its tools did not run: no PASS, and the whole job took under 3 ms.</summary>
+        internal static bool LooksToolless(bool? pass, double totalMs)
+        {
+            return pass != true && !double.IsNaN(totalMs) && totalMs < ToollessMs;
+        }
+
+        /// <summary>The job's vision tools that read the camera image itself, top to bottom (at most six): when the emulator
+        /// loses its licence they show 'Licenses not found', and every tool after them 'Error in input arguments'.
+        /// Communications cells (#ERR on a PC without partners anyway) are left out.</summary>
+        internal static List<string> ImageToolCells(Sheet sh)
+        {
+            var expected = Formula.ExpectedErrors(sh);
+            return sh.Cells.Where(c => !string.Equals(c.Address, "A0", StringComparison.OrdinalIgnoreCase) && !expected.Contains(c.Address) &&
+                                       ImageToolRx.IsMatch(c.Expression ?? ""))
+                           .OrderBy(c => c.Row).ThenBy(c => c.Col).Select(c => c.Address).Take(6).ToList();
+        }
+
+        /// <summary>
+        /// Why a run's results are not real because the emulator has lost its tool licence, or null: a cell or result shows
+        /// the licence message, or the image ran too fast for its tools and every image tool that could be read shows #ERR.
+        /// </summary>
+        internal static string LicenceLost(string message, bool toolless, int toolsRead, int toolErrors)
+        {
+            if (message != null) return "a cell shows '" + message + "'";
+            if (toolless && toolsRead > 0 && toolErrors == toolsRead)
+                return toolsRead == 1 ? "the image tool's cell shows #ERR" : "all " + toolsRead + " image tool cells show #ERR";
+            return null;
+        }
+
+        /// <summary>The run's stop when the emulator has lost its licence (<paramref name="where"/>: "image 3 of 17"): nothing
+        /// of the run is a result.</summary>
+        internal static string LicenceLostMessage(string why, string where)
+        {
+            return "The emulator has lost its tool licence: " + why + " (" + where + "). Its tools return errors, so this run is not a " +
+                   "result: nothing was recorded for the report or the application plan, and it does not count as the test set's run. Restart the emulator " +
+                   "(workspace_setup action='switch_emulator' restarts it, after backing up the open job), open the job again (workspace_setup " +
+                   "action='open_job'), then run the images again.";
+        }
+
+        /// <summary>The cells next to <paramref name="addresses"/> that are empty: selecting one brings the cell into view
+        /// without selecting a formula cell (a selected plot cell draws its hidden graphic).</summary>
+        static Dictionary<string, string> EmptyNeighbours(Sheet sh, IEnumerable<string> addresses)
+        {
+            var occupied = new HashSet<string>(sh.Cells.Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            var via = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var a in addresses)
+            {
+                int col, row;
+                if (!CellAddr.TryParse(a, out col, out row)) continue;
+                for (int d = 1; d <= 4 && !via.ContainsKey(a); d++)
+                    foreach (var c in new[] { col - d, col + d })
+                        if (c >= 0 && !via.ContainsKey(a) && !occupied.Contains(CellAddr.Format(c, row))) via[a] = CellAddr.Format(c, row);
+            }
+            return via;
+        }
+
+        /// <summary>
+        /// Reads the image tools' cells from the grid: the value it shows and the help text, which carries an error's
+        /// message. Returns the licence message when one shows, else null; <paramref name="read"/> and
+        /// <paramref name="errors"/> count the cells read and those in error.
+        /// </summary>
+        static string ProbeToolCells(System.Windows.Automation.AutomationElement main, List<string> tools, IDictionary<string, string> scrollVia, out int read, out int errors)
+        {
+            read = errors = 0;
+            if (tools == null || tools.Count == 0) return null;
+            var texts = new List<string>();
+            try
+            {
+                var vals = VisionSuiteUi.ReadCells(main, tools, scrollVia);
+                var display = VisionSuiteUi.Display(main);
+                foreach (var a in tools)
+                {
+                    string v;
+                    if (!vals.TryGetValue(CellAddr.Normalize(a), out v)) continue;
+                    string help = "";
+                    try { help = VisionSuiteUi.CellText(display, a) ?? ""; } catch (Exception) { }
+                    read++;
+                    texts.Add(v);
+                    texts.Add(help);
+                    if (v.StartsWith("#ERR", StringComparison.OrdinalIgnoreCase) || help.IndexOf("#ERR", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        help.IndexOf("(Error)", StringComparison.OrdinalIgnoreCase) >= 0) errors++;
+                }
+            }
+            catch (Exception ex) { Log.Write("Could not read the image tools' cells: " + ex.Message); }
+            Log.Write("Licence check: " + read + " image tool cell(s) read, " + errors + " in error" + (texts.Count > 0 ? ": " + string.Join(" | ", texts.Where(t => t.Length > 0).Take(6).ToArray()) : ""));
+            return LicenceText(texts);
+        }
+
+        /// <summary>
+        /// What a run records for the report (runs.json and one screenshot per image), held back until the run ends: a run
+        /// on an emulator that has lost its tool licence (Void) records nothing, so its errors never replace an image's
+        /// real results. A run that stops for another reason records the images it ran, as before.
+        /// </summary>
+        internal sealed class RunRecords
+        {
+            readonly List<Action> pending = new List<Action>();
+            public bool Void;
+            public void Add(Action record) { pending.Add(record); }
+            public void Flush()
+            {
+                if (!Void)
+                    foreach (var record in pending)
+                        try { record(); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                pending.Clear();
+            }
+        }
+
+        // ------------------------------------------------------------------ frames that are the training set
+
+        /// <summary>Filmstrip frames matched to the job's image sets, one entry per frame of the run.</summary>
+        internal sealed class FrameMatch
+        {
+            /// <summary>The frame's image file when it is known for sure, else null.</summary>
+            public readonly List<string> Files = new List<string>();
+            /// <summary>The frame's set and label: also known for a frame whose number fits several images when they are all
+            /// in one set with one label (two recordings of the same frame number).</summary>
+            public readonly List<string> Sets = new List<string>(), Labels = new List<string>();
+            /// <summary>Every training image is among the frames, and every frame is a training image.</summary>
+            public bool CoversTrain;
+        }
+
+        /// <summary>
+        /// Matches the frames of a run (labels such as "0012", or positions such as "#12") to the job's image sets. A frame
+        /// loaded from a folder is labelled with its file name; a recorded frame with a number that the file names hold.
+        /// Two images whose names hold the same number are told apart only by their set and label: when those agree, the
+        /// frames with that number cover both images (one each), without saying which frame is which.
+        /// </summary>
+        internal static FrameMatch MatchFrames(List<string> frames, List<string> labels, JobFolders.ImageSets sets)
+        {
+            var m = new FrameMatch();
+            var all = sets.Train.Concat(sets.Test).ToList();
+            Func<string, List<string>> candidates = l =>
+            {
+                if (string.IsNullOrEmpty(l)) return new List<string>();
+                var byName = all.Where(f => string.Equals(Path.GetFileNameWithoutExtension(f), l, StringComparison.OrdinalIgnoreCase) ||
+                                            string.Equals(Path.GetFileName(f), l, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (byName.Count > 0 || !Regex.IsMatch(l, "^[0-9]+$")) return byName;
+                return all.Where(f => Regex.IsMatch(Path.GetFileNameWithoutExtension(f), "(?<![0-9])" + Regex.Escape(l) + "(?![0-9])")).ToList();
+            };
+            var frameLabels = frames.Select(f =>
+            {
+                if (f != null && f.StartsWith("#")) { int i = VisionSuiteImport.FrameIndex(labels ?? new List<string>(), f); return i >= 0 ? labels[i] : null; }
+                return f;
+            }).ToList();
+            var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool allTrain = frames.Count > 0;
+            foreach (var group in frameLabels.Select((l, i) => new { l, i }).GroupBy(x => x.l ?? "", StringComparer.OrdinalIgnoreCase))
+            {
+                var c = candidates(group.Key).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                var setOf = c.Select(sets.SetOf).Distinct().ToList();
+                var labelOf = c.Select(f => sets.LabelOf(f) ?? "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                bool alike = c.Count > 0 && setOf.Count == 1 && labelOf.Count == 1;
+                foreach (var x in group)
+                {
+                    while (m.Files.Count <= x.i) { m.Files.Add(null); m.Sets.Add(null); m.Labels.Add(null); }
+                    if (c.Count == 1) m.Files[x.i] = c[0];
+                    if (alike) { m.Sets[x.i] = setOf[0]; m.Labels[x.i] = labelOf[0].Length > 0 ? labelOf[0] : null; }
+                }
+                if (!alike || setOf[0] != "train") { allTrain = false; continue; }
+                // as many frames as images of that number: each image is one of them
+                if (group.Count() >= c.Count) foreach (var f in c) covered.Add(f);
+            }
+            m.CoversTrain = allTrain && sets.Train.Count > 0 && sets.Train.All(covered.Contains);
+            return m;
+        }
+
+        /// <summary>A frames run's evidence for the plan: the set and label of the frames whose file is one of several alike,
+        /// and the run as the training run when its frames are the whole training set.</summary>
+        static void TagFrameSets(ToolResult done, FrameMatch m, JobFolders.ImageSets sets)
+        {
+            var imgs = (done.Evidence.Arr("images") ?? new List<object>()).OfType<JsonObject>().ToList();
+            for (int k = 0; k < imgs.Count && k < m.Sets.Count; k++)
+            {
+                if (imgs[k].Str("set") == null && m.Sets[k] != null) imgs[k]["set"] = m.Sets[k];
+                if (imgs[k].Str("label") == null && m.Labels[k] != null) imgs[k]["label"] = m.Labels[k];
+            }
+            int test = imgs.Count(i => i.Str("set") == "test");
+            done.Evidence["test_images"] = test;
+            if (done.Evidence.Str("set") == null && test > 0 && test == imgs.Count) done.Evidence["set"] = "test";
+            if (done.Evidence.Str("set") == null && m.CoversTrain && imgs.Count == m.Sets.Count)
+            {
+                done.Evidence["set"] = "train";
+                done.Evidence["covers"] = "train";
+                done.Text("These " + imgs.Count + " frames hold every training image (" + sets.Train.Count + ", matched by file name): the application plan counts this run as the training run.");
+            }
+        }
+
         /// <summary>
         /// Runs images the way an engineer does with a job that logs its results: show the image (a filmstrip frame or
         /// File > Open Image), read the line the job wrote for it, look at the screen. The grid is hidden once for the
         /// whole run and shown again at the end; nothing is saved and the job stays open as it is.
         /// </summary>
         private ToolResult RunImagesLogged(System.Windows.Automation.AutomationElement main, string jobFile, JobLog log, List<string> frames, bool byFile, string shotMode, int maxSize,
-                                           Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
+                                           Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles, bool emulator, RunRecords records)
         {
             var sb = new StringBuilder();
             var result = new ToolResult();
@@ -610,6 +1004,10 @@ namespace IsvsMcp
                 lastLine = WaitForLogLine(log.File, off, 20000);
                 return lastLine != null;
             };
+            // a log that starts with a header line names its columns
+            if (log.Header == null) log.Header = LogHeader(log, FirstLogLine(log.File));
+            string rejoinedText = null;
+            int toolless = 0, unreadCols = 0;
             using (VisionSuiteUi.ImageOnlyView())
             {
                 for (int i = 0; i < frames.Count; i++)
@@ -636,20 +1034,23 @@ namespace IsvsMcp
                     if (line == null)
                         throw new ToolException("No new line in " + log.File + " within 20 s of showing " + label + ". Is the log switched on in the job " +
                                                 "(e.g. 'Log a line' ticked), and is " + Path.GetFileName(jobFile) + " the job open in Vision Suite? " + (idx - 1) + " image(s) were run.");
-                    var fields = line.Split(',').Select(x => x.Trim()).ToList();
-                    var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    // the first field is the time stamp; the others are the logged cells, in order
-                    int k0 = log.Columns.Count == fields.Count ? 0 : 1;
-                    for (int k = k0; k < fields.Count; k++)
-                    {
-                        var name = k - k0 < log.Columns.Count ? log.Columns[k - k0] : "Column" + k;
-                        if (name.StartsWith("Output_", StringComparison.OrdinalIgnoreCase)) continue;
-                        named[name] = fields[k];
-                    }
+                    // quoted CSV: a text result in double quotes keeps its commas; the columns are named by the job's
+                    // Stringf (or the log's header line)
+                    int unread;
+                    string rejoined;
+                    var fields = CsvFields(line);
+                    var named = LogValues(fields, log, out unread, out rejoined);
+                    unreadCols = Math.Max(unreadCols, unread);
+                    if (rejoined != null) rejoinedText = rejoined;
                     string total, passVal;
                     if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
                     bool? pass = named.TryGetValue("Result_Pass", out passVal) ? Json.AsDouble(passVal, 0) != 0 : (bool?)null;
                     if (pass == true) passes++; else if (pass == false) fails++;
+                    // the emulator's tool licence: a logged value with its message stops the run; an image that ran too fast
+                    // for its tools has the tools' cells looked at once the run is through (the grid is hidden now)
+                    var lostText = LicenceText(fields);
+                    if (lostText != null) { records.Void = true; throw new ToolException(LicenceLostMessage(LicenceLost(lostText, false, 0, 0), "image " + idx + " of " + frames.Count)); }
+                    if (emulator && LooksToolless(pass, total == null ? double.NaN : Json.AsDouble(total, double.NaN))) toolless++;
                     var set = sets == null || file == null ? null : sets.SetOf(file);
                     sb.AppendLine();
                     sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
@@ -665,7 +1066,7 @@ namespace IsvsMcp
                         using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                     }
                     if (send && png != null && shotsSent < 12) { result.Image(maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
-                    try { JobPackage.RecordRun(jobFile, label, named, png, set); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                    records.Add(() => JobPackage.RecordRun(jobFile, label, named, png, set));
                     var values = new JsonObject();
                     int resErrs = 0;
                     foreach (var kv in named)
@@ -682,7 +1083,24 @@ namespace IsvsMcp
                                           "result_errs", resErrs, "values", values));
                 }
             }
+            if (toolless > 0)
+            {
+                // images that ran too fast for their tools: the tools' cells say whether the emulator still has its licence
+                var js = JobArchive.Load(jobFile);
+                Sheet sh;
+                if (!js.Sheets.TryGetValue("Inspection", out sh)) sh = js.Sheets.Values.First();
+                var tools = ImageToolCells(sh);
+                int read, errors;
+                var message = ProbeToolCells(main, tools, EmptyNeighbours(sh, tools), out read, out errors);
+                var why = LicenceLost(message, true, read, errors);
+                if (why != null) { records.Void = true; throw new ToolException(LicenceLostMessage(why, toolless + " of " + frames.Count + " image(s) ran in under " + ToollessMs.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms without a PASS")); }
+            }
             sb.AppendLine();
+            if (rejoinedText != null)
+                sb.AppendLine("This job's log writes text without quotes: the commas in " + rejoinedText + " were put back into that text. A new build of the layout quotes text results.");
+            if (unreadCols > 0)
+                sb.AppendLine(unreadCols + " logged column(s) could not be told apart: more than one text result holds commas and this job's log writes text without quotes. " +
+                              "A new build of the layout quotes text results.");
             times = times.Where(t => !double.IsNaN(t)).ToList();
             if (passes + fails > 0) sb.AppendLine("Results: " + passes + " PASS, " + fails + " FAIL of " + frames.Count + (setName != null ? " " + setName : "") + " image(s).");
             if (times.Count > 0)
@@ -817,7 +1235,7 @@ namespace IsvsMcp
         /// keyboard focus or the mouse, so the user can keep working while it runs.
         /// </summary>
         private ToolResult RunImagesGrid(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string shotMode, int maxSize,
-                                         Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles)
+                                         Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles, bool emulator, RunRecords records)
         {
             var sb = new StringBuilder();
             var result = new ToolResult();
@@ -852,6 +1270,10 @@ namespace IsvsMcp
                 for (int d = 1; d <= 4 && !scrollVia.ContainsKey(c.Address); d++)
                     foreach (var col in new[] { c.Col - d, c.Col + d })
                         if (col >= 0 && !scrollVia.ContainsKey(c.Address) && !occupied.Contains(CellAddr.Format(col, c.Row))) scrollVia[c.Address] = CellAddr.Format(col, c.Row);
+            // the image tools' cells, looked at when an image ran too fast for its tools (the emulator may have lost its licence)
+            var tools = ImageToolCells(js);
+            foreach (var kv in EmptyNeighbours(js, tools)) if (!scrollVia.ContainsKey(kv.Key)) scrollVia[kv.Key] = kv.Value;
+            int probes = 0;
             // the whole image in the pane, with the image toolbar's Zoom to Fit
             VisionSuiteUi.ZoomToFit(main);
             foreach (var f in frames)
@@ -878,6 +1300,23 @@ namespace IsvsMcp
                 if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
                 bool? pass = named.TryGetValue("Result_Pass", out passVal) && !isErr(passVal) ? Json.AsDouble(passVal, 0) != 0 : (bool?)null;
                 if (pass == true) passes++; else if (pass == false) fails++;
+                // the emulator's tool licence: a result showing its message, or an image that ran too fast for its tools and
+                // whose image tools all show #ERR (looked at twice per run at most), stops the run before anything is recorded
+                double totalMs = total == null || isErr(total) ? StatusMs(lastTotal) : Json.AsDouble(total, double.NaN);
+                var lostWhy = LicenceLost(LicenceText(named.Values), false, 0, 0);
+                if (lostWhy == null && emulator && probes < 2 && LooksToolless(pass, totalMs))
+                {
+                    probes++;
+                    int read, errors;
+                    var message = ProbeToolCells(main, tools, scrollVia, out read, out errors);
+                    lostWhy = LicenceLost(message, true, read, errors);
+                }
+                if (lostWhy != null)
+                {
+                    records.Void = true;
+                    throw new ToolException(LicenceLostMessage(lostWhy, "image " + idx + " of " + frames.Count + (double.IsNaN(totalMs) ? "" : ", which ran in " +
+                                            totalMs.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " ms" + (pass == true ? "" : " without a PASS"))));
+                }
                 var set = sets == null || file == null ? null : sets.SetOf(file);
                 sb.AppendLine();
                 sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
@@ -897,7 +1336,7 @@ namespace IsvsMcp
                 }
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && png != null && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
-                try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                records.Add(() => JobPackage.RecordRun(jobFile, label, named, png, set, design));
                 if (errs > 0) withErrors++;
                 if (resErrs > 0) resultErrors++;
                 var values = new JsonObject();
@@ -919,6 +1358,7 @@ namespace IsvsMcp
             if (passes + fails > 0) sb.AppendLine("Results: " + passes + " PASS, " + fails + " FAIL of " + frames.Count + (setName != null ? " " + setName : "") + " image(s).");
             if (times.Count > 0)
                 sb.AppendLine("Total inspection time: slowest " + times.Max().ToString("0") + " ms, average " + times.Average().ToString("0") + " ms over " + times.Count + " image(s).");
+            if (probes > 0) sb.AppendLine("Some images ran in under " + ToollessMs.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms without a PASS; the image tools' cells showed no licence error, so the results count.");
             if (shotMode == "fails" && frames.Count > 1) sb.AppendLine("Screenshots: the first image and every FAIL/#ERR image (all of them are recorded for the report).");
             sb.AppendLine("Vision Suite still has the job open as it was. Tool time: " + (swAll.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s.");
             result.Content.Insert(0, Json.Obj("type", "text", "text", sb.ToString().TrimEnd()));
@@ -939,7 +1379,7 @@ namespace IsvsMcp
         }
 
         private ToolResult RunImages(System.Windows.Automation.AutomationElement main, string jobFile, List<string> frames, bool byFile, string runDir, string shotMode, int maxSize,
-                                     Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles, string savedNote)
+                                     Action<string> say, JobFolders.ImageSets sets, string setName, List<string> frameFiles, string savedNote, bool emulator, RunRecords records)
         {
             var sb = new StringBuilder();
             var result = new ToolResult();
@@ -985,6 +1425,15 @@ namespace IsvsMcp
                 if (named.TryGetValue("Speed_TotalMs", out total)) times.Add(Json.AsDouble(total, double.NaN));
                 bool? pass = named.TryGetValue("Result_Pass", out passVal) ? passVal == "1" : (bool?)null;
                 if (pass == true) passes++; else if (pass == false) fails++;
+                // the emulator's tool licence: the saved copy keeps each cell's error message
+                var tools = ImageToolCells(sh);
+                var lostWhy = LicenceLost(LicenceText(sh.Cells.Where(c => c.IsError).Select(c => c.ErrorMessage)), emulator && LooksToolless(pass, total == null ? double.NaN : Json.AsDouble(total, double.NaN)),
+                                          tools.Count, tools.Count(t => sh.Get(t) != null && sh.Get(t).IsError));
+                if (lostWhy != null)
+                {
+                    records.Void = true;
+                    throw new ToolException(LicenceLostMessage(lostWhy, "image " + idx + " of " + frames.Count) + " Vision Suite has the run copy " + Path.GetFileName(copy) + " open.");
+                }
                 var set = sets == null || file == null ? null : sets.SetOf(file);
                 sb.AppendLine(label + (set != null ? " [" + set + "]" : "") + ": " + (pass.HasValue ? (pass.Value ? "PASS" : "FAIL") + ", " : "") +
                               (total != null ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
@@ -995,7 +1444,7 @@ namespace IsvsMcp
                 using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
-                try { JobPackage.RecordRun(jobFile, label, named, png, set, design); } catch (Exception ex) { Log.Write("Could not record the run: " + ex.Message); }
+                records.Add(() => JobPackage.RecordRun(jobFile, label, named, png, set, design));
                 if (errs > 0) withErrors++;
                 if (resErrs > 0) resultErrors++;
                 var values = new JsonObject();

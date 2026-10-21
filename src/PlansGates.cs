@@ -706,6 +706,8 @@ namespace IsvsMcp
             {
                 if (set == "test") RecordTest(p, entry, ev, project, st);
                 else if (Json.AsInt(entry["test_images"], 0) > 0) FlagExposure(p, entry, st);
+                // frames or files that are the whole training set: the training run, as images='train'
+                if (trainRun && entry.Str("covers") == "train") st.Notes.Add("this run holds every training image (by file name): it counts as the training run");
             }
             if (tool == "image_sets") NewBaseline(p, entry, st, n);
             var calib = p.O.Obj("calibration");

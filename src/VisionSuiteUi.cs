@@ -157,6 +157,7 @@ namespace IsvsMcp
             { "Toolbar_InSightRuntime_Trigger", new[] { "RuntimeActionsToolbar", "Toolbar_InSightRuntime_Trigger" } },
             { "class:SpreadsheetEditorDisplay", new[] { "DockingManager", "LayoutDocumentPaneControl", "LayoutDocumentControl", "class:SpreadsheetEditorDisplay" } },
             { "SpreadsheetEditor_PasteToolBarButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_EditToolBar", "SpreadsheetEditor_PasteToolBarButton" } },
+            { "SpreadsheetEditor_CopyToolBarButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_EditToolBar", "SpreadsheetEditor_CopyToolBarButton" } },
             { "SpreadsheetEditor_OpenImageToolBarButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_EditToolBar", "SpreadsheetEditor_OpenImageToolBarButton" } },
             { "PART_EditableTextBox", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ExprToolBar", "SpreadsheetEditor_ExprToolBar_CellName", "PART_EditableTextBox" } },
             // the formula bar, and its red X (Cancel Changes) next to the green check (AcceptChanges)
@@ -658,6 +659,53 @@ namespace IsvsMcp
             object p;
             if (!btn.TryGetCurrentPattern(InvokePattern.Pattern, out p)) throw new ToolException("The Paste button cannot be clicked via UI Automation.");
             ((InvokePattern)p).Invoke();
+        }
+
+        /// <summary>
+        /// Copies the selected cell with the toolbar's Copy button, as a person does: Vision Suite puts the cell on the
+        /// clipboard with everything it holds (a trained Edge AI tool's samples, labels and model too, which a JSON paste
+        /// cannot carry). The clipboard is set to plain text first, so an older copy of cells never passes for this one;
+        /// throws unless Vision Suite's cell data is on the clipboard within <paramref name="timeoutMs"/>.
+        /// </summary>
+        public static void CopySelection(AutomationElement main, int timeoutMs = 30000)
+        {
+            var btn = Locate(main, "SpreadsheetEditor_CopyToolBarButton", required: false);
+            if (btn == null)
+            {
+                // in the toolbar that holds Paste (a few elements: never a walk of the whole editor, which stalls Vision Suite)
+                var bar = TreeWalker.ControlViewWalker.GetParent(Locate(main, "SpreadsheetEditor_PasteToolBarButton"));
+                btn = bar == null ? null : bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "SpreadsheetEditor_CopyToolBarButton"));
+            }
+            if (btn == null) throw new ToolException("Vision Suite's Copy button (SpreadsheetEditor_CopyToolBarButton) was not found beside Paste in the spreadsheet editor's toolbar.");
+            CancelStrayEdit(main);
+            if (!WaitUntil(timeoutMs, () => { try { return btn.Current.IsEnabled; } catch (ElementNotAvailableException) { return false; } }))
+                throw new ToolException("Vision Suite's Copy button stayed disabled for " + (timeoutMs / 1000) + " s (still busy, or no cell selected).");
+            const string marker = "In-Sight Vision Suite connector: copying a cell";
+            if (!OnClipboard(() => { System.Windows.Forms.Clipboard.SetText(marker); return true; }))
+                throw new ToolException(VisionSuiteBridge.ClipboardProblem() ?? "The Windows clipboard could not be used.");
+            object p;
+            if (!btn.TryGetCurrentPattern(InvokePattern.Pattern, out p)) throw new ToolException("The Copy button cannot be clicked via UI Automation.");
+            ((InvokePattern)p).Invoke();
+            // Vision Suite's cell data, or at least something of Vision Suite's in place of the marker
+            if (!WaitUntil(timeoutMs, () =>
+            {
+                Thread.Sleep(200);
+                return OnClipboard(() => System.Windows.Forms.Clipboard.ContainsData(VisionSuiteBridge.ClipboardTypeName) ||
+                                         !(System.Windows.Forms.Clipboard.ContainsText() && System.Windows.Forms.Clipboard.GetText() == marker));
+            }))
+                throw new ToolException("Vision Suite's Copy did not put the cell on the clipboard within " + (timeoutMs / 1000) + " s.");
+        }
+
+        /// <summary>Runs a clipboard call on a thread of its own (the clipboard needs a single-threaded apartment); false
+        /// when it fails or the clipboard is held by another program.</summary>
+        private static bool OnClipboard(Func<bool> call)
+        {
+            bool ok = false;
+            var t = new Thread(() => { try { ok = call(); } catch (Exception) { ok = false; } });
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            t.Join(10000);
+            return ok;
         }
 
         /// <summary>Formula edits cancelled with the red X since the program started (a build reports the ones it met).</summary>

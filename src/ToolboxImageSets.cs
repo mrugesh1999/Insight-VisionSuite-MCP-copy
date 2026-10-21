@@ -31,13 +31,17 @@ namespace IsvsMcp
                     "(file names or numbers), or give train_count for an even spread. 'move' moves images between the sets, 'show' lists them, " +
                     "'filmstrip' loads a set into Vision Suite's Record/Playback filmstrip. Then use images='train' / 'test' in vision_suite_run_images, " +
                     "contact_sheet and view_image. Images without a label get one proposed from their file and folder names (ok, ng, good, bad, " +
-                    "fwd, bwd, none, empty): confirm the proposals with the user before you pass them as labels.",
+                    "fwd, bwd, none, empty): confirm the proposals with the user before you pass them as labels. create leaves out images that are " +
+                    "not like the camera images (another size or colour than most of them, e.g. phone photos) and names them; exclude=[...] leaves " +
+                    "out others. Images added to the folder later (recorded on the camera) are named as new: 'move' adds them by file name.",
                 InputSchema = S.Object(S.Props(
                     "action", S.Enum("What to do (default show).", "create", "show", "move", "label", "filmstrip"),
                     "name", S.Str("create: the application / job name for the new job folder, e.g. 'Cap-Orientation'."),
                     "images", S.Str("create: folder with the customer's images (default: the project's images, i.e. the project folder and its sub-folders). filmstrip: 'train', 'test' or 'all'."),
                     "train", S.StrArray("create / move: images for the training set - file names, paths, 1-based numbers from the contact sheet or ranges like '1-12'."),
                     "test", S.StrArray("move: images to move to the test set."),
+                    "exclude", S.StrArray("create / move: images to leave out of both sets (not from the camera, another part, a bad shot) - names, numbers or ranges as for train. They are kept out for good."),
+                    "include", S.StrArray("create: images to keep although their size or colour is not like the camera images (create names those it leaves out)."),
                     "labels", S.FreeObject("create / move / label: the class of each image, e.g. {\"forward\": [\"1-12\", \"img_30.png\"], \"backward\": [...], \"none\": [...]} " +
                                            "(good/bad, forward/backward/none or the Edge AI class names; ok, ng, fwd, bwd and empty are stored as good, bad, forward, " +
                                            "backward and none; images by file name, path, contact-sheet number or range)."),
@@ -125,6 +129,9 @@ namespace IsvsMcp
             {
                 var named = sets == null ? null : sets.Get(s);
                 if (named != null) { list.AddRange(named); continue; }
+                // before the sets are made, 'all' is every image of the project, numbered as image_sets create numbers them
+                var project = s == "all" && sets == null ? ProjectImages() : null;
+                if (project != null) { list.AddRange(project); continue; }
                 if (s == "train" || s == "test" || s == "all") throw new ToolException("No image sets yet: create them with image_sets action='create'.");
                 var p = ResolveInProject(s);
                 if (Directory.Exists(p)) list.AddRange(Setup.ImageFiles(p));
@@ -137,6 +144,16 @@ namespace IsvsMcp
                 list.AddRange(Setup.ImageFiles(folder));
             }
             return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>The project's images (the chosen image folder, else the project folder, with sub-folders) in the order
+        /// image_sets create numbers them; null when there is no such folder.</summary>
+        private List<string> ProjectImages()
+        {
+            var folder = !string.IsNullOrEmpty(Cfg.DefaultImages) ? Cfg.DefaultImages : Cfg.DefaultProject;
+            if (string.IsNullOrEmpty(folder)) return null;
+            if (Directory.Exists(folder)) return Setup.ImageFiles(folder);
+            return File.Exists(folder) ? new List<string> { folder } : null;
         }
 
         // ------------------------------------------------------------------ image_sets
@@ -153,8 +170,25 @@ namespace IsvsMcp
                             throw new ToolException("Choose the project folder first (the Quick Start panel, or workspace_setup action='choose').");
                         var source = args.Has("images") ? ResolveInProject(args.Str("images")) : Cfg.DefaultImages;
                         if (string.IsNullOrEmpty(source) || !Directory.Exists(source)) throw new ToolException("images must be the folder with the customer's images.");
+                        // every image of the folder, numbered as a contact sheet of it shows them (train, exclude and labels use these numbers)
                         var files = Setup.ImageFiles(source);
                         if (files.Count < 2) throw new ToolException("Need at least 2 images in " + Cfg.Display(source) + " to make a training and a test set.");
+                        // images not like the camera's (phone photos: another size, colour) are left out unless named in
+                        // include or train; exclude leaves out any others
+                        JobFolders.ImageKind camera;
+                        var odd = JobFolders.OddImages(files, out camera);
+                        var keep = Pick(files, (args.Arr("include") ?? new List<object>()).Concat(args.Arr("train") ?? new List<object>()).Select(Json.AsString));
+                        var leftOut = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var f in Pick(files, (args.Arr("exclude") ?? new List<object>()).Select(Json.AsString)))
+                        {
+                            if (keep.Contains(f)) throw new ToolException(Path.GetFileName(f) + " is both in exclude and in train/include: name it in one of them.");
+                            leftOut[f] = "left out by the user";
+                        }
+                        foreach (var kv in odd) if (!keep.Contains(kv.Key) && !leftOut.ContainsKey(kv.Key)) leftOut[kv.Key] = kv.Value;
+                        var usable = files.Where(f => !leftOut.ContainsKey(f)).ToList();
+                        if (usable.Count < 2)
+                            throw new ToolException("Only " + usable.Count + " of the " + files.Count + " images in " + Cfg.Display(source) + " are left after leaving out " + leftOut.Count +
+                                                    " (" + string.Join("; ", leftOut.Take(4).Select(kv => Path.GetFileName(kv.Key) + ": " + kv.Value).ToArray()) + "): need at least 2. include=[...] keeps images.");
                         var folder = Cfg.JobFolder;
                         var name = args.Str("name");
                         // another job's name: its own folder, so its labels, plan and builds never mix with the job before
@@ -168,27 +202,38 @@ namespace IsvsMcp
                             Session.Note("folder", "New job folder " + Cfg.Display(folder));
                         }
                         var train = args.Arr("train") != null ? Pick(files, args.Arr("train").Select(Json.AsString)) :
-                                    JobFolders.Spread(files, Json.AsInt(args["train_count"] ?? JobFolders.DefaultTrainCount(files.Count), JobFolders.DefaultTrainCount(files.Count)));
+                                    JobFolders.Spread(usable, Json.AsInt(args["train_count"] ?? JobFolders.DefaultTrainCount(usable.Count), JobFolders.DefaultTrainCount(usable.Count)));
                         if (train.Count == 0) throw new ToolException("The training set is empty.");
-                        var s = new JobFolders.ImageSets { Folder = folder, Source = source, Note = args.Str("note"), Train = train, Test = files.Where(f => !train.Contains(f)).ToList() };
-                        var size = Setup.Images(files[0]);
-                        s.Width = size.Width; s.Height = size.Height;
+                        var s = new JobFolders.ImageSets { Folder = folder, Source = source, Note = args.Str("note"), Train = train, Test = usable.Where(f => !train.Contains(f)).ToList() };
+                        // the size of the camera images, never of an odd one that happens to come first
+                        if (camera != null) { s.Width = camera.Width; s.Height = camera.Height; }
+                        else { var size = Setup.Images(usable[0]); s.Width = size.Width; s.Height = size.Height; }
+                        foreach (var kv in leftOut) s.Excluded[s.Key(kv.Key)] = kv.Value;
                         int labelled = ApplyLabels(s, LabelsArg(args), files);
                         JobFolders.Save(s);
                         Cfg.DefaultImages = source;
                         try { Cfg.Save(); } catch (Exception) { }
-                        Session.Note("sets", "Image sets: " + s.Train.Count + " training, " + s.Test.Count + " test" + (labelled > 0 ? ", " + labelled + " labelled" : ""));
-                        return DescribeSets(s, "Created the image sets.");
+                        Session.Note("sets", "Image sets: " + s.Train.Count + " training, " + s.Test.Count + " test" + (labelled > 0 ? ", " + labelled + " labelled" : "") +
+                                             (leftOut.Count > 0 ? ", " + leftOut.Count + " left out" : ""));
+                        return DescribeSets(s, "Created the image sets." + (leftOut.Count > 0 ? " Left out " + leftOut.Count + " of the " + files.Count + " images (below)." : ""));
                     }
                 case "move":
                     {
                         if (sets == null) throw new ToolException("No image sets yet: action='create' first.");
                         var all = sets.All;
-                        foreach (var f in Pick(all, (args.Arr("train") ?? new List<object>()).Select(Json.AsString))) { sets.Test.Remove(f); if (!sets.Train.Contains(f)) sets.Train.Add(f); }
-                        foreach (var f in Pick(all, (args.Arr("test") ?? new List<object>()).Select(Json.AsString))) { sets.Train.Remove(f); if (!sets.Test.Contains(f)) sets.Test.Add(f); }
-                        sets.Train = all.Where(sets.Train.Contains).ToList();
-                        sets.Test = all.Where(sets.Test.Contains).ToList();
-                        ApplyLabels(sets, LabelsArg(args), all);
+                        // images added to the folder since the sets were made, or left out before, are named by file name
+                        // (numbers count on after the sets' own images)
+                        var others = sets.Source != null && Directory.Exists(sets.Source)
+                            ? Setup.ImageFiles(sets.Source).Where(f => !all.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList() : new List<string>();
+                        var pool = all.Concat(others).ToList();
+                        foreach (var f in Pick(pool, (args.Arr("train") ?? new List<object>()).Select(Json.AsString))) { sets.Test.Remove(f); if (!sets.Train.Contains(f)) sets.Train.Add(f); sets.Excluded.Remove(sets.Key(f)); }
+                        foreach (var f in Pick(pool, (args.Arr("test") ?? new List<object>()).Select(Json.AsString))) { sets.Train.Remove(f); if (!sets.Test.Contains(f)) sets.Test.Add(f); sets.Excluded.Remove(sets.Key(f)); }
+                        foreach (var f in Pick(pool, (args.Arr("exclude") ?? new List<object>()).Select(Json.AsString))) { sets.Train.Remove(f); sets.Test.Remove(f); sets.Excluded[sets.Key(f)] = "left out by the user"; }
+                        var order = pool.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                        sets.Train = order.Where(sets.Train.Contains).ToList();
+                        sets.Test = order.Where(sets.Test.Contains).ToList();
+                        if (sets.Train.Count == 0) throw new ToolException("That would leave the training set empty: nothing was changed.");
+                        ApplyLabels(sets, LabelsArg(args), pool);
                         JobFolders.Save(sets);
                         Session.Note("sets", "Image sets: " + sets.Train.Count + " training, " + sets.Test.Count + " test");
                         return DescribeSets(sets, "Updated the image sets.");
@@ -288,6 +333,20 @@ namespace IsvsMcp
             sb.AppendLine("TRAINING set (" + s.Train.Count + ", develop and tune on these): " + string.Join(", ", s.Train.Select(Path.GetFileNameWithoutExtension).ToArray()));
             sb.AppendLine("TEST set (" + s.Test.Count + ", held back to measure the finished job): " + string.Join(", ", s.Test.Take(60).Select(Path.GetFileNameWithoutExtension).ToArray()) + (s.Test.Count > 60 ? " ..." : ""));
             if (!string.IsNullOrEmpty(s.Note)) sb.AppendLine("Why: " + s.Note);
+            if (s.Excluded.Count > 0)
+                sb.AppendLine("LEFT OUT (" + s.Excluded.Count + ", in neither set): " +
+                              string.Join("; ", s.Excluded.Take(12).Select(kv => Path.GetFileName(kv.Key) + ": " + kv.Value).ToArray()) + (s.Excluded.Count > 12 ? " ..." : "") +
+                              ". image_sets action='move' train=[...] or test=[...] takes one back.");
+            // the folder changed since the sets were made: new images (recorded on the camera, say) or images gone
+            var fresh = s.Source != null && Directory.Exists(s.Source) ? s.NotListed(Setup.ImageFiles(s.Source)) : new List<string>();
+            if (fresh.Count > 0)
+                sb.AppendLine("NEW: " + fresh.Count + " image(s) in " + Cfg.Display(s.Source) + " are in neither set (added after the sets were made): " +
+                              string.Join(", ", fresh.Take(12).Select(Path.GetFileName).ToArray()) + (fresh.Count > 12 ? " ..." : "") +
+                              ". Look at them (contact_sheet images=[their folder]), then add them with action='move' train=[...] / test=[...] (file names), or exclude=[...].");
+            var gone = s.Gone();
+            if (gone.Count > 0)
+                sb.AppendLine("GONE: " + gone.Count + " image(s) of the sets are no longer in the folder: " + string.Join(", ", gone.Take(12).Select(Path.GetFileName).ToArray()) +
+                              (gone.Count > 12 ? " ..." : "") + ". action='move' exclude=[...] takes them out of the sets.");
             // labels: what the plan compares the job's decisions with
             var all = s.All;
             var unlabelled = all.Where(f => s.LabelOf(f) == null).ToList();
@@ -304,7 +363,8 @@ namespace IsvsMcp
             var r = new ToolResult().Text(sb.ToString().TrimEnd());
             r.Structured = Json.Obj("folder", s.Folder, "train", s.Train.Cast<object>().ToList(), "test", s.Test.Count,
                                     "classes", s.Classes.Cast<object>().ToList(), "labels", LabelCountJson(s), "unlabelled", unlabelled.Count,
-                                    "proposed", proposed.Count > 0 ? ProposalJson(all, proposed) : null);
+                                    "proposed", proposed.Count > 0 ? ProposalJson(all, proposed) : null,
+                                    "excluded", s.Excluded.Count, "new", fresh.Count, "gone", gone.Count);
             return r;
         }
 
@@ -496,7 +556,8 @@ namespace IsvsMcp
                 }
                 var text = "Contact sheet: images " + start + "-" + (start + files.Count - 1) + " of " + all.Count + " (" + cols + " per row, numbered; yellow = training set). " +
                            (start + files.Count - 1 < all.Count ? "More: start=" + (start + files.Count) + ". " : "") +
-                           "Refer to images by number or file name (image_sets train=[...], view_image path=...).";
+                           "Refer to images by number or file name (image_sets train=[...], view_image path=...)." +
+                           (sets == null && specs.Contains("all") ? " No image sets yet: these are the project's images, numbered as image_sets create takes them (train=[...], exclude=[...])." : "");
                 var r = new ToolResult().Image(jpeg, "image/jpeg").Text(text);
                 r.Structured = Json.Obj("kind", "sheet", "title", args.Str("title"), "note", args.Str("note"), "items", items, "total", all.Count, "columns", cols);
                 return r;

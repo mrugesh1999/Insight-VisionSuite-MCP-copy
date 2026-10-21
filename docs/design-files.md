@@ -23,7 +23,9 @@ refers to, designs of jobs that are gone, the playback folders) to the Recycle B
 
 To rebuild a job, or start a new job from an old one, ask Claude, for example: *"Build
 Claude-Designs/Cap-Check.design.json again with FAIL at 35 %."* Claude passes the file as `spec_file`; any field you
-pass alongside it overrides the file.
+pass alongside it overrides the file. A `spec_file` is read from the workspace folders or, for a `.json` design Claude
+drafted there, from Claude's own scratchpad (`%TEMP%\claude`); the connector only reads it, and everything it writes
+stays inside the workspace folders.
 
 ## A design, top to bottom
 
@@ -395,6 +397,12 @@ follow these conventions.
 
 `ok`, `ng`, `fwd`, `bwd` and `empty` are stored as `good`, `bad`, `forward`, `backward` and `none`. The connector
 proposes labels from file and folder names; they count once the user has confirmed them and Claude has passed them.
+
+**Images left out.** `image_sets create` leaves out images that are not like the camera images (another size or colour
+than most of them, such as phone photos, or a file that is no image) and names them; `include=[...]` keeps one,
+`exclude=[...]` (on create or move) leaves out others. `images.json` lists them under `excluded`, so images added to
+the folder later (recorded on the camera) are the only ones named as new, by `image_sets show` and `workspace_setup`,
+until `move train=[...]` / `test=[...]` adds them by file name.
 
 **Results the plan reads.** The checks read only `Result_*` and `Speed_*` cells:
 

@@ -174,6 +174,104 @@ namespace IsvsMcp
             return batches;
         }
 
+        /// <summary>
+        /// The files of <paramref name="files"/> that the Record/Playback filmstrip holds after a folder of them was loaded
+        /// (a folder's frames are labelled with the file name without its extension). The filmstrip holds only so many
+        /// frames (62 of 112 images of 5 MP): the files it did not take are collected in the next batch. A file whose name
+        /// another file of the batch already has is not in the folder either and waits for a later batch. When no frame
+        /// label names a file (frames labelled otherwise), the first frames' worth of files counts as loaded.
+        /// </summary>
+        public static List<string> FilesInFilmstrip(List<string> frames, List<string> files)
+        {
+            var used = new bool[frames.Count];
+            var held = new List<string>();
+            foreach (var f in files)
+            {
+                var stem = Path.GetFileNameWithoutExtension(f);
+                for (int k = 0; k < frames.Count; k++)
+                    if (!used[k] && (string.Equals(frames[k], stem, StringComparison.OrdinalIgnoreCase) || string.Equals(frames[k], Path.GetFileName(f), StringComparison.OrdinalIgnoreCase)))
+                    {
+                        used[k] = true;
+                        held.Add(f);
+                        break;
+                    }
+            }
+            return held.Count == 0 ? files.Take(frames.Count).ToList() : held;
+        }
+
+        /// <summary>One copy of a trained classifier cell: the cell it goes to, the formula it gets there (relative references
+        /// move with the paste, as Vision Suite's own Copy/Paste moves them) and what the cell holds now (null: empty).</summary>
+        public sealed class CellCopy
+        {
+            public string Target, Formula, Replaces;
+        }
+
+        static readonly Regex FunctionRx = new Regex(@"^\s*=?\s*(\w+)\s*\(");
+
+        /// <summary>
+        /// The copies of classifier <paramref name="k"/> that copy_to asks for ("J343", "J343:J345"), each with the formula
+        /// the paste gives it. A target must be empty or hold a classifier (an untrained one from the design, or an older
+        /// copy): it is replaced. A0, the classifier itself, any other cell (its Collect Samples switch too) and a move that
+        /// pushes a reference off the sheet are refused before anything is touched.
+        /// </summary>
+        public static List<CellCopy> PlanCopies(Sheet sh, Classifier k, IEnumerable<string> targets)
+        {
+            var src = sh.Get(k.Cell);
+            int sc, sr;
+            CellAddr.TryParse(k.Cell, out sc, out sr);
+            var list = new List<CellCopy>();
+            foreach (var spec in targets.Where(t => !string.IsNullOrWhiteSpace(t)))
+            {
+                List<string> cells;
+                try { cells = CellAddr.Expand(spec.Replace("$", "")); }
+                catch (ArgumentException) { throw new ToolException("copy_to: '" + spec + "' is not a cell or a range of cells (e.g. 'J343' or 'J343:J345')."); }
+                foreach (var t in cells)
+                {
+                    if (list.Any(x => x.Target == t)) continue;
+                    int tc, tr;
+                    CellAddr.TryParse(t, out tc, out tr);
+                    if (tc >= CellAddr.MaxCols || tr >= CellAddr.MaxRows) throw new ToolException("copy_to: " + t + " is outside the sheet (A0:" + CellAddr.Format(CellAddr.MaxCols - 1, CellAddr.MaxRows - 1) + ").");
+                    if (t == k.Cell) throw new ToolException("copy_to names " + t + ", the classifier that is copied.");
+                    if (t == "A0") throw new ToolException("copy_to must not name A0 (the image acquisition cell).");
+                    var there = sh.Get(t);
+                    string replaces = null;
+                    if (there != null && there.Expression.Length > 0)
+                    {
+                        if (!ClassifyRx.IsMatch(FunctionRx.Match(there.Expression).Groups[1].Value))
+                            throw new ToolException("copy_to: " + t + " holds '" + Cell.Clip(there.Expression, 60) + "', not a classifier, and the paste would replace it. " +
+                                                    "Name empty cells or classifier cells only. Nothing was changed.");
+                        replaces = there.Expression;
+                    }
+                    string formula;
+                    try { formula = Formula.Shift(src.Expression, tc - sc, tr - sr); }
+                    catch (ToolException ex) { throw new ToolException("copy_to: " + t + ": " + ex.Message.Replace("Fill would move", "the copy would move") + " Nothing was changed."); }
+                    list.Add(new CellCopy { Target = t, Formula = formula, Replaces = replaces });
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// How a copy in the saved job differs from its source: the formula the paste should have given it, and the same
+        /// samples with the same labels per class. Null when it matches; otherwise what differs, in plain words.
+        /// </summary>
+        public static string CopyDifference(Cell source, Cell copy, CellCopy planned, Func<string, byte[]> file)
+        {
+            if (copy == null || copy.Expression.Length == 0) return "it is empty in the saved job (the paste did not land)";
+            if (!ClassifyRx.IsMatch(FunctionRx.Match(copy.Expression).Groups[1].Value)) return "it holds '" + Cell.Clip(copy.Expression, 60) + "', not a classifier";
+            var problems = new List<string>();
+            int want = EdgeAiState.SampleCount(source.State as JsonObject), got = EdgeAiState.SampleCount(copy.State as JsonObject);
+            if (got != want) problems.Add(got + " samples where " + source.Address + " has " + want);
+            int? u1, u2;
+            var a = EdgeAiState.ClassCounts(source.State as JsonObject, file, out u1);
+            var b = EdgeAiState.ClassCounts(copy.State as JsonObject, file, out u2);
+            Func<List<KeyValuePair<string, int>>, string> text = l => l == null ? "?" : string.Join(", ", l.Select(kv => kv.Key + " " + kv.Value).ToArray());
+            if (a != null && text(a) != text(b)) problems.Add("labels " + text(b) + " where " + source.Address + " has " + text(a));
+            if (planned != null && !string.Equals(copy.Expression.Replace(" ", ""), planned.Formula.Replace(" ", ""), StringComparison.OrdinalIgnoreCase))
+                problems.Add("formula " + Cell.Clip(copy.Expression, 90) + " where the copy should read " + Cell.Clip(planned.Formula, 90));
+            return problems.Count == 0 ? null : string.Join("; ", problems.ToArray());
+        }
+
         /// <summary>A class row of the Images tab: "FORWARD 12 (6)" = 12 images in the row, 6 of them labelled.</summary>
         public sealed class ClassRow
         {
@@ -625,6 +723,47 @@ namespace IsvsMcp
             why = null;
             try { PlanClasses(sets, "train", null, null, new List<string> { "sideways" }); } catch (ToolException ex) { why = ex.Message; }
             check(why != null && why.Contains("sideways"), "an unknown class in only");
+
+            // a class larger than the filmstrip holds: what it took is collected, the rest goes in the next batch
+            var down = Enumerable.Range(1, 5).Select(i => "C:\\img\\down_" + i + ".bmp").ToList();
+            var held = FilesInFilmstrip(new List<string> { "down_1", "down_2", "down_3" }, down);
+            check(held.Count == 3 && held[2] == "C:\\img\\down_3.bmp", "the filmstrip held 3 of 5: " + string.Join(", ", held.ToArray()));
+            held = FilesInFilmstrip(new List<string> { "down_4", "down_5" }, down.Skip(3).ToList());
+            check(held.Count == 2, "the next batch holds the other 2");
+            held = FilesInFilmstrip(new List<string> { "x" }, new List<string> { "C:\\a\\x.bmp", "C:\\b\\x.bmp" });
+            check(held.Count == 1 && held[0] == "C:\\a\\x.bmp", "a file named like another waits for a later batch");
+            held = FilesInFilmstrip(new List<string> { "0001", "0002" }, down);
+            check(held.Count == 2 && held[0] == down[0] && held[1] == down[1], "frames labelled otherwise: the first frames' worth of files");
+
+            // copy_to: a trained per-row classifier copied to the rows below (relative references move, $ ones stay)
+            var rows = new Sheet(new JsonObject());
+            rows.GetOrCreate("H14").Expression = "CheckBox(\"Collect Samples\")";
+            rows.GetOrCreate("J341").Expression = "EdgeAIClassify($A$0,0,0,0,GetX(I341),GetY(I341),GetWidth(I341),GetHeight(I341),GetAngle(I341),$H$14,0,70,1)";
+            rows.GetOrCreate("J342").Expression = "EdgeAIClassify($A$0,0,0,0,GetX(I342),GetY(I342),GetWidth(I342),GetHeight(I342),GetAngle(I342),$H$14,0,70,1)";
+            rows.GetOrCreate("K341").Expression = "GetClass($J$341)";
+            rows.GetOrCreate("J5").Expression = "EdgeAIClassify($A$0,0,0,0,GetX(I0),GetY(I0),GetWidth(I0),GetHeight(I0),GetAngle(I0),$H$14,0,70,1)";
+            var k341 = PickClassifier(rows, "J341");
+            var copies = PlanCopies(rows, k341, new[] { "J342:J343", "$J$343" });
+            check(copies.Count == 2 && copies[0].Target == "J342" && copies[0].Replaces != null && copies[0].Formula == rows.Get("J342").Expression &&
+                  copies[1].Target == "J343" && copies[1].Replaces == null && copies[1].Formula.Contains("GetX(I343)") && copies[1].Formula.Contains("$H$14"),
+                  "copies: " + string.Join("; ", copies.Select(c => c.Target + "=" + c.Formula).ToArray()));
+            foreach (var bad in new[] { "K341", "J341", "H14", "A0", "nonsense" })
+            {
+                why = null;
+                try { PlanCopies(rows, k341, new[] { bad }); } catch (ToolException ex) { why = ex.Message; }
+                check(why != null, "copy_to " + bad + " is refused");
+            }
+            why = null;
+            try { PlanCopies(rows, PickClassifier(rows, "J5"), new[] { "J4" }); } catch (ToolException ex) { why = ex.Message; }
+            check(why != null && why.Contains("off the sheet"), "a copy that moves a reference off the sheet is refused: " + why);
+            // the saved copies checked against the trained cell
+            rows.Get("J341").State = Json.Obj("num_images", 146);
+            rows.Get("J342").State = Json.Obj("num_images", 146);
+            check(CopyDifference(rows.Get("J341"), rows.Get("J342"), copies[0], null) == null, "a copy with the same samples and formula matches");
+            rows.Get("J342").State = Json.Obj("num_images", 0);
+            var diff = CopyDifference(rows.Get("J341"), rows.Get("J342"), copies[0], null);
+            check(diff != null && diff.Contains("0 samples where J341 has 146"), "an untrained copy is named: " + diff);
+            check(CopyDifference(rows.Get("J341"), rows.Get("J343"), copies[1], null) != null, "a copy that did not land is named");
 
             // the TEST LOG rows of a job (as in the Cap-EdgeAI design: B50 heading, D51:E52 the log)
             var job = new Sheet(new JsonObject());

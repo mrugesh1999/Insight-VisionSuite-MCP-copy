@@ -55,6 +55,50 @@ namespace IsvsMcp
             return entries;
         }
 
+        /// <summary>One entry of an archive file, read without loading the others (a job with Edge AI data can be tens of
+        /// MB); null when the archive has no such entry.</summary>
+        public static byte[] ReadEntry(string path, string entryName)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                var h = new byte[512];
+                while (ReadFully(fs, h) == 512)
+                {
+                    bool allZero = true;
+                    for (int k = 0; k < 512; k++) if (h[k] != 0) { allZero = false; break; }
+                    if (allZero) return null;
+                    string name = ReadStr(h, 0, 100);
+                    if (ReadStr(h, 257, 6) == "ustar" && h[262] == 0)
+                    {
+                        string prefix = ReadStr(h, 345, 155);
+                        if (prefix.Length > 0) name = prefix + "/" + name;
+                    }
+                    long size = ReadOctal(h, 124, 12);
+                    if (size < 0 || size > fs.Length - fs.Position) throw new InvalidDataException("Truncated archive entry '" + name + "'");
+                    if (name == entryName && (h[156] == '0' || h[156] == 0))
+                    {
+                        var data = new byte[size];
+                        if (ReadFully(fs, data) != size) throw new InvalidDataException("Truncated archive entry '" + name + "'");
+                        return data;
+                    }
+                    fs.Seek((size + 511) / 512 * 512, SeekOrigin.Current);
+                }
+                return null;
+            }
+        }
+
+        private static int ReadFully(Stream s, byte[] buffer)
+        {
+            int got = 0;
+            while (got < buffer.Length)
+            {
+                int n = s.Read(buffer, got, buffer.Length - got);
+                if (n <= 0) break;
+                got += n;
+            }
+            return got;
+        }
+
         public static byte[] Write(IEnumerable<TarEntry> entries)
         {
             using (var ms = new MemoryStream())
@@ -172,6 +216,18 @@ namespace IsvsMcp
             a.SourcePath = path;
             a.IsSnippet = a.Find("snippet.json") != null;
             return a;
+        }
+
+        /// <summary>Only Job.json of a .jobx (camera, firmware and job version), without the sheets and data files; null
+        /// when the file has none or cannot be read.</summary>
+        public static JsonObject ReadManifest(string path)
+        {
+            try
+            {
+                var data = Tar.ReadEntry(path, "Job.json");
+                return data == null ? null : Json.Parse(data) as JsonObject;
+            }
+            catch (Exception) { return null; }
         }
 
         public static JobArchive FromBytes(byte[] bytes)

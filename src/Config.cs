@@ -224,6 +224,35 @@ namespace IsvsMcp
                 string.Join("; ", Roots.Select(r => r.Name).ToArray()) + ").");
         }
 
+        /// <summary>Claude's scratchpad (%TEMP%\claude, under the short or the long name of the temp folder).</summary>
+        public static IEnumerable<string> ScratchRoots()
+        {
+            yield return System.IO.Path.Combine(System.IO.Path.GetTempPath(), "claude");
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(local)) yield return System.IO.Path.Combine(local, "Temp", "claude");
+        }
+
+        /// <summary>
+        /// A JSON design file (spec_file) Claude wrote in its scratchpad, as a full path; null when <paramref name="input"/>
+        /// is not one, and the workspace folders decide as for any other path (<see cref="Resolve"/>). Reading a design
+        /// there is harmless: the connector only reads it, and everything it writes stays inside the workspace folders.
+        /// </summary>
+        public static string ScratchDesign(string input)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return null;
+            try
+            {
+                var p = Environment.ExpandEnvironmentVariables(input.Trim().Trim('"'));
+                if (!System.IO.Path.IsPathRooted(p)) return null;
+                var full = System.IO.Path.GetFullPath(p);
+                if (!full.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+                foreach (var root in ScratchRoots())
+                    if (full.StartsWith(System.IO.Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return full;
+            }
+            catch (Exception) { }
+            return null;
+        }
+
         public bool IsInsideRoots(string fullPath)
         {
             foreach (var r in Roots)

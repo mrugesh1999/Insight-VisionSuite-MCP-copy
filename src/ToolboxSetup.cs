@@ -229,7 +229,12 @@ namespace IsvsMcp
                     c.NewJob = c.NewJobChosen = c.Job == null;
                 }
             }
-            else if (projectChanged) { }
+            else if (projectChanged)
+            {
+                // another project: a job the user named that lies in one of its job folders brings that folder (its
+                // labels, plan and builds); any other job starts without one, until Claude makes it
+                if (!c.NewJob && c.Job != null && File.Exists(c.Job)) Cfg.JobFolder = JobFolders.FolderOfJob(c.Job, c.Project);
+            }
             else if (args.Has("job_file"))
             {
                 // another job: the last job's folder (its labels, plan and builds) stays with that job
@@ -504,6 +509,13 @@ namespace IsvsMcp
                     runMode = status.Str("runMode");
                     add("offline", "Offline (editing allowed)", string.Equals(runMode, "Offline", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn", runMode ?? "?",
                         "Put the sensor Offline in Vision Suite before building or changing a job.", null);
+                    // the user switched Vision Suite to the real camera (to record images, say): builds, runs and training
+                    // go to the emulator on this PC
+                    var device = job.Substring(job.IndexOf('@') + 1).Trim();
+                    if (job.Contains("@") && device.Length > 0 && !VisionSuiteImport.OnEmulator(job))
+                        add("device", "Connected to the emulator", "warn", "connected to " + device + ", a camera, not the emulator on this PC",
+                            "Builds, test runs and Edge AI training run on the " + ch.Model + " emulator: close the camera's job tab in Vision Suite (the job stays on the camera), " +
+                            "then workspace_setup action='connect'. Images recorded on the camera: add them to the image sets (image_sets action='move').", null);
                 }
                 foreach (var d in VisionSuiteUi.Dialogs()) { try { dialogs.Add(d.Current.Name); } catch (Exception) { } }
                 dialogs = dialogs.Where(n => n != "Emulator Configuration").ToList();
@@ -539,6 +551,19 @@ namespace IsvsMcp
                 bool isOpen = job != null && job.StartsWith(Path.GetFileNameWithoutExtension(jobFull) + "@", StringComparison.OrdinalIgnoreCase);
                 add("job", "Job", isOpen ? "ok" : "todo", Cfg.Display(jobFull) + (isOpen ? " (open in Vision Suite)" : " (not open yet)"),
                     "Open it in Vision Suite (button).", isOpen ? null : (job != null ? "open_job" : null));
+                // a job saved by a newer In-Sight than the connected device runs (a camera on older firmware) may not load
+                // there: only a warning, the job's own file says which version saved it
+                if (editorOpen && inUse != null && inUse != "?")
+                {
+                    var manifest = JobArchive.ReadManifest(jobFull);
+                    var md = manifest == null ? null : manifest.Obj("Metadata");
+                    var saved = md == null ? null : md.Str("FirmwareVersion");
+                    if (!string.IsNullOrEmpty(saved) && new VersionOrder().Compare(MajorMinor(saved), MajorMinor(inUse)) > 0)
+                        add("job_version", "Job version fits the connected device", "warn",
+                            Path.GetFileName(jobFull) + " was saved by In-Sight " + saved + "; the connected device runs In-Sight " + inUse,
+                            "A device on an older In-Sight may not load this job: build and test it on the " + mm + " emulator, and update the camera's firmware to " + MajorMinor(saved) +
+                            " before the job goes on it.", null);
+                }
             }
 
             Setup.ImageSet set = null;
@@ -563,11 +588,25 @@ namespace IsvsMcp
                         match ? null : "Pick the camera model whose sensor matches the images (" + size + ")" + (matching.Count > 0 ? ": " + string.Join(", ", matching.Take(6).ToArray()) : "") + ".", null);
                 }
             }
+            // images added to the project after the sets were made (recorded on the camera, say) are in neither set
+            if (projectChosen && ch.Sets != null && !string.IsNullOrEmpty(ch.Sets.Source) && Directory.Exists(ch.Sets.Source))
+            {
+                var fresh = ch.Sets.NotListed(Setup.ImageFiles(ch.Sets.Source));
+                var gone = ch.Sets.Gone();
+                if (fresh.Count > 0 || gone.Count > 0)
+                    add("new_images", "Image sets up to date", "warn",
+                        (fresh.Count > 0 ? fresh.Count + " image(s) in " + Cfg.Display(ch.Sets.Source) + " are in neither set (added after the sets were made): " + NameList(fresh) : "") +
+                        (fresh.Count > 0 && gone.Count > 0 ? "; " : "") + (gone.Count > 0 ? gone.Count + " image(s) of the sets are gone from the folder: " + NameList(gone) : ""),
+                        "Look at the new images (contact_sheet) and add them with image_sets action='move' train=[...] / test=[...], or exclude=[...] to leave them out.", null);
+            }
             var key = Setup.EdgeAiKey();
             string restart;
             var versions = ConnectorVersions(out restart);
 
-            bool ready = checks.Where(c => c.Id != "job" && c.Id != "images" && c.Id != "project").All(c => c.State == "ok" || (c.State == "warn" && c.Id == "leftovers")) &&
+            // the job, images and project have checks of their own below; a camera connected instead of the emulator, a job
+            // saved by a newer In-Sight and new images are warnings to act on, not steps of the setup
+            var advisory = new[] { "job", "images", "project", "device", "job_version", "new_images" };
+            bool ready = checks.Where(c => !advisory.Contains(c.Id)).All(c => c.State == "ok" || (c.State == "warn" && c.Id == "leftovers")) &&
                          (!projectChosen || checks.Where(c => c.Id == "project").All(c => c.State == "ok"));
             bool installed = checks.Where(c => c.Id == "vision_suite" || c.Id == "editor" || c.Id == "emulator_installed").All(c => c.State == "ok");
 
@@ -694,6 +733,18 @@ namespace IsvsMcp
             }
             catch (Exception ex) { Log.Write("Plan and memory lines: " + ex.Message); }
             return lines;
+        }
+
+        /// <summary>"26.2" of "26.2.0.1305" (a job and a device match on these two parts).</summary>
+        private static string MajorMinor(string version)
+        {
+            return string.Join(".", (version ?? "").Trim().Split(' ')[0].Split('.').Take(2).ToArray());
+        }
+
+        /// <summary>"a.bmp, b.bmp, c.bmp ... (+12)": a few file names of a long list.</summary>
+        private static string NameList(List<string> files)
+        {
+            return string.Join(", ", files.Take(8).Select(Path.GetFileName).ToArray()) + (files.Count > 8 ? " ... (+" + (files.Count - 8) + ")" : "");
         }
 
         /// <summary>Orders "26.2.0" > "25.3.1" > "6.4.0".</summary>

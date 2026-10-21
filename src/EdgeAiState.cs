@@ -85,8 +85,14 @@ namespace IsvsMcp
             return Labels(o, file);
         }
 
+        /// <summary>How many samples a tool's state holds (0 for no state).</summary>
+        public static int SampleCount(JsonObject o)
+        {
+            return o == null ? 0 : Samples(o);
+        }
+
         /// <summary>"46 samples (36 labelled: NG 20, OK 16; 10 unlabelled)", or just "46 samples" when the labels cannot be read.</summary>
-        private static string Counts(JsonObject o, Func<string, byte[]> file)
+        public static string Counts(JsonObject o, Func<string, byte[]> file)
         {
             int n = Samples(o);
             var text = n + (n == 1 ? " sample" : " samples");

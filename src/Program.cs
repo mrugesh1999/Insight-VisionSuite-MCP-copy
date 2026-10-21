@@ -224,6 +224,7 @@ namespace IsvsMcp
             check(JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Cap-Orientation-Claude-1013-1544") && !JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Claude-Runs"),
                   "a <Name>-Claude-<MMdd-HHmm> folder is a job folder, Claude-Runs is not (a picked job folder resolves to its project)");
             HousekeepingChecks(check);
+            ImageSetChecks(check);
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
             Console.WriteLine("Rules: " + (n - fails.Count) + " of " + n + " checks pass.");
             return fails.Count == 0 ? 0 : 1;
@@ -357,6 +358,92 @@ namespace IsvsMcp
             }
             catch (Exception ex) { check(false, "housekeeping checks: " + ex.Message); }
             finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
+        }
+
+        /// <summary>The project, its job folders and image sets, in a scratch folder: a job chosen in a new project brings
+        /// its job folder, images not like the camera's are found, images added later are named, a job's version is read
+        /// without loading the job, and a design in Claude's scratchpad may be read.</summary>
+        private static void ImageSetChecks(Action<bool, string> check)
+        {
+            // workspace_setup choose project_folder + job_file: the job's folder, when it is a job folder of that project
+            check(JobFolders.FolderOfJob(@"C:\Acc\Feeder\Cap-Check-Claude-1020-1206\Cap-Check.jobx", @"C:\Acc\Feeder") == @"C:\Acc\Feeder\Cap-Check-Claude-1020-1206" &&
+                  JobFolders.FolderOfJob(@"C:\Acc\Feeder\Cap-Check.jobx", @"C:\Acc\Feeder") == null &&
+                  JobFolders.FolderOfJob(@"C:\Acc\Other\Cap-Check-Claude-1020-1206\Cap-Check.jobx", @"C:\Acc\Feeder") == null &&
+                  JobFolders.FolderOfJob("?", @"C:\Acc\Feeder") == null,
+                  "a job in a job folder of the chosen project brings that job folder; a customer job or another project's does not");
+            var dir = Path.Combine(Path.GetTempPath(), "isvs-sets-check-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string scratch = null;
+            bool madeScratchRoot = false;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                // four mono camera images, a colour phone photo and a file that is no image
+                Func<string, int, int, bool, string> image = (name, w, h, colour) =>
+                {
+                    var p = Path.Combine(dir, name);
+                    using (var b = new System.Drawing.Bitmap(w, h, colour ? System.Drawing.Imaging.PixelFormat.Format24bppRgb : System.Drawing.Imaging.PixelFormat.Format8bppIndexed))
+                    {
+                        if (!colour)
+                        {
+                            var pal = b.Palette;
+                            for (int i = 0; i < 256; i++) pal.Entries[i] = System.Drawing.Color.FromArgb(i, i, i);
+                            b.Palette = pal;
+                        }
+                        b.Save(p, colour ? System.Drawing.Imaging.ImageFormat.Jpeg : System.Drawing.Imaging.ImageFormat.Bmp);
+                    }
+                    return p;
+                };
+                var mono = Enumerable.Range(1, 4).Select(i => image("cap_" + i + ".bmp", 40, 30, false)).ToList();
+                var photo = image("IMG_0001.jpeg", 30, 40, true);
+                var broken = Path.Combine(dir, "broken.png");
+                File.WriteAllText(broken, "not an image");
+                var files = Setup.ImageFiles(dir);
+                JobFolders.ImageKind camera;
+                var odd = JobFolders.OddImages(files, out camera);
+                check(files.Count == 6 && camera != null && camera.Describe() == "40x30 mono" && odd.Count == 2 && odd.ContainsKey(photo) && odd[photo].StartsWith("30x40 colour, not like the camera images (40x30 mono)") &&
+                      odd.ContainsKey(broken) && !odd.ContainsKey(mono[0]),
+                      "image_sets create: a phone photo and an unreadable file are not like the camera images: " + string.Join("; ", odd.Select(kv => Path.GetFileName(kv.Key) + " = " + kv.Value).ToArray()));
+                JobFolders.ImageKind none;
+                check(JobFolders.OddImages(new List<string> { mono[0], mono[1], photo, photo }, out none).Count == 0 && none == null, "no kind holds more than half the images: nothing is odd");
+                // images.json keeps what was left out, and names images added later (and gone ones)
+                var job = Path.Combine(dir, "Cap-Check-Claude-1020-1206");
+                var s = new JobFolders.ImageSets { Folder = job, Source = dir, Train = new List<string> { mono[0], mono[1] }, Test = new List<string> { mono[2] } };
+                s.Excluded[s.Key(photo)] = odd[photo];
+                s.Excluded[s.Key(broken)] = "left out by the user";
+                JobFolders.Save(s);
+                var back = JobFolders.Load(job);
+                var fresh = back == null ? null : back.NotListed(Setup.ImageFiles(dir));
+                check(back != null && back.Excluded.Count == 2 && back.Excluded.ContainsKey("IMG_0001.jpeg") && fresh != null && fresh.Count == 1 && fresh[0] == mono[3] && back.Gone().Count == 0,
+                      "images.json keeps the left-out images; an image added later is named as new: " + (fresh == null ? "(no sets)" : string.Join(", ", fresh.Select(Path.GetFileName).ToArray())));
+                File.Delete(mono[1]);
+                check(back != null && back.Gone().Count == 1, "an image of the sets deleted since is named as gone");
+                // the version that saved a job, read from Job.json alone
+                var jobx = Path.Combine(dir, "v.jobx");
+                File.WriteAllBytes(jobx, Tar.Write(new[] { new TarEntry("data/big", new byte[1300]), new TarEntry("Job.json", Encoding.UTF8.GetBytes("{\"Metadata\":{\"FirmwareVersion\":\"26.2.0\"}}")) }));
+                var manifest = JobArchive.ReadManifest(jobx);
+                check(manifest != null && manifest.Obj("Metadata").Str("FirmwareVersion") == "26.2.0" && Tar.ReadEntry(jobx, "Inspection.json") == null && JobArchive.ReadManifest(broken) == null,
+                      "a job's firmware version is read from its Job.json without loading the rest");
+                // a design in Claude's scratchpad is read; other files outside the workspace folders are not
+                var root = Config.ScratchRoots().First();
+                madeScratchRoot = !Directory.Exists(root);
+                scratch = Path.Combine(root, "isvs-sets-check-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(scratch);
+                var design = Path.Combine(scratch, "Cap-Check.design.json");
+                File.WriteAllText(design, "{}");
+                File.WriteAllText(Path.Combine(scratch, "notes.txt"), "x");
+                var outside = Path.Combine(dir, "Cap-Check.design.json");
+                File.WriteAllText(outside, "{}");
+                check(Config.ScratchDesign(design) == Path.GetFullPath(design) && Config.ScratchDesign(Path.Combine(scratch, "notes.txt")) == null &&
+                      Config.ScratchDesign(outside) == null && Config.ScratchDesign("Cap-Check.design.json") == null && Config.ScratchDesign(Path.Combine(scratch, "missing.json")) == null,
+                      "spec_file: a .json design in Claude's scratchpad is readable; other files and places are not");
+            }
+            catch (Exception ex) { check(false, "image set checks: " + ex.GetType().Name + ": " + ex.Message); }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+                if (scratch != null) try { Directory.Delete(scratch, true); } catch (Exception) { }
+                if (madeScratchRoot) try { Directory.Delete(Config.ScratchRoots().First()); } catch (Exception) { }
+            }
         }
 
         private static int SelfTest(string[] paths)

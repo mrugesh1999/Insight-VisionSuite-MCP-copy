@@ -223,7 +223,7 @@ including the signed job, so it's easy to e-mail.
 | `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, then the live dashboard (also in the browser pane) with Stop. |
 | `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator). |
 | `browse_folders`, `choose_path` | Pick a project folder in the chat, or with the Windows picker. |
-| `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets with a label per image (no copies), many images at once, loading the Record/Playback filmstrip. |
+| `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets with a label per image (no copies; images not like the camera's, such as phone photos, are left out and named, `exclude` leaves out others, images added later are flagged), many images at once, loading the Record/Playback filmstrip. |
 | `job_plan`, `job_memory` | The job's application plan (steps checked from real results) and the project memory in the project folder. |
 | `camera_reference`, `search_reference`, `read_reference` | Cognex cameras, lenses, lighting, wiring, protocols, validation, the spreadsheet playbook, every In-Sight function, and your own manuals. |
 | `optics_calculator` | Lens, working distance, field of view, mm per pixel and pixels per feature for a camera. |
@@ -231,7 +231,7 @@ including the signed job, so it's easy to e-mail.
 | `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots. |
-| `edge_ai_train` | Trains an Edge AI classifier from the labelled training images, one class at a time as you would (filmstrip, Collect samples, Ctrl+A, Apply Label, OK), saves and reports the counts and Model Health. |
+| `edge_ai_train` | Trains an Edge AI classifier from the labelled training images, one class at a time as you would (filmstrip, in batches for a large class, Collect samples, Ctrl+A, Apply Label, OK), saves and reports the counts and Model Health; `copy_to` copies a trained classifier to other cells with Vision Suite's Copy and Paste instead of training each. |
 | `prepare_delivery` | Clears the emulator-only test log rows of a finished job and saves it, before the report. |
 | `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the dashboard. |
 | `document_job`, `open_path` | Job and application report (PDF and HTML) and package; opens files and folders on your PC. |

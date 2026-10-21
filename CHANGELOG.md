@@ -113,6 +113,44 @@
   which frame is which. A run that holds every training image and nothing else counts as the training run, whether it
   ran frames, a folder or the files one by one (by file name); 11 of 12 do not. Replay `runs.jsonl` covers this and the
   licence stop.
+- **A job chosen in another project keeps its job folder.** `workspace_setup action='choose'` with a new
+  `project_folder` and a `job_file` inside one of that project's `<Name>-Claude-<MMdd-HHmm>` folders cleared the job
+  folder and never set it again, so `image_sets` answered "No image sets yet" and `job_plan` found no plan although
+  images.json and plan.json were right there. The job's own job folder now comes with it when the job lies in one of
+  the new project's job folders; any other job starts without one, as before.
+- **Image sets leave out images that are not from the camera.** `image_sets create` took every image in the folder:
+  two phone photos (another size, colour) landed in the test set and held the plan back. It now reads each image's
+  header and leaves out the images that are not like the camera images (another size or colour than most of them, or a
+  file that is no image), naming each with why (and the phone model when the photo says); `include=[...]` keeps one.
+  `exclude=[...]`, on create or move, leaves out any others, and the size kept in images.json is the camera images', never
+  an odd first file's. images.json lists what was left out (`excluded`), so images added to the folder later, for
+  example recorded on the real camera, are the only ones `image_sets show` and `workspace_setup` name as new (and
+  images of the sets that are gone); `move train=[...]` / `test=[...]` adds new images by file name.
+- **A contact sheet of 'all' before there are sets** shows the project's images, numbered as `image_sets create`
+  takes them, instead of stopping at "No image sets yet".
+- **Designs drafted in Claude's scratchpad are read where they are.** A `spec_file` in `%TEMP%\claude` was refused as
+  outside the workspace folders, so designs had to be copied into the project first. A `.json` design there is now
+  read (preview, dry run and build); the connector only reads it, and everything it writes stays inside the workspace
+  folders.
+- **A camera instead of the emulator, and a job newer than the device.** `workspace_setup` warns when Vision Suite is
+  connected to a camera rather than the emulator on this PC (builds, test runs and Edge AI training need the emulator),
+  and when the chosen job was saved by a newer In-Sight than the connected device runs (a 26.2 job may not load on 26.1
+  firmware). The job's version is read from its Job.json alone, not the whole job. Both are warnings: they do not hold
+  the setup back.
+- **Large classes are collected in filmstrip batches.** The Record/Playback filmstrip holds only so many frames (62 of
+  a class of 112 images of 5 MP), and `edge_ai_train` collected only what it held. After loading a class it now reads
+  which images the filmstrip took and collects the rest in further batches of that size, each loaded once the one
+  before is collected, then labels them all; the result gives collected against asked per class and the number of
+  batches.
+- **A trained classifier is copied, not trained again.** `edge_ai_train copy_to=['J342', 'J343:J345']` copies the
+  trained EdgeAIClassify cell with Vision Suite's own Copy and Paste: the formula bar's address box selects it, the
+  toolbar's Copy takes it with its samples, labels and model (data files inside the job, which a JSON paste cannot
+  carry), and each target is selected and pasted, waiting until Vision Suite has made the classifier. Relative
+  references move with the paste, as a per-row classifier wants. Targets must be empty or hold a classifier and are
+  checked before anything is touched; the job is saved once and each copy is compared with the source in the saved
+  file (samples, labels per class, formula). `copy_to` alone copies a classifier that already holds labelled samples,
+  without training. A job with five identical classifiers took five trainings of about 14 minutes each. Written from
+  the steps the user took by hand; not yet run live.
 
 ## 1.2.7 – 2026-10-16
 

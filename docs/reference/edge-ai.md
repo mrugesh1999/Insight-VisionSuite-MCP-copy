@@ -155,7 +155,14 @@ Samples switch: `edge_ai_train` ticks and unticks it (checked on the emulator, 2
    OK keeps them. Missing classes are added first (Train tab, Add Class). The job is saved once at the end and the
    counts per class and Model Health are reported. Run `dry_run=true` first; pass `classes={label: class name}` when
    the image-set labels are not the classifier's class names (for example `{"good": "FORWARD"}`). After a stop or a
-   crash, `only=['<class>'] collect=false` labels the images already collected.
+   crash, `only=['<class>'] collect=false` labels the images already collected. The filmstrip holds only so many
+   frames (62 images of 5 MP): a larger class is collected in batches of what it holds, and the result gives collected
+   against asked per class.
+   **Several identical classifiers** (one per slot or row): train one, then `edge_ai_train cell=<it>
+   copy_to=['J342', 'J343:J345']` copies it with Vision Suite's own Copy and Paste. The samples, labels and model go
+   along (they are data files inside the job, which a JSON paste cannot carry) and relative references move with the
+   paste, so each copy reads its own row's region; the job is saved once and each copy is checked in the saved file.
+   `copy_to` alone copies a classifier that is already trained, without training it again.
 4. **Segment and anomaly tools** are trained by the user in Vision Suite: `vision_suite_filmstrip images='train'` loads
    the training images, then the property sheet (segment: an embedded web view the connector cannot drive) takes the
    painted defects or OK/NG labels; train and repeat until Model Health is high. Explain this step by step.

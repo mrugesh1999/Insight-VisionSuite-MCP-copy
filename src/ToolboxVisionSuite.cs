@@ -315,7 +315,8 @@ namespace IsvsMcp
         {
             var f = args.Str("spec_file");
             if (string.IsNullOrEmpty(f)) return args;
-            var spec = Json.Parse(File.ReadAllText(ResolveInProject(f), Encoding.UTF8)) as JsonObject;
+            // a design in Claude's scratchpad is read where it is (reading is harmless; writes stay in the workspace folders)
+            var spec = Json.Parse(File.ReadAllText(Config.ScratchDesign(f) ?? ResolveInProject(f), Encoding.UTF8)) as JsonObject;
             if (spec == null) throw new ToolException("spec_file is not a JSON object.");
             foreach (var kv in args) if (kv.Key != "spec_file") spec[kv.Key] = kv.Value;
             return spec;

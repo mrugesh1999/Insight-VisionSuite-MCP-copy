@@ -27,6 +27,18 @@ namespace IsvsMcp
             return !string.IsNullOrEmpty(folder) && Path.GetFileName(folder.TrimEnd('\\')).IndexOf(Marker, StringComparison.OrdinalIgnoreCase) > 0;
         }
 
+        /// <summary>The job folder (&lt;Name&gt;-Claude-&lt;MMdd-HHmm&gt;) a job file lies in, when that folder is inside
+        /// <paramref name="project"/>; null for a job of the customer's own, or one in another project. A job chosen in
+        /// a new project brings its folder's labels, plan and builds with it.</summary>
+        public static string FolderOfJob(string job, string project)
+        {
+            if (string.IsNullOrEmpty(job) || string.IsNullOrEmpty(project)) return null;
+            string dir;
+            try { dir = Path.GetDirectoryName(Path.GetFullPath(job)); }
+            catch (Exception) { return null; }
+            return IsJobFolder(dir) && Setup.IsInside(dir, project) ? dir : null;
+        }
+
         public static string Slug(string name)
         {
             var sb = new StringBuilder();
@@ -65,6 +77,23 @@ namespace IsvsMcp
             /// (relative to Source), and the classes in their order. Gates compare run results with these labels.</summary>
             public Dictionary<string, string> Labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public List<string> Classes = new List<string>();
+            /// <summary>Images of the source folder left out of both sets, with why ("3024x4032 colour, not like the
+            /// camera images", "left out by the user"), keyed like the labels. They are not "new" images later.</summary>
+            public Dictionary<string, string> Excluded = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>Images of <paramref name="files"/> (the source folder's images now) that neither set lists and
+            /// that were not left out: added after the sets were made, e.g. recorded on the real camera.</summary>
+            public List<string> NotListed(IEnumerable<string> files)
+            {
+                var known = new HashSet<string>(Train.Concat(Test), StringComparer.OrdinalIgnoreCase);
+                return files.Where(f => !known.Contains(f) && !Excluded.ContainsKey(Key(f))).ToList();
+            }
+
+            /// <summary>Images the sets list that are no longer on disk (deleted or moved since).</summary>
+            public List<string> Gone()
+            {
+                return Train.Concat(Test).Where(f => { try { return !File.Exists(f); } catch (Exception) { return false; } }).ToList();
+            }
 
             /// <summary>Every image in name order - the numbering a contact sheet of the whole set shows.</summary>
             public List<string> All { get { return Train.Concat(Test).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); } }
@@ -148,6 +177,8 @@ namespace IsvsMcp
                 var labels = o.Obj("labels");
                 if (labels != null) foreach (var kv in labels) if (kv.Value != null) s.Labels[kv.Key] = Json.AsString(kv.Value);
                 s.Classes = (o.Arr("classes") ?? new List<object>()).Select(Json.AsString).Where(x => !string.IsNullOrEmpty(x)).ToList();
+                var excluded = o.Obj("excluded");
+                if (excluded != null) foreach (var kv in excluded) s.Excluded[kv.Key] = Json.AsString(kv.Value) ?? "";
                 return s;
             }
             catch (Exception ex) { Log.Write("Could not read " + p + ": " + ex.Message); return null; }
@@ -176,6 +207,13 @@ namespace IsvsMcp
                 o["labels"] = labels;
             }
             if (s.Classes.Count > 0) o["classes"] = s.Classes.Cast<object>().ToList();
+            if (s.Excluded.Count > 0)
+            {
+                // left out of both sets on purpose: never offered again as new images
+                var excluded = new JsonObject();
+                foreach (var kv in s.Excluded.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)) excluded[kv.Key] = kv.Value;
+                o["excluded"] = excluded;
+            }
             Directory.CreateDirectory(s.Folder);
             File.WriteAllText(ManifestPath(s.Folder), Json.Write(o, true), new UTF8Encoding(false));
         }
@@ -201,6 +239,84 @@ namespace IsvsMcp
         {
             if (total <= 1) return total;
             return Math.Max(1, Math.Min(total - 1, (int)Math.Round(total * 0.8)));
+        }
+
+        // ------------------------------------------------------------------ images not like the camera's
+
+        /// <summary>What an image file is, from its header: its size, mono or colour, and the device that took it when the
+        /// file says (phones and photo cameras write their make and model; machine-vision images carry none).</summary>
+        public sealed class ImageKind
+        {
+            public int Width, Height;
+            public bool Colour;
+            public string Device;
+            public string Describe() { return Width + "x" + Height + (Colour ? " colour" : " mono"); }
+        }
+
+        /// <summary>The kind of an image, read from its header only (nothing is decoded); null when it cannot be read.</summary>
+        public static ImageKind KindOf(string file)
+        {
+            try
+            {
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var img = System.Drawing.Image.FromStream(fs, false, false))
+                {
+                    var k = new ImageKind { Width = img.Width, Height = img.Height, Colour = IsColour(img) };
+                    var device = (ExifText(img, 0x010F) + " " + ExifText(img, 0x0110)).Trim();
+                    if (device.Length > 0) k.Device = device;
+                    return k;
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Mono: a grey-scale format, or an indexed one whose palette is all grey (a mono camera's BMP). Colour
+        /// otherwise, even when the picture itself is grey (a 24-bit photo).</summary>
+        static bool IsColour(System.Drawing.Image img)
+        {
+            var f = img.PixelFormat;
+            if (f == System.Drawing.Imaging.PixelFormat.Format16bppGrayScale) return false;
+            if ((f & System.Drawing.Imaging.PixelFormat.Indexed) != 0)
+            {
+                try { return img.Palette.Entries.Any(c => c.R != c.G || c.G != c.B); }
+                catch (Exception) { return false; }
+            }
+            return true;
+        }
+
+        static string ExifText(System.Drawing.Image img, int id)
+        {
+            try
+            {
+                if (!img.PropertyIdList.Contains(id)) return "";
+                var v = img.GetPropertyItem(id).Value;
+                return v == null ? "" : Encoding.ASCII.GetString(v).Trim('\0', ' ');
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>
+        /// The images that are not like the others: another size or colour than most of them (the camera's images, the
+        /// kind more than half the images have), or a file that cannot be read as an image. Keyed by file, with why
+        /// ("3024x4032 colour, not like the camera images (2448x2048 mono); Apple iPhone 12"). Empty when no kind holds
+        /// more than half the images: then nothing is the odd one out. <paramref name="camera"/> is the camera images'
+        /// kind (null then).
+        /// </summary>
+        public static Dictionary<string, string> OddImages(List<string> files, out ImageKind camera)
+        {
+            camera = null;
+            var odd = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var kinds = files.Select(f => new KeyValuePair<string, ImageKind>(f, KindOf(f))).ToList();
+            var top = kinds.Where(kv => kv.Value != null).GroupBy(kv => kv.Value.Describe()).OrderByDescending(g => g.Count()).FirstOrDefault();
+            if (top == null || top.Count() * 2 <= files.Count) return odd;
+            camera = top.First().Value;
+            foreach (var kv in kinds)
+            {
+                if (kv.Value == null) odd[kv.Key] = "cannot be read as an image";
+                else if (kv.Value.Describe() != camera.Describe())
+                    odd[kv.Key] = kv.Value.Describe() + ", not like the camera images (" + camera.Describe() + ")" + (kv.Value.Device != null ? "; " + kv.Value.Device : "");
+            }
+            return odd;
         }
 
         // ------------------------------------------------------------------ filmstrip playback folders

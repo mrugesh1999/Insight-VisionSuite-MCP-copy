@@ -846,20 +846,32 @@ namespace IsvsMcp
         {
             var before = Handles();
             VisionSuiteUi.Invoke(main, "Toolbar_InSightRuntime_OpenJob");
-            var dlg = WaitNewDialog(before, 15000);
+            var dlg = WaitFileDialog(before, 15000);
             if (dlg == null) throw new ToolException("Vision Suite did not show the Open Job dialog.");
-            SetFileName(dlg, path);
-            if (!VisionSuiteUi.PressButton(dlg, "Open")) throw new ToolException("Open button not found in the Open Job dialog.");
-            step("Open Job dialog: " + path);
+            int dlgHandle = HandleOf(dlg);
+            try
+            {
+                var box = SetFileName(dlg, path);
+                step("Open Job dialog: " + path + " (" + ConfirmFileDialog(dlg, box, "Open") + ")");
+            }
+            catch (Exception) { CloseDialog(dlg); throw; }   // never left open when the step stops
 
             var title = Path.GetFileNameWithoutExtension(path);
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 90000)
             {
                 Thread.Sleep(300);
+                // the dialog closes once it has taken the file (a file in a OneDrive folder may download first): still
+                // there after a minute, it did not take it, and it is cancelled rather than left on screen
+                if (sw.ElapsedMilliseconds > 60000 && dlgHandle != 0 && Handles().Contains(dlgHandle))
+                {
+                    bool closed = CloseDialog(dlg);
+                    throw new ToolException("The Open Job dialog did not open " + Path.GetFileName(path) + " within a minute; " +
+                                            (closed ? "it was cancelled, nothing changed." : "it is still open in Vision Suite (press Cancel in it)."));
+                }
                 try
                 {
-                var d = PendingMessage("Open");
+                var d = PendingMessage("Open", dlgHandle);
                 if (d != null)
                 {
                     if (IsProgress(d)) continue; // "Loading Job" progress window
@@ -883,6 +895,7 @@ namespace IsvsMcp
                 }
                 catch (ElementNotAvailableException) { } // a window closed while we looked at it
             }
+            if (dlgHandle != 0 && Handles().Contains(dlgHandle)) CloseDialog(dlg);
             throw new ToolException("Timed out waiting for Vision Suite to open " + Path.GetFileName(path) + ".");
         }
 
@@ -898,10 +911,23 @@ namespace IsvsMcp
             VisionSuiteUi.BringToFront(main);
             // File > Open Image (the toolbar button of the same name can stay disabled on a new job)
             InvokeMenuItemByName(main, "File", "Open Image");
-            var dlg = WaitNewDialog(handles, 15000);
+            var dlg = WaitFileDialog(handles, 15000);
             if (dlg == null) throw new ToolException("Vision Suite did not show the Open Image dialog.");
-            SetFileName(dlg, imagePath);
-            if (!VisionSuiteUi.PressButton(dlg, "Open")) throw new ToolException("Open button not found in the Open Image dialog.");
+            int dlgHandle = HandleOf(dlg);
+            try
+            {
+                var box = SetFileName(dlg, imagePath);
+                Log.Write("Open Image dialog: " + imagePath + " (" + ConfirmFileDialog(dlg, box, "Open") + ")");
+            }
+            catch (Exception) { CloseDialog(dlg); throw; }   // never left open when the step stops
+            // the dialog closes once it has taken the file (a file in a OneDrive folder may download first); one still
+            // open is cancelled rather than left on screen
+            if (dlgHandle != 0 && !WaitFor(30000, () => !Handles().Contains(dlgHandle)))
+            {
+                bool closed = CloseDialog(dlg);
+                throw new ToolException("The Open Image dialog did not open " + Path.GetFileName(imagePath) + " within 30 s; " +
+                                        (closed ? "it was cancelled, nothing changed." : "it is still open in Vision Suite (press Cancel in it)."));
+            }
             FailOnNewDialog(handles, 1500, "after opening the image");
             var sw = Stopwatch.StartNew();
             bool changed = WaitForNewImage(before, 20000);
@@ -1458,34 +1484,46 @@ namespace IsvsMcp
                 if (box != null) return box;
             }
             if (pane != null && !deep) return null;
+            // a classic dialog: its File name box (1148, 1152), or the "Folder:" box of the classic folder picker (14148)
             return dialog.FindFirst(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new OrCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
                                 new PropertyCondition(AutomationElement.AutomationIdProperty, "1001"),
-                                new PropertyCondition(AutomationElement.NameProperty, "File name:"))));
+                                new PropertyCondition(AutomationElement.AutomationIdProperty, "1152"),
+                                new PropertyCondition(AutomationElement.AutomationIdProperty, "14148"),
+                                new PropertyCondition(AutomationElement.NameProperty, "File name:"),
+                                new PropertyCondition(AutomationElement.NameProperty, "Folder:"))));
         }
 
-        private static void SetFileName(AutomationElement fileDialog, string path)
+        /// <summary>
+        /// Types the path into a file dialog's File name box (the folder picker's "Folder:" box) and returns the box. Closes
+        /// the dialog and stops when the box does not come within a minute or does not take the path.
+        /// </summary>
+        private static AutomationElement SetFileName(AutomationElement fileDialog, string path)
         {
             // the file dialog builds its controls after its window appears (its title can still be empty then), so the
-            // File name box is looked for over several seconds rather than once; a folder of large images in the "Large
-            // icons" view (the folder it opens in is the last one loaded) keeps it busy drawing thumbnails for up to a minute
+            // File name box is looked for over a minute rather than once: a folder of large images in the "Large icons"
+            // view (the folder it opens in is the last one loaded) keeps it busy drawing thumbnails, and in a OneDrive
+            // folder it shows a progress bar while the folder loads and builds its lower part (File name box, Open, Cancel)
+            // only after that
+            AutomationElement edit = null;
             object p = null;
             var sw = Stopwatch.StartNew();
-            long lastDeep = 0;
+            bool walked = false;
             while (true)
             {
+                // the dialog's children each time; its whole tree once, after 10 s without the box (that walk crawls for
+                // minutes in a OneDrive folder, so the children are looked at again after it before giving up)
+                bool deep = !walked && sw.ElapsedMilliseconds > 10000;
+                if (deep) walked = true;
                 try
                 {
-                    // the whole tree only now and then, when the path has found nothing for a while
-                    bool deep = sw.ElapsedMilliseconds - lastDeep > 10000;
-                    if (deep) lastDeep = sw.ElapsedMilliseconds;
-                    var edit = FileNameBox(fileDialog, deep);
+                    edit = FileNameBox(fileDialog, deep);
                     if (edit != null && edit.TryGetCurrentPattern(ValuePattern.Pattern, out p)) break;
                 }
                 catch (ElementNotAvailableException) { }
                 p = null;
-                if (sw.ElapsedMilliseconds > 60000) break;
+                if (sw.ElapsedMilliseconds > 60000 && !deep) break;
                 Thread.Sleep(250);
             }
             if (p == null)
@@ -1501,23 +1539,92 @@ namespace IsvsMcp
                 CloseDialog(fileDialog);
                 throw new ToolException("Could not type the file name into the file dialog; the dialog was closed again, nothing changed.");
             }
+            return edit;
         }
 
         /// <summary>
-        /// Closes a dialog the connector opened and could not use, and checks that it has gone: Cancel, then the window's
-        /// own Close, then WM_CLOSE. A dialog left open blocks the next Open Image or Save Job As (and a person had to
-        /// close it by hand).
+        /// Confirms a file dialog whose File name box holds the path, and says how. Its OK button (Open, Save, Select
+        /// Folder) is found among the dialog's own controls by its caption, or else as its IDOK button (id 1) whatever UI
+        /// Automation calls it: on some PCs the Open button shows as a Pane named "Files of type:". The button is waited for
+        /// (a dialog in a OneDrive folder builds its lower part late); when it does not come, Enter in the File name box
+        /// confirms the dialog, as a person would. Whether the dialog took the path is for the caller to see (it closes).
         /// </summary>
-        /// <summary>Cancels a file dialog the connector opened; false when it is still open.</summary>
+        private static string ConfirmFileDialog(AutomationElement dlg, AutomationElement box, params string[] captions)
+        {
+            int h = HandleOf(dlg);
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                if (h != 0 && !Handles().Contains(h)) return "the dialog closed by itself";
+                try
+                {
+                    var ok = VisionSuiteUi.FindButton(dlg, false, captions) ?? VisionSuiteUi.ButtonById(dlg, "1");
+                    if (ok != null && ok.Current.IsEnabled)
+                    {
+                        var name = (ok.Current.Name ?? "").Replace("&", "").Trim();
+                        if (VisionSuiteUi.Press(ok))
+                            return captions.Any(c => string.Equals(c, name, StringComparison.OrdinalIgnoreCase)) ? "pressed " + name : "pressed its OK button (id 1)";
+                    }
+                }
+                catch (ElementNotAvailableException) { }
+                catch (InvalidOperationException) { }   // disabled the moment it was pressed: look again
+                if (sw.ElapsedMilliseconds > 15000) break;
+                Thread.Sleep(250);
+            }
+            // no OK button: Enter in the File name box (the path is in it); with the box not focused, the dialog gets the
+            // command Enter sends it, so the key never lands in Vision Suite itself
+            bool focused = false;
+            try
+            {
+                VisionSuiteUi.BringToFront(dlg);
+                box.SetFocus();
+                Thread.Sleep(150);
+                focused = box.Current.HasKeyboardFocus;
+            }
+            catch (Exception) { }
+            if (focused) { VisionSuiteUi.PressEnter(); return "no OK button found: Enter in the File name box"; }
+            if (h == 0 || !Handles().Contains(h)) return "the dialog closed by itself";
+            VisionSuiteUi.PostOk(new IntPtr(h));
+            return "no OK button found: sent the dialog its OK command";
+        }
+
+        /// <summary>The file dialog that opened after <paramref name="before"/> was taken: a new #32770 window (Windows' file
+        /// dialogs), not whatever else shows at the same moment: something UI Automation listed as a new window (its window
+        /// handle read 0) was once taken for the Open Image dialog, the File name box was looked for in it for a minute and
+        /// the real dialog was left open. Any new window with a handle when no such dialog came (then the File name box is
+        /// not found, and that window is closed again).</summary>
+        private static AutomationElement WaitFileDialog(List<int> before, int timeoutMs)
+        {
+            return VisionSuiteUi.WaitForDialog(timeoutMs, d => !before.Contains(d.Current.NativeWindowHandle) && d.Current.ClassName == "#32770")
+                   ?? VisionSuiteUi.WaitForDialog(1000, d => d.Current.NativeWindowHandle != 0 && !before.Contains(d.Current.NativeWindowHandle));
+        }
+
+        private static int HandleOf(AutomationElement d)
+        {
+            try { return d.Current.NativeWindowHandle; } catch (Exception) { return 0; }
+        }
+
+        /// <summary>
+        /// Closes a dialog the connector opened and could not use, and checks that it has gone: Cancel, then WM_CLOSE (the
+        /// title bar's X). A dialog left open blocks the next Open Image or Save Job As (and a person had to close it by
+        /// hand). A Windows dialog's Cancel is looked for among its own controls (its caption, or id 2): a walk of a file
+        /// dialog's whole tree crawls in a OneDrive folder, and while the dialog is still loading there is no Cancel yet.
+        /// False when it is still open.
+        /// </summary>
         private static bool CloseDialog(AutomationElement d)
         {
-            int handle = 0;
-            try { handle = d.Current.NativeWindowHandle; } catch (Exception) { }
+            int handle = HandleOf(d);
+            if (handle != 0 && !Handles().Contains(handle)) return true;
+            bool windows = false;
+            try { windows = d.Current.ClassName == "#32770"; } catch (Exception) { }
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 try
                 {
-                    if (attempt < 3) VisionSuiteUi.Cancel(d);
+                    AutomationElement cancel = null;
+                    if (attempt < 3 && windows) cancel = VisionSuiteUi.FindButton(d, false, "Cancel") ?? VisionSuiteUi.ButtonById(d, "2");
+                    if (cancel != null) VisionSuiteUi.Press(cancel);
+                    else if (attempt < 3 && !windows) VisionSuiteUi.Cancel(d);
                     else if (handle != 0) VisionSuiteUi.PostClose(new IntPtr(handle));
                 }
                 catch (Exception) { }
@@ -1550,19 +1657,29 @@ namespace IsvsMcp
         /// <summary>
         /// The open Vision Suite window that needs an answer, if any. A file dialog (it has a <paramref name="fileButton"/>
         /// and a Cancel button) can stay open behind its own question ("... already exists. Replace?"), so message boxes
-        /// are looked at before it; a file dialog on its own is just closing and is skipped.
+        /// are looked at before it; a file dialog on its own is just closing and is skipped. <paramref name="fileDialog"/>:
+        /// the window handle of the file dialog the connector confirmed, when known.
         /// </summary>
-        private static AutomationElement PendingMessage(string fileButton)
+        private static AutomationElement PendingMessage(string fileButton, int fileDialog = 0)
         {
             foreach (var d in VisionSuiteUi.Dialogs())
             {
-                bool fileDialog = d.Current.ClassName == "#32770" && VisionSuiteUi.FindButton(d, fileButton) != null && VisionSuiteUi.FindButton(d, "Cancel") != null;
-                if (!fileDialog) return d;
+                if (!(fileDialog != 0 && d.Current.NativeWindowHandle == fileDialog) && !IsFileDialog(d, fileButton)) return d;
                 // Windows' "... already exists. Do you want to replace it?" shows inside the file dialog, as a window of its
                 // own: its Yes is found without walking the dialog's items view (that walk crawls in OneDrive folders)
                 if (VisionSuiteUi.FindButton(d, false, "Yes") != null) return d;
             }
             return null;
+        }
+
+        /// <summary>A Windows file dialog (not a message box): a #32770 window with a Cancel button and its OK button
+        /// (<paramref name="fileButton"/>) or File name box, all looked for among its own controls (never a walk of its
+        /// tree: that crawls in a OneDrive folder). Its OK button can show under another name, so the box counts too.</summary>
+        private static bool IsFileDialog(AutomationElement d, string fileButton)
+        {
+            if (d.Current.ClassName != "#32770") return false;
+            if (VisionSuiteUi.FindButton(d, false, "Cancel") == null && VisionSuiteUi.ButtonById(d, "2") == null) return false;
+            return VisionSuiteUi.FindButton(d, false, fileButton) != null || FileNameBox(d, false) != null;
         }
 
         /// <summary>A window with no buttons at all (e.g. "Loading Job") is progress, not a question.</summary>
@@ -1644,7 +1761,8 @@ namespace IsvsMcp
 
         /// <summary>
         /// Loads every image in a folder into the Record/Playback filmstrip with its open-folder button - the way an
-        /// engineer plays test images back in Vision Suite (Play, Loop, Next). Returns the frame labels afterwards.
+        /// engineer plays test images back in Vision Suite (Play, Loop, Next). Returns the frame labels afterwards, once
+        /// they are the folder's images; stops when the filmstrip does not show them (still the frames it had before).
         /// </summary>
         public static List<string> LoadFilmstripFolder(AutomationElement main, string folder, Action<string> step)
         {
@@ -1653,55 +1771,100 @@ namespace IsvsMcp
             var button = panel.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FilmstripActionsControl_OpenDirectory"));
             object ip;
             if (button == null || !button.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) throw new ToolException("The Record/Playback open-folder button was not found.");
+            // the images Vision Suite plays from the folder, in name order (the order it loads them in)
+            var files = Directory.Exists(folder) ? Directory.GetFiles(folder).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList() : new List<string>();
+            if (files.Count == 0) throw new ToolException("There are no images in " + folder + " to load into the filmstrip.");
             var framesBefore = FrameNames(main);
             var before = Handles();
             VisionSuiteUi.BringToFront(main);
             ((InvokePattern)ip).Invoke();
-            var dlg = WaitNewDialog(before, 15000);
+            var dlg = WaitFileDialog(before, 15000);
             if (dlg == null) throw new ToolException("Vision Suite did not show the Record/Playback folder dialog.");
-            // The modern folder picker has a "Folder:" box and a "Select Folder" button; the classic one may have a path box too.
-            AutomationElement edit = null;
-            foreach (AutomationElement e in dlg.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)))
+            int dlgHandle = HandleOf(dlg);
+            // the folder picker's "Folder:" box is its File name box (the classic picker has a path box of its own), and its
+            // Select Folder button is its OK button: both waited for through the dialog's children, as in Open Image
+            try
             {
-                string id, name;
-                try { id = e.Current.AutomationId; name = e.Current.Name ?? ""; } catch (ElementNotAvailableException) { continue; }
-                if (id == "1152" || id == "1148" || id == "1001" || id == "14148" || name.StartsWith("Folder", StringComparison.OrdinalIgnoreCase) || name.StartsWith("File name", StringComparison.OrdinalIgnoreCase)) { edit = e; break; }
+                var box = SetFileName(dlg, folder);
+                step("Loading " + folder + " into the Record/Playback filmstrip (" + ConfirmFileDialog(dlg, box, "Select Folder", "OK", "Open") + ")");
             }
-            object vp;
-            if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out vp))
+            catch (ToolException ex)
             {
-                VisionSuiteUi.Cancel(dlg);
-                throw new ToolException("The Record/Playback folder dialog has no path box to fill in. Load the folder by hand (Record/Playback > open folder): " + folder);
+                CloseDialog(dlg);
+                throw new ToolException(ex.Message + " Load the folder by hand (Record/Playback > open folder): " + folder);
             }
-            ((ValuePattern)vp).SetValue(folder);
-            Thread.Sleep(250);
-            if (!VisionSuiteUi.PressButton(dlg, "Select Folder", "OK", "Open"))
-            {
-                VisionSuiteUi.Cancel(dlg);
-                throw new ToolException("No Select Folder / OK button in the Record/Playback folder dialog.");
-            }
-            step("Loading " + folder + " into the Record/Playback filmstrip");
+            catch (Exception) { CloseDialog(dlg); throw; }
             var sw = Stopwatch.StartNew();
-            List<string> frames = framesBefore;
+            List<string> frames = framesBefore, last = null;
+            bool pickerOpen = true;
             while (sw.ElapsedMilliseconds < 45000)
             {
                 Thread.Sleep(700);
                 VisionSuiteUi.ForgetElements();
-                var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => { try { return !before.Contains(x.Current.NativeWindowHandle) && !IsProgress(x); } catch (ElementNotAvailableException) { return false; } });
+                // the picker itself is not a message: it is still closing (or never took the folder - see below)
+                pickerOpen = dlgHandle != 0 && Handles().Contains(dlgHandle);
+                var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => { try { int h = x.Current.NativeWindowHandle; return !before.Contains(h) && h != dlgHandle && !IsProgress(x); } catch (ElementNotAvailableException) { return false; } });
                 if (d != null)
                 {
                     string text;
                     try { text = (d.Current.Name ?? "") + ": " + VisionSuiteUi.DialogText(d); } catch (ElementNotAvailableException) { continue; }
-                    if (VisionSuiteUi.FindButton(d, "Select Folder") != null) continue;   // the picker is still closing
                     PressSafest(d);
+                    if (pickerOpen) CloseDialog(dlg);
                     throw new ToolException("Vision Suite said while loading the filmstrip: " + text);
                 }
-                try { frames = FrameNames(main); } catch (Exception) { continue; }
-                if (frames.Count > 0 && !frames.SequenceEqual(framesBefore) && sw.ElapsedMilliseconds > 2000) break;
+                if (pickerOpen) continue;
+                List<string> now;
+                try { now = FrameNames(main); } catch (Exception) { continue; }
+                // the same frames twice in a row: Vision Suite has finished filling the filmstrip
+                bool settled = last != null && now.SequenceEqual(last);
+                last = frames = now;
+                if (!settled || frames.Count == 0) continue;
+                if (!frames.SequenceEqual(framesBefore)) break;
+                // the filmstrip showed this folder already: the same frames are the answer
+                if (FramesShowingFiles(frames, files) == frames.Count && sw.ElapsedMilliseconds > 3000) break;
+            }
+            if (pickerOpen)
+            {
+                bool closed = CloseDialog(dlg);
+                throw new ToolException("The Record/Playback folder dialog did not take " + folder + " within 45 s; " +
+                                        (closed ? "it was cancelled, nothing changed." : "it is still open in Vision Suite (press Cancel in it).") +
+                                        " Load the folder by hand (Record/Playback > open folder).");
             }
             if (frames.Count == 0) throw new ToolException("The filmstrip is still empty after loading " + folder + ".");
-            step("Filmstrip: " + frames.Count + " frame(s) (" + frames.First() + " .. " + frames.Last() + ")");
+            // the frames must be the folder's images (by name): a filmstrip that kept its old frames is a failed load, not
+            // "loaded" because it holds some frames
+            var range = " (" + frames.First() + " .. " + frames.Last() + ")";
+            if (FramesShowingFiles(frames, files) < frames.Count)
+                throw new ToolException("Vision Suite did not load " + folder + ": the Record/Playback filmstrip " +
+                                        (frames.SequenceEqual(framesBefore) ? "still shows the " + frames.Count + " frame(s) it had before" : "shows " + frames.Count + " frame(s) that are not its images") +
+                                        range + ". Load the folder by hand (Record/Playback > open folder).");
+            step(frames.Count < files.Count ? "Filmstrip: " + frames.Count + " of the " + files.Count + " images" + range + " - Vision Suite did not take the rest"
+                                            : "Filmstrip: " + frames.Count + " frame(s)" + range);
             return frames;
+        }
+
+        /// <summary>
+        /// True when a filmstrip frame's label is this image file's: its name with or without the extension
+        /// ("demo_01_good"), or - for a file named the way Vision Suite records (Image_0008_20260101120200.bmp) - the
+        /// counter it shows ("0008"). A counter is no name: two files can carry it.
+        /// </summary>
+        public static bool FrameIsFile(string label, string file)
+        {
+            if (string.IsNullOrEmpty(label) || string.IsNullOrEmpty(file)) return false;
+            var stem = Path.GetFileNameWithoutExtension(file);
+            if (string.Equals(label, stem, StringComparison.OrdinalIgnoreCase) || string.Equals(label, Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)) return true;
+            return System.Text.RegularExpressions.Regex.IsMatch(label, "^[0-9]+$") &&
+                   System.Text.RegularExpressions.Regex.IsMatch(stem, "(?<![0-9])" + System.Text.RegularExpressions.Regex.Escape(label) + "(?![0-9])");
+        }
+
+        /// <summary>How many of the filmstrip's frames are images of <paramref name="files"/> (a label counted no more often
+        /// than the files carry it). All of them, after a folder was loaded, means the filmstrip shows that folder.</summary>
+        public static int FramesShowingFiles(List<string> labels, List<string> files)
+        {
+            int n = 0;
+            foreach (var g in labels.GroupBy(l => l ?? "", StringComparer.OrdinalIgnoreCase))
+                n += Math.Min(g.Count(), files.Count(f => FrameIsFile(g.Key, f)));
+            return n;
         }
 
         /// <summary>Labels of the frames in the Record/Playback filmstrip, in order.</summary>
@@ -1711,8 +1874,9 @@ namespace IsvsMcp
             var names = new List<string>();
             foreach (AutomationElement it in list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ListViewItemEx")))
             {
-                // a recorded frame shows its counter ("0012"); a frame loaded from a folder has none and shows its file
-                // name without the extension ("demo_01_good")
+                // a recorded frame shows its counter ("0012"), and so does a file loaded from a folder that is named the
+                // way Vision Suite records (Image_0012_20260101120400.bmp); any other file shows its name without the
+                // extension ("demo_01_good")
                 var label = it.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FrameCounterTextBlock"));
                 var name = label != null ? label.Current.Name ?? "" : "";
                 if (name.Length == 0)
@@ -1792,26 +1956,37 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// Each file's frame position ("#3") in a filmstrip loaded from a folder of those files, in the order of
-        /// <paramref name="files"/>: folder frames are labelled with the file name without its extension, and the
-        /// filmstrip's order need not be the files' order. Null when a file has no frame of its own (a run then opens the
-        /// files one by one instead of showing one image under another's name).
+        /// Each file's frame in the filmstrip as a position ("#3"), in the order of <paramref name="files"/> (the
+        /// filmstrip's order need not be theirs). A frame shows its file's name, or the counter of a file named the way
+        /// Vision Suite records (see <see cref="FrameIsFile"/>), and counters repeat (two files numbered 0008 show "0008"
+        /// twice): files that share a label take the frames with that label in filmstrip order, by file name (the order
+        /// Vision Suite loads a folder in) - and only when there are as many such frames as such files. Otherwise which
+        /// frame is which file cannot be told: null, as when a file has no frame (the caller then loads the files' own
+        /// folder, or opens them one by one, rather than show one image under another's name).
         /// </summary>
         public static List<string> PositionsOfFiles(List<string> labels, List<string> files)
         {
-            var used = new bool[labels.Count];
-            var positions = new List<string>();
-            foreach (var f in files)
+            if (labels == null || labels.Count == 0 || files == null || files.Count == 0) return null;
+            // each file's label: the frame labels that are its own; its name over a counter, and exactly one of them
+            var labelOf = new string[files.Count];
+            for (int i = 0; i < files.Count; i++)
             {
-                var stem = Path.GetFileNameWithoutExtension(f);
-                int i = -1;
-                for (int k = 0; k < labels.Count && i < 0; k++)
-                    if (!used[k] && (string.Equals(labels[k], stem, StringComparison.OrdinalIgnoreCase) || string.Equals(labels[k], Path.GetFileName(f), StringComparison.OrdinalIgnoreCase))) i = k;
-                if (i < 0) return null;
-                used[i] = true;
-                positions.Add("#" + (i + 1));
+                var mine = labels.Where(l => FrameIsFile(l, files[i])).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var named = mine.Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, "^[0-9]+$") ||
+                                            string.Equals(l, Path.GetFileNameWithoutExtension(files[i]), StringComparison.OrdinalIgnoreCase)).ToList();
+                if (named.Count > 0) mine = named;
+                if (mine.Count != 1) return null;
+                labelOf[i] = mine[0];
             }
-            return positions;
+            var positions = new string[files.Count];
+            foreach (var g in Enumerable.Range(0, files.Count).GroupBy(i => labelOf[i], StringComparer.OrdinalIgnoreCase))
+            {
+                var frames = Enumerable.Range(0, labels.Count).Where(k => string.Equals(labels[k], g.Key, StringComparison.OrdinalIgnoreCase)).ToList();
+                var sameLabel = g.OrderBy(i => Path.GetFileName(files[i]), StringComparer.OrdinalIgnoreCase).ToList();
+                if (frames.Count != sameLabel.Count) return null;
+                for (int j = 0; j < sameLabel.Count; j++) positions[sameLabel[j]] = "#" + (frames[j] + 1);
+            }
+            return positions.ToList();
         }
 
         /// <summary>Whether a Record/Playback button can be pressed (First and Previous are disabled on the first frame,

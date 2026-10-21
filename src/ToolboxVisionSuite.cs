@@ -394,15 +394,21 @@ namespace IsvsMcp
             bool playback = (args.Has("playback") ? args.Bool("playback") : true) && images.Count > 0;
             // the filmstrip the user loaded may already hold these images (frame "0096" = Image_0096_...bmp): then the run
             // steps through it with the Record/Playback buttons, as a person would, instead of opening every file
-            // a filmstrip that already holds the images is used as it is (loading it again opens the folder dialog for nothing)
+            // a filmstrip that already holds the images is used as it is (loading it again opens the folder dialog for nothing);
+            // its frames are taken by position, as labels repeat (two files numbered 0008)
             List<string> filmFiles = null, filmFrames = null;
             if (images.Count > 0)
             {
                 try
                 {
-                    var labels = VisionSuiteImport.FrameNames(main);
-                    var map = FramesOfFiles(labels, images);
-                    if (map != null) { filmFrames = labels.Where(map.ContainsKey).ToList(); filmFiles = filmFrames.Select(l => map[l]).ToList(); }
+                    var positions = VisionSuiteImport.PositionsOfFiles(VisionSuiteImport.FrameNames(main), images);
+                    if (positions != null)
+                    {
+                        // in filmstrip order, so the run moves through it one way
+                        var order = Enumerable.Range(0, images.Count).OrderBy(i => int.Parse(positions[i].Substring(1))).ToList();
+                        filmFrames = order.Select(i => positions[i]).ToList();
+                        filmFiles = order.Select(i => images[i]).ToList();
+                    }
                 }
                 catch (Exception ex) { Log.Write("Could not match the filmstrip to the images: " + ex.Message); }
             }
@@ -515,24 +521,6 @@ namespace IsvsMcp
             }
             catch (Exception ex) { Log.Write("Could not look for the job's CSV log: " + ex.Message); }
             return null;
-        }
-
-        /// <summary>
-        /// Matches image files to filmstrip frames by the frame's number in the file name (frame "0096" =
-        /// Image_0096_20260908185858.bmp). Returns frame label -> file when every file has exactly one frame, else null.
-        /// </summary>
-        internal static Dictionary<string, string> FramesOfFiles(List<string> labels, List<string> files)
-        {
-            if (labels == null || labels.Count == 0 || files.Count == 0) return null;
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var f in files)
-            {
-                var stem = Path.GetFileNameWithoutExtension(f);
-                var hits = labels.Where(l => l.Length > 0 && Regex.IsMatch(stem, "(?<![0-9])" + Regex.Escape(l) + "(?![0-9])")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (hits.Count != 1 || map.ContainsKey(hits[0])) return null;
-                map[hits[0]] = f;
-            }
-            return map;
         }
 
         private static Cell CellAt(Sheet sh, string reference)

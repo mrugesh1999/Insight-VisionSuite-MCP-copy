@@ -172,11 +172,29 @@ namespace IsvsMcp
             check(JobLayout.IsTextFormula("Concatenate(\"cap_\",{Output_Time})"), "Concatenate is text");
             check(!JobLayout.IsTextFormula("If({TabFound}>0,ErrFree({TabScoreRaw}),0)"), "If between numbers is a number");
             check(!JobLayout.IsTextFormula("{Code}=={Expected}+1"), "a comparison is a number");
-            var map = Toolbox.FramesOfFiles(new List<string> { "0036", "0041", "0096" },
-                                            new List<string> { @"C:\x\Image_0096_20260908185858.bmp", @"C:\x\Image_0041_20260908183000.bmp" });
-            check(map != null && map.Count == 2 && map["0096"].EndsWith("Image_0096_20260908185858.bmp") && map["0041"].EndsWith("Image_0041_20260908183000.bmp"),
-                  "filmstrip frames match image files by their number");
-            check(Toolbox.FramesOfFiles(new List<string> { "0036" }, new List<string> { @"C:\x\Image_0096_20260908185858.bmp" }) == null, "an image with no frame gives no match");
+            var at = VisionSuiteImport.PositionsOfFiles(new List<string> { "0036", "0041", "0096" },
+                                                        new List<string> { @"C:\x\Image_0096_20260908185858.bmp", @"C:\x\Image_0041_20260908183000.bmp" });
+            check(at != null && string.Join(",", at.ToArray()) == "#3,#2", "filmstrip frames match image files by their number, as positions");
+            check(VisionSuiteImport.PositionsOfFiles(new List<string> { "0036" }, new List<string> { @"C:\x\Image_0096_20260908185858.bmp" }) == null, "an image with no frame gives no match");
+            // two files numbered 0008 (and two 0010): both show "0008", so they are told apart by name order and position
+            var twice = new List<string> { @"C:\p\Image_0006_20260101120100.bmp", @"C:\p\Image_0008_20260101120200.bmp", @"C:\p\Image_0008_20260101130200.bmp",
+                                           @"C:\p\Image_0010_20260101120300.bmp", @"C:\p\Image_0010_20260101130300.bmp" };
+            var strip = new List<string> { "0006", "0008", "0008", "0010", "0010" };
+            at = VisionSuiteImport.PositionsOfFiles(strip, new List<string> { twice[2], twice[1], twice[4], twice[3], twice[0] });
+            check(at != null && string.Join(",", at.ToArray()) == "#3,#2,#5,#4,#1", "repeated frame labels: each file gets its own frame by position (" + (at == null ? "no match" : string.Join(",", at.ToArray())) + ")");
+            check(VisionSuiteImport.PositionsOfFiles(strip, new List<string> { twice[2] }) == null,
+                  "one of two files numbered 0008 against two '0008' frames cannot be told apart: no match (the set's own folder is loaded)");
+            at = VisionSuiteImport.PositionsOfFiles(new List<string> { "0004165809_x1251", "0004165809_x1251_m", "demo_01_good" },
+                                                    new List<string> { @"C:\q\demo_01_good.png", @"C:\q\0004165809_x1251_m.png" });
+            check(at != null && string.Join(",", at.ToArray()) == "#3,#2", "frames that show file names match by name");
+            // a load is good only when the filmstrip shows the folder's images, not because it holds some frames
+            var six = new List<string> { @"C:\s\Image_0002_1.bmp", @"C:\s\Image_0003_1.bmp", @"C:\s\Image_0004_1.bmp", @"C:\s\Image_0005_1.bmp", @"C:\s\Image_0006_1.bmp", @"C:\s\Image_0008_1.bmp" };
+            check(VisionSuiteImport.FramesShowingFiles(new List<string> { "0012", "0013", "0014", "0017" }, six) == 0, "the old frames of another project are not a load of the set");
+            check(VisionSuiteImport.FramesShowingFiles(new List<string> { "0002", "0003", "0004", "0005", "0006", "0008" }, six) == 6, "the set's six frames are the set");
+            check(VisionSuiteImport.FramesShowingFiles(new List<string> { "0008", "0008" }, six) == 1, "a label counts no more often than the files carry it");
+            check(!VisionSuiteImport.FrameIsFile("demo", @"C:\q\demo_01_good.png") && !VisionSuiteImport.FrameIsFile("8", @"C:\p\Image_0008_20260101120200.bmp") &&
+                  VisionSuiteImport.FrameIsFile("Image_0008_20260101120200.bmp", @"C:\p\Image_0008_20260101120200.bmp"),
+                  "a frame is a file's by its name or its whole counter only");
             // outputs: a discrete line and a log on the camera, no master switch asked for
             var layout = (JsonObject)Json.Parse(@"{""title"":""T"",""settings"":[{""name"":""MinScore"",""value"":50}],
                 ""steps"":[{""title"":""S"",""rows"":[{""name"":""Code"",""formula"":""1"",""decimals"":0}]}],

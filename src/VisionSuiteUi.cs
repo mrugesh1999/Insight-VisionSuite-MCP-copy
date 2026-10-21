@@ -1329,6 +1329,27 @@ namespace IsvsMcp
             return MatchButton(dialog.FindAll(TreeScope.Descendants, isButton).Cast<AutomationElement>(), captions);
         }
 
+        /// <summary>
+        /// A dialog's own push button by its control id ("1" = IDOK, the Open, Save or Select Folder button of a file
+        /// dialog; "2" = IDCANCEL), whatever UI Automation calls it: on some PCs the Open button of a file dialog shows as a
+        /// Pane named after the "Files of type:" label beside it, so a look for a button named "Open" finds nothing. Only
+        /// the dialog's direct children of class Button count: its items view numbers its files 1, 2 ... too, deeper down.
+        /// </summary>
+        public static AutomationElement ButtonById(AutomationElement dialog, string controlId)
+        {
+            foreach (AutomationElement c in dialog.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, controlId)))
+            {
+                try
+                {
+                    var cur = c.Current;
+                    if (cur.ControlType == ControlType.ListItem || cur.ControlType == ControlType.TreeItem) continue;
+                    if (string.Equals(cur.ClassName, "Button", StringComparison.OrdinalIgnoreCase)) return c;
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            return null;
+        }
+
         static AutomationElement MatchButton(IEnumerable<AutomationElement> buttons, string[] captions)
         {
             var list = buttons.ToList();
@@ -1443,12 +1464,32 @@ namespace IsvsMcp
             PostMessage(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
         }
 
+        /// <summary>Sends a dialog the command its OK button sends (WM_COMMAND IDOK), which is also what Enter in it does:
+        /// for a file dialog whose OK button UI Automation does not show.</summary>
+        public static void PostOk(IntPtr hwnd)
+        {
+            PostMessage(hwnd, 0x0111 /* WM_COMMAND */, new IntPtr(1) /* IDOK, BN_CLICKED */, IntPtr.Zero);
+        }
+
+        /// <summary>Enter on the keyboard, for the control that has the keyboard focus.</summary>
+        public static void PressEnter()
+        {
+            keybd_event(0x0D, 0, 0, UIntPtr.Zero);
+            keybd_event(0x0D, 0, 2, UIntPtr.Zero);   // key up
+        }
+
         /// <summary>Presses a dialog button by caption. Uses the UI Automation Invoke pattern when offered,
         /// otherwise sends the button's WM_COMMAND to its dialog (what a mouse click on it produces).</summary>
         public static bool PressButton(AutomationElement dialog, params string[] captions)
         {
             var b = FindButton(dialog, captions);
-            if (b == null) return false;
+            return b != null && Press(b);
+        }
+
+        /// <summary>Presses a button found already: the UI Automation Invoke pattern when offered, otherwise its WM_COMMAND
+        /// to its dialog (what a mouse click on it produces; a button shown as a Pane offers no Invoke).</summary>
+        public static bool Press(AutomationElement b)
+        {
             object p;
             if (b.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { ((InvokePattern)p).Invoke(); return true; }
             var h = new IntPtr(b.Current.NativeWindowHandle);

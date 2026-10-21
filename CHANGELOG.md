@@ -59,6 +59,35 @@
   4,900 cells (each cell looked through the sheet and sorted it again), longer than Claude Desktop waits for a call, so
   the connector was restarted before it could hand back the task id. It now takes about a second; the build also no
   longer reads Vision Suite before its task starts, and the check of the saved file compares cells by address.
+- **File dialogs find their Open button by its id.** On some PCs Windows' Open dialog shows its Open button to UI
+  Automation as a Pane named after the "Files of type:" label beside it, so Open Image (also a build's `image=`) and
+  Open Job (`workspace_setup` ready) stopped at "Open button not found" and left the dialog on screen. The Open (Select
+  Folder) button is now found among the dialog's own controls by its caption or else as the dialog's OK button (control
+  id 1), whatever it is called; when neither comes within 15 s of the File name box, Enter in the File name box confirms
+  the dialog. A dialog is never left open when a step stops: it is cancelled (Cancel by caption or id 2, else the
+  window's close) and the message says so, also when it does not take the file in time.
+- **File dialogs in OneDrive folders are waited for.** Opened in a OneDrive folder, the Open dialog shows a progress
+  bar while the folder loads and builds its lower part (File name box, Open, Cancel) only after that. Open Job, Open
+  Image and the Record/Playback folder dialog now wait up to a minute for the File name box, looking at the dialog's own
+  controls (its whole tree once, after 10 s: that walk crawls in a OneDrive folder), then for its Open button. The
+  connector takes the new Windows file dialog (#32770) rather than whatever window UI Automation lists first (once
+  something without a window handle was taken for the Open Image dialog, "File name box not found" followed and the
+  real dialog stayed open), and a file dialog is told from a message by its own controls, never by a walk of its tree.
+  The folder dialog's path box is no longer looked for by walking the whole dialog.
+- **A filmstrip load is checked by name.** `image_sets action='filmstrip'` said "Loaded 6 image(s)" when the folder
+  dialog had not taken the folder and the filmstrip still held 4 frames of another project: it counted frames. A load
+  now succeeds only when the filmstrip's frames are the folder's images by name (a frame shows its file's name, or the
+  counter of a file named the way Vision Suite records, Image_0008_... = "0008"); one that still shows other frames
+  stops with "Vision Suite did not load ...", and a folder dialog that is still open is cancelled. When Vision Suite
+  takes only some of the images, the result says how many of how many. `edge_ai_train` can no longer collect a class
+  from the frames of the class before it.
+- **A filmstrip that holds the set is used as it is.** `vision_suite_run_images images='train'` reopened the folder
+  dialog although the filmstrip held the 17 training images, because two files numbered 0008 both show "0008" (and two
+  show "0010"): the match by label gave up. Frames are now matched to files by name and position: files that share a label
+  take the frames with that label in name order (the order Vision Suite loads a folder in), only when there are as many
+  such frames as such files, and the run steps through them by position (#7), so both 0008 images run. The same match
+  places the images after a load (it knew file names only, so a set of Image_NNNN files was opened one by one
+  instead), and `image_sets action='filmstrip'` leaves a filmstrip that already holds exactly the images as it is.
 
 ## 1.2.7 – 2026-10-16
 

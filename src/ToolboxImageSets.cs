@@ -214,12 +214,23 @@ namespace IsvsMcp
                         var job = VisionSuiteImport.CurrentJobTitle(VisionSuiteUi.MainWindow()) ?? "job";
                         return Tasks.Run("vision_suite_filmstrip", say =>
                         {
+                            const string next = "The user can press Play (or Loop) in Record/Playback; vision_suite_run_images frames=[...] runs them one by one.";
+                            // a filmstrip that holds exactly these images already (matched by name and position: labels
+                            // repeat) is left as it is - loading it again only opens the folder dialog
+                            var main = VisionSuiteUi.MainWindow();
+                            List<string> held;
+                            try { held = VisionSuiteImport.FrameNames(main); }
+                            catch (Exception) { held = new List<string>(); }   // no filmstrip shown: the load below says so
+                            if (held.Count == files.Count && VisionSuiteImport.PositionsOfFiles(held, files) != null)
+                                return new ToolResult().Text("The Record/Playback filmstrip already holds the " + files.Count + " image(s) (" + which + "): left as it is. " + next);
                             // a list gets a folder of its own (named by its files): Vision Suite keeps a loaded folder's frames,
                             // so refilling the same folder with other files left it playing files that were gone
                             var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(list != null ? "selection-" + JobFolders.ShortHash(string.Join("|", files.ToArray())) : Path.GetFileName(which)), files);
-                            var frames = VisionSuiteImport.LoadFilmstripFolder(VisionSuiteUi.MainWindow(), folder, say);
-                            return new ToolResult().Text("Loaded " + files.Count + " image(s) (" + which + ") into the Record/Playback filmstrip: " + frames.Count + " frame(s). " +
-                                                         "The user can press Play (or Loop) in Record/Playback; vision_suite_run_images frames=[...] runs them one by one.");
+                            // stops when the filmstrip does not show the folder's images afterwards
+                            var frames = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
+                            return new ToolResult().Text((frames.Count < files.Count
+                                                             ? "Loaded only " + frames.Count + " of the " + files.Count + " image(s) (" + which + ") into the Record/Playback filmstrip: Vision Suite did not take the rest. "
+                                                             : "Loaded the " + files.Count + " image(s) (" + which + ") into the Record/Playback filmstrip: " + frames.Count + " frame(s). ") + next);
                         });
                     }
                 default:

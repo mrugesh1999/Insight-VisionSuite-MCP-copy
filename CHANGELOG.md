@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.8 – 2026-10-21
 
 - **Closing Vision Suite is the user's stop.** A user who closes Vision Suite while the connector drives it (to end a
   long Edge AI training, say) got the task's next error instead ("The Vision Suite spreadsheet editor is not open"), and

@@ -79,7 +79,9 @@ the one place for the session's work; no other panel opens per step:
   whole session: scroll the box back through every step (a thin bar shows while the pointer is over it). A check draws
   itself when a step finishes; the running step shows what it is doing and for how long.
 - **Stop** sits in the top corner while Claude works. It ends the Vision Suite step at once (the row says *Stopped*
-  straight away), and Claude's next step is refused, so Claude stops and reports instead of going on.
+  straight away), and Claude's next step is refused, so Claude stops and reports instead of going on. Closing Vision
+  Suite while Claude drives it counts as a stop too: the row says *Vision Suite was closed*, and Claude reports what was
+  saved instead of trying again.
 - **The setup** (camera, project, job, images) is a chip in the top corner: hover or tap it for the details. Once
   Claude has written the report, a button beside it opens the report PDF.
 
@@ -118,7 +120,8 @@ easy-to-read layout:
 **3. Claude builds it in Vision Suite**, starting from a blank job, in a new folder of its own inside the project
 (`<Name>-Claude-<MMdd-HHmm>`). It keeps a backup of the open job only if it has unsaved changes, pastes the design,
 trains the pattern on a training image, saves it once and checks the saved job. Vision Suite signs the job. The demo (1,239 cells) takes
-about 20 seconds.
+about 20 seconds. Large designs are pasted in row bands, Edge AI tools one by one after the rest (Vision Suite needs a
+moment to create each), and any cell missing from the saved job is pasted again before the build counts as done.
 
 ![The demo job in Vision Suite](docs/images/vision-suite-demo.png)
 
@@ -126,8 +129,11 @@ about 20 seconds.
 at a time, the way you would by hand: the class's images go into the Record/Playback filmstrip, *Collect samples* is
 ticked on the first frame and *Next* collects the rest, then the classifier's *Images* tab labels the new images (one
 image selected, Ctrl+A, the class, *Apply Label*, OK). Missing classes are added first. The job is saved once at the
-end, and Claude reports the images per class, read back from the saved job, and the Model Health. Leave the PC alone
-while it runs: Ctrl+A only goes to the classifier's window, and nothing is typed when another window has the focus.
+end, and Claude reports the images per class, read back from the saved job, and the Model Health. A class larger than
+the filmstrip holds is collected in batches. When the job needs the same classifier in several cells (one per part or
+slot), Claude trains one and copies it to the others with Vision Suite's own Copy and Paste: the samples, labels and
+model go along, so nothing is labelled twice. Leave the PC alone while it runs: Ctrl+A only goes to the classifier's
+window, and nothing is typed when another window has the focus.
 
 **4. Claude runs it** on the training images while improving it, then once on the held-back test images (optionally
 from Vision Suite's Record/Playback filmstrip), and reports PASS/FAIL per set and the total inspection time. The
@@ -220,7 +226,9 @@ including the signed job, so it's easy to e-mail.
 - *Which lens and working distance for a 70 mm field of view on the IS3905M?*
 - *What is the pinout of the 3900 breakout cable?* / *How do I set up EtherNet/IP with a ControlLogix?*
 - *These scratches vary a lot. Would Edge AI be better here?*
+- *Compare the tools for each part of this job before you build anything.*
 - *Train the classifier from the labelled training images.* / *Get the job ready for delivery.*
+- *Image 16 picked the wrong part: mark it NG in the report.*
 - *Where are we in the plan?* / *Remember that we run 600 parts a minute.*
 
 ## The tools (for reference)

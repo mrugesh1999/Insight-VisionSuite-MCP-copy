@@ -230,6 +230,48 @@ select:disabled { background-color: var(--surface); color: var(--faint); cursor:
 /* the picture of the selected step front and centre, full width; Claude's steps full width underneath */
 .card { border: 1px solid var(--line); background: var(--raised); min-width: 0; }
 
+/* the researched approach waiting for the user: above the picture while the plan waits for it. Per sub-problem the
+   recommended tool first (yellow bar), the other candidates with their numbers underneath, then Agree / Tweak / Comment */
+.approach { padding: var(--s3) var(--s4) var(--s4); border-top: 3px solid var(--ink); }
+.approach-head { display: flex; flex-direction: column; gap: 2px; }
+.approach-head h2 { font-size: 18px; line-height: 1.15; }
+.approach-lead { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); max-width: 72ch; }
+.approach-list { list-style: none; margin: var(--s3) 0 0; padding: 0; }
+.ap-item { padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.ap-q { display: flex; align-items: baseline; gap: var(--s2); }
+.ap-n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; background: var(--black); color: var(--yellow);
+  font: 700 11px/1 var(--font-mono); transform: translateY(-1px); }
+.ap-problem { font-size: 13.5px; overflow-wrap: anywhere; }
+.ap-cands { list-style: none; margin: var(--s2) 0 0 28px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ap-cand { display: grid; grid-template-columns: minmax(130px, 200px) minmax(0, 1fr); gap: 2px var(--s3); align-items: baseline; padding: 6px var(--s2); }
+.ap-cand.chosen { background: var(--surface); box-shadow: inset 3px 0 0 var(--yellow); }
+.ap-tool { display: block; font: 700 12px/1.35 var(--font-mono); overflow-wrap: anywhere; }
+.ap-fam { display: block; margin-top: 1px; font: 700 9.5px/1.4 var(--font-body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ap-cand.chosen .ap-fam { color: var(--ink); }
+.ap-ev { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.ap-cand:not(.chosen) .ap-ev { color: var(--muted); }
+.ap-why { margin: var(--s2) 0 0 28px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.ap-why b { font-weight: 700; }
+.approach-said { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border-left: 3px solid var(--ink); background: var(--hover); font-size: 12.5px; overflow-wrap: anywhere; }
+.approach-said b { font-weight: 700; }
+.approach-form { display: flex; flex-direction: column; gap: 6px; margin: var(--s3) 0 0; }
+.approach-form textarea { display: block; width: 100%; min-height: 76px; padding: var(--s2) var(--s3); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--raised); color: var(--ink); font: 13px/1.45 var(--font-body); resize: vertical; }
+.approach-form textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--focus); }
+.approach-form-bar { display: flex; justify-content: flex-end; gap: var(--s2); }
+.approach-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.approach-bar .btn, .approach-form-bar .btn { min-height: 32px; padding: 0 var(--s4); }
+.approach-bar .btn.primary { min-width: 120px; }
+.approach-bar .btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.approach-status { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+.approach-status.error { color: var(--fail); }
+@media (max-width: 520px) {
+  .ap-cand { grid-template-columns: minmax(0, 1fr); }
+  .ap-cands, .ap-why { margin-left: 0; }
+  .approach-bar .btn { flex: 1; padding: 0 var(--s2); }
+  .approach-status { flex-basis: 100%; text-align: left; }
+}
+
 /* the stream */
 .stream { padding: var(--s3) var(--s4) var(--s2); border-top: 3px solid var(--ink); }
 .stream-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
@@ -470,6 +512,27 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
       <div class="dash-head">
         <div><span class="eyebrow" id="dashEyebrow">Workspace ready</span><p class="plan-line" id="planLine" hidden></p><h1 id="h-dash">Ready to build</h1><div class="rule"></div></div>
       </div>
+      <!-- the approach Claude researched, while the plan waits for the user: Agree, Tweak or Comment goes back to Claude -->
+      <section class="card approach" id="approach" aria-labelledby="approachTitle" hidden>
+        <div class="approach-head">
+          <span class="eyebrow">Your answer · nothing is built before</span>
+          <h2 id="approachTitle">Agree the approach</h2>
+          <p class="approach-lead" id="approachLead"></p>
+        </div>
+        <ol class="approach-list" id="approachList" aria-label="Sub-problems and the tools compared"></ol>
+        <p class="approach-said" id="approachSaid" hidden></p>
+        <form class="approach-form" id="approachForm" hidden>
+          <label class="eyebrow" for="approachText" id="approachLabel">What should Claude change?</label>
+          <textarea id="approachText" rows="3" maxlength="600"></textarea>
+          <div class="approach-form-bar"><button class="btn ghost" id="approachCancel" type="button">Cancel</button><button class="btn primary" id="approachSend" type="submit">Send</button></div>
+        </form>
+        <div class="approach-bar" id="approachBar">
+          <button class="btn primary" id="approachAgree" type="button" title="Claude designs and builds with this approach">Agree</button>
+          <button class="btn" id="approachTweak" type="button" title="Tell Claude what to change; it revises the approach and shows it here again">Tweak</button>
+          <button class="btn ghost" id="approachComment" type="button" title="Ask or remark; the approach still waits for your Agree">Comment</button>
+          <span class="approach-status" id="approachStatus" role="status" aria-live="polite"></span>
+        </div>
+      </section>
       <!-- front and centre: the picture of the step selected below (the newest one while Claude works), with Claude's note -->
       <figure class="card shot" id="shot" aria-labelledby="shotTitle">
         <figcaption class="shot-head">
@@ -827,7 +890,7 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
     $("h-dash").textContent = name || (PANE ? "Claude's work" : "Ready to build");
     $("dashEyebrow").textContent = stopped() ? "Stopped by you" : working() ? "Claude is working" : se.deliverables ? "Package ready" :
       PANE ? "Live dashboard" : started() ? "Workspace" : "Workspace ready";
-    renderPlan(); renderStream(); renderDeliver(); renderFacts(); renderShot();
+    renderPlan(); renderApproach(); renderStream(); renderDeliver(); renderFacts(); renderShot();
   }
 
   // the application plan by name: "Plan · Orientation" (where it stands is in the feed, as the next step on top)
@@ -848,6 +911,112 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
       x.textContent = s[1]; el.appendChild(x);
     });
   }
+
+  // ---- the researched approach: the user agrees it, asks for a change or comments; the answer goes back to Claude ----
+  // (the connector records it in the plan and hands it to Claude with its next step; the chat panel also says it in the chat)
+  var ap = { mode: null, busy: false, agreed: null, sig: "" };
+  function approachNow() {
+    var p = (S.session || {}).plan, a = p && p.approach;
+    if (!a || !a.ready || a.asked === false) return null;
+    // after Agree the card goes at once; the connector's next answer has the plan moved on
+    return ap.agreed === a.rev ? null : a;
+  }
+  function apStatus(text, isError) { var s = $("approachStatus"); s.textContent = text || ""; s.className = "approach-status" + (isError ? " error" : ""); }
+  function apList(a) {
+    var ol = $("approachList"); ol.innerHTML = "";
+    (a.problems || []).forEach(function (pr, i) {
+      var li = document.createElement("li"); li.className = "ap-item";
+      var q = document.createElement("div"); q.className = "ap-q";
+      var n = document.createElement("span"); n.className = "ap-n"; n.setAttribute("aria-hidden", "true"); n.textContent = i + 1; q.appendChild(n);
+      var t = document.createElement("strong"); t.className = "ap-problem"; t.textContent = pr.problem || ""; q.appendChild(t);
+      li.appendChild(q);
+      var ul = document.createElement("ul"); ul.className = "ap-cands";
+      (pr.candidates || []).forEach(function (c) {
+        var row = document.createElement("li"); row.className = "ap-cand" + (c.chosen ? " chosen" : "");
+        var head = document.createElement("div");
+        var tool = document.createElement("span"); tool.className = "ap-tool"; tool.textContent = c.tool || ""; head.appendChild(tool);
+        var fam = document.createElement("span"); fam.className = "ap-fam"; fam.textContent = [c.family, c.chosen ? "recommended" : ""].filter(Boolean).join(" · "); head.appendChild(fam);
+        var ev = document.createElement("span"); ev.className = "ap-ev"; ev.textContent = c.evidence || "";
+        row.appendChild(head); row.appendChild(ev); ul.appendChild(row);
+      });
+      li.appendChild(ul);
+      if (pr.why) {
+        var w = document.createElement("p"); w.className = "ap-why";
+        var b = document.createElement("b"); b.textContent = "Why " + (pr.choice || "this") + ": "; w.appendChild(b);
+        w.appendChild(document.createTextNode(pr.why)); li.appendChild(w);
+      }
+      ol.appendChild(li);
+    });
+  }
+  function renderApproach() {
+    var a = approachNow(), card = $("approach");
+    card.hidden = !a;
+    if (!a) { ap.mode = null; return; }
+    var sig = JSON.stringify([a.rev, a.problems]);
+    if (sig !== ap.sig) { ap.sig = sig; apList(a); apStatus("", false); }
+    var probs = a.problems || [], fams = {};
+    probs.forEach(function (pr) { (pr.candidates || []).forEach(function (c) { String(c.family || "").split(" + ").forEach(function (f) { if (f) fams[f] = 1; }); }); });
+    setText($("approachLead"), "Claude compared " + Object.keys(fams).length + " tool families on your images for " + probs.length + " sub-problem" + (probs.length === 1 ? "" : "s") +
+      " and recommends the marked tool" + (probs.length === 1 ? "" : " for each") + ". Agree it, ask for a change, or comment.");
+    // the user's last answer to this revision (a change asked for, or a comment)
+    var fb = (a.feedback || [])[(a.feedback || []).length - 1], said = $("approachSaid");
+    said.hidden = !fb;
+    if (fb) {
+      said.innerHTML = "";
+      var b = document.createElement("b"); b.textContent = (fb.kind === "tweak" ? "You asked for a change" : "Your comment") + (fb.at ? " at " + localTime(fb.at) : "") + ": "; said.appendChild(b);
+      said.appendChild(document.createTextNode("“" + fb.text + "” " + (fb.kind === "tweak" ? "Claude revises the approach and shows it here again." : "Claude answers in the chat.")));
+    }
+    var form = $("approachForm");
+    form.hidden = !ap.mode;
+    if (ap.mode) setText($("approachLabel"), ap.mode === "tweak" ? "What should Claude change?" : "Your comment or question for Claude");
+    $("approachText").placeholder = ap.mode === "tweak" ? "For example: try calipers on the rim before PatMax" : "For example: why not blobs for the ring?";
+    ["approachAgree", "approachTweak", "approachComment", "approachSend"].forEach(function (id) { $(id).disabled = ap.busy; });
+    // one yellow button at a time: Send while the user writes, Agree otherwise
+    $("approachAgree").classList.toggle("primary", !ap.mode);
+    $("approachTweak").setAttribute("aria-pressed", ap.mode === "tweak" ? "true" : "false");
+    $("approachComment").setAttribute("aria-pressed", ap.mode === "comment" ? "true" : "false");
+  }
+  function chatText(kind, text) {
+    return kind === "agree" ? "I agree the approach (in the dashboard)." + (text ? " " + text : "") :
+      kind === "tweak" ? "Please change the approach: " + text : "About the approach: " + text;
+  }
+  function answerApproach(kind, text) {
+    var a = approachNow();
+    if (!a || ap.busy) return;
+    if (!hostOk) { apStatus("This is a preview. In the Claude desktop app your answer goes to Claude.", false); return; }
+    ap.busy = true; apStatus(kind === "agree" ? "Sending your agreement…" : "Sending…", false); renderApproach();
+    request("tools/call", { name: "approach_feedback", arguments: { answer: kind, text: text || "", rev: a.rev } }, 15000).then(function (r) {
+      ap.busy = false;
+      if (r && r.isError) { apStatus(errorText(r), true); renderApproach(); return; }
+      ap.mode = null; $("approachText").value = "";
+      // the chat panel also says it in the chat, so Claude goes on at once; the side pane cannot reach the chat
+      if (!PANE) request("ui/message", { role: "user", content: [{ type: "text", text: chatText(kind, text) }] }).then(function () {}, function () {});
+      if (kind === "agree") {
+        ap.agreed = a.rev;
+        status("You agreed the approach. " + (PANE ? "Claude sees it with its next step; if it is waiting, tell it in the chat to go on." : "Claude goes on with the design."), false);
+      } else apStatus("Sent to Claude.", false);
+      renderDash(); renderActions(); poll(true, 0);
+    }, function (e) { ap.busy = false; apStatus("Could not reach the connector: " + e.message, true); renderApproach(); });
+  }
+  function openAnswer(mode) {
+    ap.mode = ap.mode === mode ? null : mode; apStatus("", false); renderApproach();
+    if (ap.mode) $("approachText").focus();
+    sizeChanged();
+  }
+  $("approachAgree").addEventListener("click", function () { ap.mode = null; answerApproach("agree", ""); });
+  $("approachTweak").addEventListener("click", function () { openAnswer("tweak"); });
+  $("approachComment").addEventListener("click", function () { openAnswer("comment"); });
+  $("approachCancel").addEventListener("click", function () { ap.mode = null; $("approachText").value = ""; renderApproach(); sizeChanged(); });
+  $("approachForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var t = $("approachText").value.trim();
+    if (!t) { apStatus(ap.mode === "tweak" ? "Say what should change first." : "Write the comment first.", true); $("approachText").focus(); return; }
+    answerApproach(ap.mode, t);
+  });
+  $("approachText").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("approachForm").requestSubmit ? $("approachForm").requestSubmit() : $("approachSend").click(); }
+    else if (e.key === "Escape") { e.preventDefault(); $("approachCancel").click(); }
+  });
 
   // one 16 px square per row: an outline while it runs, filled green with a white check when done, filled red with a white
   // cross when it failed, a red outline with a stop square when the user stopped it (glyphs centred with room to the edge)
@@ -1398,6 +1567,17 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
   var DEMO_DELIVER = { name: "Ring-Check", job: DEMO_DIR + "\\Ring-Check.jobx", folder: DEMO_DIR + "\\Claude-Docs\\Ring-Check", jobFolder: DEMO_DIR,
     pdf: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check.pdf", html: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check.html",
     zip: DEMO_DIR + "\\Claude-Docs\\Ring-Check\\Ring-Check-package.zip", zipKb: 3480, at: "Oct 15, 10:37" };
+  // #approach: the plan waits for the user to agree the approach Claude researched (synthetic numbers)
+  var DEMO_APPROACH = { rev: 2, at: "10:31", node: "strategy", title: "Research and agree the approach", ready: true, asked: true, feedback: [],
+    check: "approach: 2 sub-problem(s), candidates from 6 families", problems: [
+      { problem: "Find each ring and its centre", choice: "FindCircle", why: "the rim is sharp and round on 4 of 4 images (radius 120 ± 0.6 px) and needs no trained pattern.",
+        candidates: [{ tool: "FindCircle", family: "edge", chosen: true, evidence: "Rim contrast 96 grey levels, radius 120 ± 0.6 px on 4/4 images (analyze_image radial)" },
+                     { tool: "FindPatMaxRedLine", family: "PatMax", evidence: "Finds 4/4 (score 0.93-0.97), but the gap changes the pattern: 0.71 on demo_03" },
+                     { tool: "DetectBlobs", family: "blob", evidence: "One bright blob per ring, but glare merges with the rim on demo_02 (fill 0.41)" }] },
+      { problem: "Decide that the coating is complete", choice: "Filter + DetectBlobs", why: "a median filter removes the speckle; a dark blob above 400 px in the band is a gap: 2,380 px on the gap images, none on the good ones.",
+        candidates: [{ tool: "Filter + DetectBlobs", family: "filter + blob", chosen: true, evidence: "Gap blob 2,380 px on demo_03 and demo_04, none above 40 px on the good rings (analyze_image blobs)" },
+                     { tool: "ExtractHistogram", family: "histogram", evidence: "8 sectors: worst good 182, best gap 74, but a gap shorter than a sector would hide" },
+                     { tool: "EdgeAIAnomalyDetect", family: "Edge AI", evidence: "Needs the licence key and 20 or more good images; there are 4" }] }] };
   // the preview's stand-in for a step's picture: a ring on a dark part, as the camera sees it
   var DEMO_SHOT = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><rect width="640" height="512" fill="#1b1b1b"/>' +
     '<circle cx="320" cy="256" r="170" fill="#3a3a3a"/><circle cx="320" cy="256" r="120" fill="none" stroke="#d8d8d8" stroke-width="26"/><circle cx="320" cy="256" r="62" fill="#111"/>' +
@@ -1445,6 +1625,15 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
     if (/closed/.test(location.hash)) {
       se.items.forEach(function (i) { if (i.state === "running") { i.state = "stopped"; i.seconds = 6; i.note = "Vision Suite was closed at 10:35:18"; delete i.step; } });
       se.busy = false; se.activity = null; se.stop = { at: "10:35:18", label: "Running the job on images", released: true, closed: true };
+    }
+    // #approach: Claude researched the approach and waits for the user's Agree, Tweak or Comment
+    if (/approach/.test(location.hash)) {
+      se.items = se.items.slice(0, 3).concat([
+        { id: 4, at: "10:30:58", stage: "Research and agree the approach", label: "Measuring radial", detail: "demo_01_ok.png", state: "done", seconds: 0.3 },
+        { id: 5, at: "10:31:09", stage: "Research and agree the approach", label: "Measuring blobs", detail: "demo_03_gap.png", state: "done", seconds: 0.4 },
+        { id: 6, at: "10:31:40", stage: "Research and agree the approach", label: "Step done", detail: "strategy", note: "Approach ready for you: 2 sub-problem(s), agree it above", state: "done", seconds: 0.1 }]);
+      se.busy = false; se.activity = null;
+      se.plan = { type: "presence", title: "Presence, absence and coverage", node: "strategy", node_title: "Research and agree the approach", approach: DEMO_APPROACH };
     }
     onResult(SAMPLE, false);
     S.page = page; render();

@@ -69,7 +69,13 @@ namespace IsvsMcp
             new[] { "loop_cap_line", "the Plan line at the loop cap still names the failing checks" },
             new[] { "long_task_keeps_its_job", "a long task's result goes to the job it started on, even when the user picks another job meanwhile" },
             new[] { "frames_cover_train", "a run of filmstrip frames (or files) that holds every training image counts as the training run; part of the set does not" },
-            new[] { "licence_lost_not_recorded", "a run the emulator's lost tool licence stopped is never recorded, so the next test run is the first, not a re-run" }
+            new[] { "licence_lost_not_recorded", "a run the emulator's lost tool licence stopped is never recorded, so the next test run is the first, not a re-run" },
+            // the researched approach (1.2.8)
+            new[] { "approach_research_checked", "the approach compares catalog tools from several families with numbers; a thin one is named and waits" },
+            new[] { "approach_build_waits", "no build before the user agreed the approach; a dry run is fine, and the build goes ahead once it is agreed" },
+            new[] { "approach_dashboard_answer", "Agree, Tweak and Comment from the dashboard reach Claude once, with its next call; the plan stays until Agree" },
+            new[] { "approach_decides_design", "the agreed tools replace the starter's tools of other families in the design check" },
+            new[] { "approach_legacy_plan", "a plan made before the approach step goes on as before, and upgrade adopts the step" }
         };
 
         const string TestDataPrefix = "IsvsMcp.plantests.";

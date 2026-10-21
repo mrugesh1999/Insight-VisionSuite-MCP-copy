@@ -175,8 +175,13 @@ The plan has eleven steps, from studying the images to the report. The connector
 not from what Claude says: the dry run, the build, and the training images decided as you labelled them, in time.
 Every result ends with a short **Plan:** line, so you always see where the job stands and what comes next. If the
 training images still fail after 5 rounds of changes, Claude stops and asks you. The test images run once at the end;
-if they fail, Claude brings it to you rather than tuning on them. Claude checks with you on the strategy and the
+if they fail, Claude brings it to you rather than tuning on them. Claude checks with you on the approach and the
 final test result.
+
+**You agree the approach before anything is built.** For each part of the job (find the part, decide, measure) Claude
+compares the Cognex tool families on your images (edge tools and calipers, blobs, image filters, geometry, PatMax,
+histograms, Edge AI) and recommends one with its numbers. The dashboard shows it above the pictures with **Agree**,
+**Tweak** and **Comment**; your answer goes straight to Claude, and nothing is built until you agree.
 
 **Project memory** keeps what you said, in your own words: the line rate, the time budget, which checks need your
 approval. It also keeps the values Claude chose and why, the thresholds that passed, open questions and things to

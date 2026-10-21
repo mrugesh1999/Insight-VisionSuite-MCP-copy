@@ -6,6 +6,7 @@
 {"tool": "analyze_image", "args": {"path": "g01.png", "mode": "stats"}}
 {"tool": "analyze_image", "args": {"path": "x04.png", "mode": "stats"}}
 {"tool": "analyze_image", "args": {"path": "g02.png", "mode": "stats"}}
+{"call": "job_plan", "args": {"action": "complete", "approach": [{"problem": "Find the part", "candidates": [{"tool": "FindPatMaxRedLine", "evidence": "found on 5/5 training images, score 0.91-0.97 (analyze_image rings)"}, {"tool": "DetectBlobs", "evidence": "one bright blob per part, but glare merges with it on 2/5"}], "choice": "FindPatMaxRedLine", "why": "steady on 5/5 with scores of 0.91 or more"}, {"problem": "Decide the feature is there", "candidates": [{"tool": "ExtractHistogram", "evidence": "window mean 182-201 with it, 61-74 without (analyze_image stats)"}, {"tool": "Filter + DetectBlobs", "evidence": "a dark blob of 2,400 px without it, none with it"}], "choice": "ExtractHistogram", "why": "a gap of 108 grey levels between the classes, one cell to tune"}]}, "expect": {"node": "strategy", "contains": ["Recorded the approach (rev 1)", "✓ approach:"]}}
 {"call": "job_plan", "args": {"action": "approve", "user_words": "yes, a brightness check in the seal window"}, "expect": {"node": "design"}}
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "s1"}, "expect": {"node": "design"}}
 {"tool": "preview_sheet", "args": {}, "evidence": {"design": "s1"}, "expect": {"node": "build"}}

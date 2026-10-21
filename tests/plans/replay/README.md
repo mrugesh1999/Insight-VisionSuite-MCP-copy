@@ -17,7 +17,9 @@ One JSON object per line:
 | `{"tool": "vision_suite_run_images", "args": {...}, "evidence": {...}, "text": "..."}` | Feeds a made-up tool result to the plan, as the tool would after a real run. `"facts": "starter"` takes the dry-run facts of the plan's starter design, compiled as a dry run would. `"hold_plan": true` changes plan.json and holds it without read sharing during the update. |
 | `{"long_task": "import_to_vision_suite", "args", "evidence", "text", "work_ms", "wait_ms", "switch_job_folder"}` | The same result delivered as a long Vision Suite task: the call hands back a task id, then `wait_for_task` returns the result. `switch_job_folder` picks another job while the task runs. |
 | `{"external_write": "name.png"}` | Another chat writes the plan file. |
-| `"expect": {"node", "state", "loop", "line", "contains", "lacks", "flag", "plan", "ledger_has", "ledger_lacks", "ledger_added", "plan_lines", "exists", "file_has", "memory_has", "memory_lacks", "bad_files", "no_plan", ...}` | Checks the plan and the text afterwards. |
+| `{"build_gate": "Job"}` | Asks what `import_to_vision_suite` asks before a real build of that job (nothing is built): the refusal, or `(build allowed)`. |
+| `{"legacy_plan": true}` | Turns the plan into one frozen with spine 1.0.0, before the approach step. |
+| `"expect": {"node", "state", "loop", "line", "contains", "lacks", "flag", "plan", "ledger_has", "ledger_lacks", "ledger_added", "plan_lines", "exists", "file_has", "memory_has", "memory_lacks", "bad_files", "no_plan", "summary_has", "summary_lacks", ...}` | Checks the plan and the text afterwards. |
 | `"expect": {..., "case": "test_failure_to_accept"}` | Names the scenario the expectation proves (a tag or a list of tags). `--selftest plans` needs every scenario of the design (section 11.5) and of the review fixes tagged and met. |
 
 `{temp}` and `{today}` are filled in when the script runs. Every Plan line is also checked against its limits (400
@@ -25,6 +27,7 @@ characters, 4 lines) and every job_plan brief against 2,200 characters. The scri
 
 | Script | Covers |
 |---|---|
+| `approach.jsonl` | The researched approach: a malformed and a thin one, a complete one, the build waiting for the user's agreement, Comment and Tweak from the dashboard reaching Claude once, an approach changed meanwhile, Agree, the agreed tools in the design check, and a plan made before the step (upgrade adopts it). |
 | `routing-examples.jsonl` | The router on the design's worked examples, a colour check on a mono camera, an L38, and block suggestions. |
 | `orientation-walk.jsonl` | Study and measure before the plan, the calibration run (not counted), a refine, a build without its dry run, a `none` image with a negative margin passing, a failed test going to the user, a test re-run flagged, a reviewed test image counted wrong (document_job `reviewed`), the report. |
 | `presence-loop-cap.jsonl` | `many_parts` with the counters block, a design missing a result, failed verify and #ERR runs, the loop cap, raising it, a restart as `fixed_station`, a reversed calibration, back, skip and an added block. |

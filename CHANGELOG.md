@@ -212,6 +212,29 @@
   moves the last sections onto "How the job works (continued)" pages, numbered on, until the footer covers nothing; a
   table's column list names its first 8 columns and how many more. The presentation checks render a synthetic job with
   12 steps and 10 tables and fail when anything on a printed page reaches the footer.
+- **Claude researches the approach, and you agree it before the build.** Claude kept reaching for PatMax and a
+  histogram probe for every sub-problem, where edge tools and calipers, blobs, an image filter or geometry fitted
+  better, and the plan went from the measurements straight to a layout. The plan's strategy step is now *Research and
+  agree the approach* (spine graph 1.1.0): per sub-problem Claude compares 2 or more tools from 2 or more families of
+  the function catalog (edge, blob, filter, geometry, PatMax, histogram, Edge AI), measured on the images, and records
+  it with `job_plan complete approach=[{problem, candidates: [{tool, evidence}], choice, why}]`. The starter design's
+  way is shown as one candidate to compare. A new `approach` check names what a thin approach lacks: a tool that is not
+  in the catalog, candidates from one family, no evidence, no numbers for the choice.
+- **Agree, Tweak or Comment in the dashboard.** While the plan waits for it, the live dashboard (side pane and chat
+  panel) shows the approach above the pictures: the recommended tool per sub-problem with its numbers and the other
+  candidates underneath. Agree records the approval in the plan ("Agreed in the dashboard") and moves it on to the
+  design; Tweak and Comment record the user's words and the plan stays. Claude's next tool call carries the answer once
+  (a `DASHBOARD -` line), the chat panel also says it in the chat, and the page names the revision it shows, so an
+  approach Claude changed meanwhile is never agreed unseen. The buttons call the new panel tool `approach_feedback`,
+  answered beside Claude's call like Stop.
+- **No build before the approach is agreed.** `import_to_vision_suite` refuses a build of the plan's job (a dry run
+  and an unsaved edit go ahead) until the user agreed the approach or it was skipped on their word, and says what to
+  do. An approval in the chat needs a complete approach, and one given before the approach was recorded is set aside.
+  The agreed tools then decide the design check: the starter's tools of families the approach does not use give way.
+- Plans made before keep working: a plan frozen with spine 1.0.0 has no approach check, no card and no build hold;
+  `job_plan start upgrade=true` adopts the step, and a restart keeps the recorded approach for the user to agree again.
+  The plan replays gained `approach.jsonl` (thin and complete approaches, the build hold, the three answers, the design
+  check, a plan made before); `--selftest dashboard` checks the page's answer call.
 
 ## 1.2.7 – 2026-10-16
 

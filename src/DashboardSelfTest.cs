@@ -76,6 +76,11 @@ namespace IsvsMcp
             Check(Http("POST", "/call", hostPort, "{\"name\":\"session_status\",\"arguments\":{}}", false).Key == 403, "a call without the dashboard header is refused (another site's page)");
             var claudeTool = Http("POST", "/call", hostPort, "{\"name\":\"import_to_vision_suite\",\"arguments\":{\"dry_run\":true}}", true);
             Check(claudeTool.Key == 200 && claudeTool.Value.Contains("Not a dashboard call"), "Claude's tools cannot be called from the page");
+            // the approach card's Agree / Tweak / Comment: a page call, answered on the panels' own thread (no plan here, so it says so)
+            var answer = Http("POST", "/call", hostPort, "{\"name\":\"" + Plans.FeedbackTool + "\",\"arguments\":{\"answer\":\"agree\"}}", true);
+            Check(answer.Key == 200 && !answer.Value.Contains("Not a dashboard call") && (answer.Value.Contains("no plan") || answer.Value.Contains("No project is chosen")), "the approach card's answer reaches the plan from the page: " + Short(answer.Value));
+            Check(McpServer.IsFast(Json.Obj("jsonrpc", "2.0", "method", "tools/call", "params", Json.Obj("name", Plans.FeedbackTool))),
+                  "and from the chat panel it is answered beside Claude's call, never behind it");
             var status = Http("POST", "/call", hostPort, "{\"name\":\"session_status\",\"arguments\":{}}", true);
             var sc = Structured(status.Value);
             Check(sc != null && sc["rev"] != null && sc.Str("dashboardUrl") == Dashboard.Url, "session_status answers through the page, with the dashboard address");

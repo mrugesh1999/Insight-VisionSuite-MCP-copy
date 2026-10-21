@@ -49,6 +49,7 @@ if(m.method==='tools/call'){
  else if(n==='open_path')result={content:[{type:'text',text:'Opened'}]};
  else if(n==='stop_task'){const s=window.state.session;s.rev++;const run=s.items.filter(i=>i.state==='running').pop();if(run){run.state='stopped';run.note='Stopped by you at 10:02:04'}s.busy=false;s.stop={at:'10:02:04',label:run?run.label:'You pressed Stop',released:true};result={content:[{type:'text',text:'Stopped.'}]}}
  else if(n==='wait_for_task')result={structuredContent:{job:'demo'}};
+ else if(n==='approach_feedback'){const s=window.state.session;s.rev++;if(a.answer==='agree'){s.plan.node='design';delete s.plan.approach}else s.plan.approach.feedback=[{kind:a.answer,text:a.text,at:'10:04'}];result={content:[{type:'text',text:'Sent.'}]}}
 }
 frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},'*');});
 <\/script></body></html>`;
@@ -64,8 +65,14 @@ const server = http.createServer((req, res) => {
     let body = ''; req.on('data', d => { body += d; });
     req.on('end', () => {
       const p = JSON.parse(body), s = pane.session; let r;
-      pane.calls.push({ name: p.name, mark: req.headers['x-isvs-dashboard'] });
+      pane.calls.push({ name: p.name, mark: req.headers['x-isvs-dashboard'], args: p.arguments });
       if (p.name === 'session_status') r = { structuredContent: s };
+      else if (p.name === 'approach_feedback') {
+        s.rev++;
+        if (p.arguments.answer === 'agree') { s.plan.node = 'design'; delete s.plan.approach; }
+        else s.plan.approach.feedback = [{ kind: p.arguments.answer, text: p.arguments.text, at: '10:04' }];
+        r = { content: [{ type: 'text', text: 'Sent.' }] };
+      }
       else if (p.name === 'stop_task') {
         s.rev++; const run = s.items.find(i => i.state === 'running');
         if (run) { run.state = 'stopped'; run.note = 'Stopped by you at 10:00:09'; }
@@ -194,6 +201,18 @@ const server = http.createServer((req, res) => {
     assert.equal(calls.filter(c => c.method === 'tools/call' && c.params.name === 'workspace_setup' && c.params.arguments.action === 'ready').length, 1);
     assert.equal(calls.filter(c => c.method === 'ui/message').length, 1);
     assert.ok(calls.some(c => c.method === 'ui/notifications/size-changed'), 'The panel reports its size');
+    // the researched approach: a card asks the user; Agree goes to the connector and, from the chat panel, into the chat
+    const approach = { rev: 1, at: '10:03', ready: true, asked: true, feedback: [], problems: [{ problem: 'Find the ring', choice: 'FindCircle', why: 'radius 120 ± 0.6 px on 8/8',
+      candidates: [{ tool: 'FindCircle', family: 'edge', chosen: true, evidence: 'contrast 96 on 8/8' }, { tool: 'FindPatMaxRedLine', family: 'PatMax', evidence: 'score 0.62 on a gap' }] }] };
+    assert.equal(await f.locator('#approach').isVisible(), false, 'No approach to agree, no card');
+    await page.evaluate(a => { const s = state.session; s.rev++; s.plan = Object.assign({}, s.plan, { node: 'strategy', approach: a }); }, approach);
+    await f.locator('#approach:visible').waitFor();
+    assert.match(await f.locator('#approachList').innerText(), /FindCircle[\s\S]*EDGE · RECOMMENDED[\s\S]*contrast 96/);
+    await f.locator('#approachAgree').click();
+    await f.locator('#approach').waitFor({ state: 'hidden' });
+    calls = await page.evaluate(() => calls);
+    assert.deepEqual(calls.filter(c => c.method === 'tools/call' && c.params.name === 'approach_feedback').map(c => c.params.arguments), [{ answer: 'agree', text: '', rev: 1 }]);
+    assert.ok(calls.some(c => c.method === 'ui/message' && /I agree the approach/.test(c.params.content[0].text)), 'The chat panel says the answer in the chat');
     // errors stay visible in the action bar; the dashboard leads back to the setup steps
     await f.locator('#setupBtn').click(); await f.locator('#p-choose:visible').waitFor();
     await page.evaluate(() => { failNext = true }); await f.locator('#model').selectOption('IS3812M');
@@ -223,12 +242,26 @@ const server = http.createServer((req, res) => {
     pane.session.rev++; pane.session.stop.released = true;
     await pp.locator('#stoppedSub').filter({ hasText: 'Vision Suite is free' }).waitFor({ timeout: 8000 });
     assert.ok(pane.calls.some(c => c.name === 'stop_task'), 'Stop goes to the connector');
+    // the approach card in the side pane: Tweak carries the user's words, Agree goes back to the connector (the pane cannot reach the chat)
+    pane.session.rev++; delete pane.session.stop;
+    pane.session.plan = { type: 'presence', title: 'Presence, absence and coverage', node: 'strategy', node_title: 'Research and agree the approach', approach: Object.assign({}, approach, { rev: 2 }) };
+    await pp.locator('#approach:visible').waitFor();
+    await pp.locator('#approachTweak').click();
+    await pp.locator('#approachText').fill('Try calipers on the rim');
+    await pp.locator('#approachSend').click();
+    await pp.locator('#approachSaid').filter({ hasText: 'Try calipers on the rim' }).waitFor();
+    fs.mkdirSync(artifacts, { recursive: true });
+    await pp.locator('#approach').screenshot({ path: path.join(artifacts, 'approach-card.png') });
+    await pp.locator('#approachAgree').click();
+    await pp.locator('#approach').waitFor({ state: 'hidden' });
+    await pp.locator('#status').filter({ hasText: 'tell it in the chat to go on' }).waitFor();
+    assert.deepEqual(pane.calls.filter(c => c.name === 'approach_feedback').map(c => [c.args.answer, c.args.text, c.args.rev]), [['tweak', 'Try calipers on the rim', 2], ['agree', '', 2]]);
     assert.ok(pane.calls.every(c => c.mark === '1'), 'Every pane call carries the dashboard header');
     await pp.close();
     // widths, dark mode and offline assets for every surface
     for (const width of [320, 390, 760, 1280]) {
       await page.setViewportSize({ width, height: 1000 });
-      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/quick-start.html#prepare', '/ui/quick-start.html#pane', '/artifacts/presentation/demo-report.html']) {
+      for (const file of ['/ui/quick-start.html#screenshot', '/ui/quick-start.html#choose', '/ui/quick-start.html#prepare', '/ui/quick-start.html#pane', '/ui/quick-start.html#pane-approach', '/artifacts/presentation/demo-report.html']) {
         await page.goto(origin + file);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflow at ' + width + ' ' + file);
         assert.ok(await page.evaluate(() => Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)), 'Missing image');
@@ -270,6 +303,6 @@ const server = http.createServer((req, res) => {
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, picture pane, setup popover, Stop, deliverables, plan headline and chat hand-off, errors, superseded panel, side pane over HTTP, 4 widths, dark mode, print (nothing under the report footer) and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, picture pane, setup popover, Stop, deliverables, plan headline, approach card (Agree / Tweak) and chat hand-off, errors, superseded panel, side pane over HTTP, 4 widths, dark mode, print (nothing under the report footer) and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

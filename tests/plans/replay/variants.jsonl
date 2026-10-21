@@ -6,6 +6,7 @@
 {"tool": "analyze_image", "args": {"path": "b07.png", "mode": "stats"}}
 {"tool": "analyze_image", "args": {"path": "n12.png", "mode": "stats"}}
 {"call": "job_plan", "args": {"action": "start", "type": "orientation", "variant": "two_views", "request": "caps face forward; each side looks different"}, "expect": {"node": "strategy", "file_has": {"Cap-Views-Claude-0101-0000/Claude-Designs/Cap-Views.design.json": ["\"Result_FwdScore\""]}}}
+{"call": "job_plan", "args": {"action": "complete", "approach": [{"problem": "Tell forward from backward", "candidates": [{"tool": "FindPatMaxRedLine", "evidence": "the forward model scores 0.88-0.95 on forward caps, 0.12-0.31 on backward (analyze_image rings)"}, {"tool": "ExtractHistogram", "evidence": "the window means differ by 9 grey levels only"}], "choice": "FindPatMaxRedLine", "why": "a score gap of 0.57 between the classes"}]}, "expect": {"node": "strategy", "contains": ["Recorded the approach (rev 1)", "✓ approach:"]}}
 {"call": "job_plan", "args": {"action": "approve", "user_words": "yes"}, "expect": {"node": "design"}}
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "v1"}}
 {"tool": "preview_sheet", "args": {}, "evidence": {"design": "v1"}}
@@ -19,6 +20,7 @@
 {"tool": "analyze_image", "args": {"path": "b07.png", "mode": "stats"}}
 {"tool": "analyze_image", "args": {"path": "n12.png", "mode": "stats"}}
 {"call": "job_plan", "args": {"action": "start", "type": "orientation", "variant": "edge_ai", "request": "caps face forward, many colours"}, "expect": {"node": "strategy", "contains": ["How: Hybrid: PatMax RedLine locates the part"]}}
+{"call": "job_plan", "args": {"action": "complete", "approach": [{"problem": "Find the cap", "candidates": [{"tool": "FindPatMaxRedLine", "evidence": "found on 6/6, score 0.90-0.96"}, {"tool": "FindCircle", "evidence": "rim radius 140 +/- 3 px, lost on 2 colours"}], "choice": "FindPatMaxRedLine", "why": "found on 6/6 whatever the colour"}, {"problem": "Tell the side", "candidates": [{"tool": "EdgeAIClassify", "evidence": "the 6 training images split cleanly by side in the hybrid region"}, {"tool": "ExtractHistogram", "evidence": "means overlap by 14 grey levels across colours"}], "choice": "EdgeAIClassify", "why": "the colours overlap by 14 grey levels; the classifier separates 6/6"}]}, "expect": {"node": "strategy", "contains": ["Recorded the approach (rev 1)", "✓ approach:"]}}
 {"call": "job_plan", "args": {"action": "approve", "user_words": "yes, the hybrid"}, "expect": {"node": "design"}}
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "design": "e1", "errors": 0, "warnings": 0, "facts": {"functions": {"TrainPatMaxRedLine": 1, "FindPatMaxRedLine": 1, "EdgeAIClassify": 1}, "results": ["Result_Pass", "Result_Code", "Result_Margin"], "settings": [], "timed": true, "untimed": [], "online_only": []}}, "expect": {"node": "design", "contains": ["functions, results and settings present"], "case": "variant_checks"}}
 {"tool": "preview_sheet", "args": {}, "evidence": {"design": "e1"}, "expect": {"node": "build"}}

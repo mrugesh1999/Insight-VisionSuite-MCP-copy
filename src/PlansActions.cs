@@ -18,6 +18,9 @@ namespace IsvsMcp
         static string NextText(PlanDoc p)
         {
             var starter = p.O.Str("starter_design");
+            // the step that researches the approach (a plan made with an older graph has none: its strategy text below)
+            var approach = ApproachNode(p);
+            if (approach != null && p.Node == approach) return ApproachNext(p, approach);
             switch (p.Node)
             {
                 case "study": return "contact_sheet and view_image the images, then job_plan complete note=<what decides PASS or FAIL>.";
@@ -62,7 +65,7 @@ namespace IsvsMcp
                 switch (g.Str("kind"))
                 {
                     case "dry_run": return pending ? edit + ", then import_to_vision_suite dry_run=true." : "fix the dry run's errors, then import_to_vision_suite dry_run=true again.";
-                    case "design_has": if (!pending) return "put back what the design lacks (see the check), then import_to_vision_suite dry_run=true again."; break;
+                    case "design_has": if (!pending) return "add what the design lacks (see the check), then import_to_vision_suite dry_run=true again."; break;
                     case "timed": if (!pending) return "mark every vision row \"timed\": true, then import_to_vision_suite dry_run=true again."; break;
                     case "evidence":
                         var d = CurrentDesign(p);
@@ -243,7 +246,8 @@ namespace IsvsMcp
             {
                 var now = new StringBuilder("Now - " + def.Str("title") + ":");
                 foreach (var d in Strs(def["do"])) now.Append("\n- ").Append(d);
-                if (def.Str("say") != null) now.Append("\n- Strategy to explain: ").Append(def.Str("say"));
+                // with an approach to research, the type's way is one candidate to compare, not the answer
+                if (def.Str("say") != null) now.Append(node == ApproachNode(p) ? "\n- The starter design's way (one candidate to compare): " : "\n- Strategy to explain: ").Append(def.Str("say"));
                 if (node == "build" && def.Obj("verify") != null) now.Append("\n- verify: ").Append(Json.Write(def["verify"]));
                 if (node == "build" && variant != null && variant.Str("build_note") != null) now.Append("\n- ").Append(variant.Str("build_note"));
                 if (node == "test_run") now.Append("\n- Accept rate ").Append(Pct(def.Num("accept_rate", 1.0))).Append("; a lower rate goes to the user, never into refine.");
@@ -260,6 +264,7 @@ namespace IsvsMcp
                     now.Append("\nChecks: ").Append(string.Join("; ", gates.Select(x => (x.Bool("ok") ? "✓ " : x.Bool("pending") ? "(waiting) " : "✗ ") + x.Str("why")).ToArray()));
                 must.Add(now.ToString());
             }
+            must.AddRange(ApproachBrief(p, node));
             var cal = p.O.Obj("calibration");
             if (cal != null && cal.Bool("pending") && node == "design")
             {
@@ -403,6 +408,9 @@ namespace IsvsMcp
                 var from = p.Node == "done" ? "document" : p.Node == "refine" ? "evaluate" : p.Node;
                 o["gates"] = Objs(p.State(from)["gates"]).Select(g => (object)Json.Obj("label", g.Str("kind"), "ok", g.Bool("ok"), "why", g.Str("why"))).ToList();
                 o["waiting"] = NextText(p);
+                // the researched approach while the plan waits at it: the dashboard asks the user to agree it
+                var card = ApproachCard(p);
+                if (card != null) o["approach"] = card;
                 _summaryKey = key;
                 _summary = o;
                 return (JsonObject)Clone(o);
@@ -622,6 +630,16 @@ namespace IsvsMcp
                     // what the held-back test set went through stays with the job
                     foreach (var key in new[] { "flags", "test_runs", "test_seen", "test_exposures" })
                         if (existing.O[key] != null) p.O[key] = Clone(existing.O[key]);
+                    // the researched approach stays too, for the user to agree again (or Claude to record anew)
+                    var ap = existing.O.Obj("approach");
+                    if (ap != null)
+                    {
+                        var na = (JsonObject)Clone(ap);
+                        int an;
+                        na["n"] = renumbered.TryGetValue(Json.AsInt(ap["n"], 0), out an) ? an : 0;
+                        p.O["approach"] = na;
+                        if (existing.O["approach_feedback"] != null) p.O["approach_feedback"] = Clone(existing.O["approach_feedback"]);
+                    }
                     var bl = existing.O.Obj("baseline");
                     if (bl != null)
                     {
@@ -813,12 +831,22 @@ namespace IsvsMcp
                 }
                 var gate = Objs(def["gates"]).FirstOrDefault(g => g.Str("kind") == "user");
                 if (gate == null) throw new ToolException("Step '" + node + "' needs no approval" + (def.Str("kind") == "judge" ? ": job_plan complete note=... finishes it." : ": it moves on when its checks pass."));
+                // the user agrees an approach they have seen: one that is recorded and complete
+                var ag = Objs(def["gates"]).FirstOrDefault(g => g.Str("kind") == "approach");
+                if (ag != null)
+                {
+                    var av = GApproach(ag, MakeCtx(p, node, null, project));
+                    if (!av.Ok)
+                        throw new ToolException("There is no complete approach for the user to agree yet (" + av.Why + "). Research it and record it first: job_plan complete approach=[...]; " +
+                                                "then show it to the user, who agrees it in the dashboard or in the chat.");
+                }
                 var e = Record(p, "approve", node, words);
                 var name = gate.Str("approval");
                 var approved = p.O.Obj("approved") ?? new JsonObject();
                 approved[name] = Json.Obj("via", "chat", "words", Clip(words, 240), "at", Now(), "n", N(e));
                 p.O["approved"] = approved;
-                message = "Recorded the user's approval of the " + name.Replace('_', ' ') + " (chat): \"" + Clip(words, 120) + "\".";
+                message = ag != null ? "Recorded the user's agreement to the approach (rev " + Json.AsInt(p.O.Obj("approach")["rev"], 0) + ", chat): \"" + Clip(words, 120) + "\"."
+                                     : "Recorded the user's approval of the " + name.Replace('_', ' ') + " (chat): \"" + Clip(words, 120) + "\".";
                 var st = Advance(p, e, null, project);
                 SavePlan(p);
                 if (st.From != st.To) SessionNote(MoveRow(p, st));
@@ -833,6 +861,8 @@ namespace IsvsMcp
             lock (Gate)
             {
                 var p = Current(out project);
+                // the researched approach is recorded on its step, which then waits for the user's agreement
+                if (args["approach"] != null) return RecordApproach(p, project, args);
                 var node = args.Str("node") ?? p.Node;
                 var def = p.Def(node);
                 if (def == null) throw new ToolException("No step '" + node + "'.");
@@ -843,6 +873,8 @@ namespace IsvsMcp
                     return ActionResult(p, project, "'" + node + "' moves on by itself when its checks pass (it cannot be completed by hand): " +
                                               string.Join("; ", vs.Select(v => (v.Ok ? "✓ " : "✗ ") + v.Why).ToArray()) + ". To leave it out: job_plan skip note=<why>.", null);
                 }
+                if (kind == "user" && node == ApproachNode(p))
+                    throw new ToolException("'" + node + "' takes the researched approach: job_plan complete approach=[{problem, candidates:[{tool, evidence}], choice, why}]; then the user agrees it in the dashboard or in the chat (job_plan approve user_words=<their words>).");
                 if (kind == "user") throw new ToolException("'" + node + "' needs the user's approval: job_plan approve user_words=<their words>.");
                 if (node != p.Node) throw new ToolException("'" + node + "' is not the current step (" + p.Node + ").");
                 var note = args.Str("note");
@@ -1004,6 +1036,8 @@ namespace IsvsMcp
                 st.Path.Add("refine");
                 PlanLine(p, st);
                 Route(new RouteInput { Request = "warm-up: forward caps, slot width 4.2 mm" }, null);
+                // the tool families of the function catalog, read once for the approach check
+                FamilyOf("FindLine");
                 Json.Parse(Json.Write(p.O, true));
             }
             catch (Exception ex) { Log.Write("Plan warm-up: " + ex.Message); }
@@ -1017,8 +1051,10 @@ namespace IsvsMcp
         /// "args": {...}} calls a real tool; {"tool": name, "args": {...}, "evidence": {...}, "text": "...", "error": false}
         /// feeds a synthetic tool result to AfterTool; {"long_task": tool, "args", "evidence", "work_ms", "wait_ms"} runs it as
         /// a long Vision Suite task collected with wait_for_task ("switch_job_folder" picks another job meanwhile); "hold_plan"
-        /// on a tool line holds plan.json without read sharing during the update. "expect": {node, state, loop, line,
-        /// contains, lacks, flag, plan_lines, ledger_added, no_plan, ledger_lacks, memory_has, memory_lacks, bad_files, file_has, ...} checks the
+        /// on a tool line holds plan.json without read sharing during the update; {"build_gate": job} asks whether a build
+        /// of that job may start; {"legacy_plan": true} turns the plan into one made before the approach step. "expect":
+        /// {node, state, loop, line, contains, lacks, flag, plan_lines, ledger_added, no_plan, ledger_lacks, memory_has,
+        /// memory_lacks, bad_files, file_has, summary_has, summary_lacks, ...} checks the
         /// plan afterwards; "case" names the scenario it proves. Returns the number of failed expectations; prints AfterTool
         /// times.
         /// </summary>
@@ -1098,6 +1134,22 @@ namespace IsvsMcp
                     Console.WriteLine("[" + step + "] another chat wrote plan.json (rev " + Json.AsInt(other["rev"], 0) + ")");
                     continue;
                 }
+                if (o.Bool("legacy_plan"))
+                {
+                    // the plan as graph 1.0.0 froze it, before the approach step: its strategy step only asks for the approval
+                    var lp = LoadPlan(JobFolderOf(tb.Cfg));
+                    foreach (var n in Objs(lp.Resolved["nodes"]).Where(x => Objs(x["gates"]).Any(g => g.Str("kind") == "approach")))
+                    {
+                        n["gates"] = Objs(n["gates"]).Where(g => g.Str("kind") != "approach").Cast<object>().ToList();
+                        n.Remove("do");
+                        n["title"] = "Agree the strategy";
+                    }
+                    if (lp.Resolved.Obj("versions") != null) lp.Resolved.Obj("versions")["spine"] = "1.0.0";
+                    if (lp.O.Obj("graph") != null) { lp.O.Obj("graph")["spine"] = "1.0.0"; lp.O.Obj("graph")["hash"] = Sha1(Json.Write(lp.Resolved), 8); }
+                    SavePlan(lp);
+                    Console.WriteLine("[" + step + "] the plan is now one made before the approach step (spine 1.0.0)");
+                    continue;
+                }
                 string text;
                 var expect = o.Obj("expect");
                 var problems = new List<string>();
@@ -1111,6 +1163,12 @@ namespace IsvsMcp
                 {
                     text = ReplayLongTask(o, server, step, problems);
                     Console.WriteLine("[" + step + "] long task " + o.Str("long_task") + " " + Json.Write(o.Obj("args") ?? new JsonObject()) + ", collected with wait_for_task");
+                }
+                else if (o.Has("build_gate"))
+                {
+                    // what import_to_vision_suite asks before a real build (without building anything)
+                    text = BuildHold(o.Str("build_gate")) ?? "(build allowed)";
+                    Console.WriteLine("[" + step + "] may " + o.Str("build_gate") + " be built?");
                 }
                 else if (o.Has("call"))
                 {
@@ -1204,6 +1262,15 @@ namespace IsvsMcp
                     problems.Add("the ledger grew by " + ((p == null ? 0 : p.Ledger.Count) - ledgerBefore) + ", expected " + Json.AsInt(expect["ledger_added"]));
                 if (expect["plan_lines"] != null && PlanLines(text) != Json.AsInt(expect["plan_lines"]))
                     problems.Add(PlanLines(text) + " Plan line(s), expected " + Json.AsInt(expect["plan_lines"]));
+                // what the dashboard reads (session_status plan): the approach card
+                if (expect["summary_has"] != null || expect["summary_lacks"] != null)
+                {
+                    var sum = Json.Write(Summary());
+                    foreach (var s in Strs(expect["summary_has"] is string ? Json.Arr(expect["summary_has"]) : expect["summary_has"]))
+                        if (sum.IndexOf(s, StringComparison.Ordinal) < 0) problems.Add("the dashboard summary lacks '" + s + "'");
+                    foreach (var s in Strs(expect["summary_lacks"] is string ? Json.Arr(expect["summary_lacks"]) : expect["summary_lacks"]))
+                        if (sum.IndexOf(s, StringComparison.Ordinal) >= 0) problems.Add("the dashboard summary has '" + s + "'");
+                }
                 var planWants = expect.Obj("plan");
                 if (planWants != null)
                     foreach (var kv in planWants)

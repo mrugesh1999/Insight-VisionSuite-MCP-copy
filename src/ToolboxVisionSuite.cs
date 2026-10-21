@@ -1740,6 +1740,13 @@ namespace IsvsMcp
                 dry.Evidence = evidence;
                 return dry;
             }
+            // the application plan: nothing is built before the user agreed the researched approach (an unsaved edit of
+            // the open job is no build)
+            if (!noSave)
+            {
+                var hold = Plans.BuildHold(Path.GetFileNameWithoutExtension(output));
+                if (hold != null) throw new ToolException(hold);
+            }
             if (newJobFolder != null)
             {
                 Directory.CreateDirectory(newJobFolder);

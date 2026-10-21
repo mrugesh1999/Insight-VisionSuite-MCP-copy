@@ -63,7 +63,8 @@ namespace IsvsMcp
         {
             { "evidence", GEvidence }, { "sets", GSets }, { "user", GUser }, { "design_has", GDesignHas }, { "timed", GTimed },
             { "dry_run", GDryRun }, { "verified", GVerified }, { "run", GRun }, { "labels_match", GLabelsMatch }, { "margin", GMargin },
-            { "run_value", GRunValue }, { "speed", GSpeed }, { "test_once", GTestOnce }, { "documented", GDocumented }
+            { "run_value", GRunValue }, { "speed", GSpeed }, { "test_once", GTestOnce }, { "documented", GDocumented },
+            { "approach", GApproach }
         };
 
         /// <summary>The gate kinds the connector checks (phase 1).</summary>
@@ -195,8 +196,10 @@ namespace IsvsMcp
             if (!Strs(c.P.O["approvals"]).Contains(name)) return V(g, true, name.Replace('_', ' ') + ": not asked for");
             var all = c.P.O.Obj("approved");
             var a = all == null ? null : all.Obj(name);
-            if (a != null && Json.AsInt(a["n"], 0) > c.Since) return V(g, true, name.Replace('_', ' ') + " approved (" + (a.Str("via") ?? "chat") + ")");
-            return Wait(g, "waiting for the user to approve the " + name.Replace('_', ' '));
+            // the approval of a step that researches the approach is the user's agreement to that approach
+            bool approach = c.Node != null && Objs(c.Node["gates"]).Any(x => x.Str("kind") == "approach");
+            if (a != null && Json.AsInt(a["n"], 0) > c.Since) return V(g, true, approach ? "approach agreed (" + (a.Str("via") ?? "chat") + ")" : name.Replace('_', ' ') + " approved (" + (a.Str("via") ?? "chat") + ")");
+            return Wait(g, approach ? "waiting for the user to agree the approach" : "waiting for the user to approve the " + name.Replace('_', ' '));
         }
 
         static Verdict GDesignHas(JsonObject g, Ctx c)
@@ -210,6 +213,9 @@ namespace IsvsMcp
             if (hf != null) foreach (var kv in hf) have[kv.Key] = Json.AsInt(kv.Value, 0);
             var missing = new List<string>();
             var fn = g.Obj("functions");
+            // the approach the user agreed decides the tools: the starter's tools of families it does not use give way
+            var agreed = AgreedTools(c.P);
+            if (agreed != null) fn = WithAgreedTools(fn, agreed);
             if (fn != null)
                 foreach (var kv in fn)
                 {
@@ -222,7 +228,7 @@ namespace IsvsMcp
             foreach (var x in Strs(g["results"])) if (!results.Contains(x, StringComparer.OrdinalIgnoreCase)) missing.Add(x);
             foreach (var x in Strs(g["settings"])) if (!settings.Contains(x, StringComparer.OrdinalIgnoreCase)) missing.Add(x);
             if (missing.Count > 0) return V(g, false, "design lacks " + string.Join(", ", missing.Take(6).ToArray()) + (missing.Count > 6 ? " +" + (missing.Count - 6) : ""));
-            return V(g, true, fn == null && g["results"] == null ? "design facts recorded" : "functions, results and settings present");
+            return V(g, true, fn == null && g["results"] == null ? "design facts recorded" : "functions, results and settings present" + (agreed != null ? " (the agreed tools)" : ""));
         }
 
         static Verdict GTimed(JsonObject g, Ctx c)
@@ -648,7 +654,7 @@ namespace IsvsMcp
             switch (kind)
             {
                 case "dry_run": return "Dry-run the design you build (import_to_vision_suite dry_run=true, same design), then fix its errors.";
-                case "design_has": return "The design misses parts of the starter: put them back or say why in job_plan complete.";
+                case "design_has": return "The design lacks what the plan expects (the agreed tools, the starter's results and settings): add them.";
                 case "timed": return "Mark every vision row \"timed\": true so the SPEED panel shows its time.";
                 case "verified": return "Read the verify reason in the build result, fix the design and build again.";
                 case "run": return "Look at the #ERR cells (read_job sections=errors) and fix them before evaluating.";

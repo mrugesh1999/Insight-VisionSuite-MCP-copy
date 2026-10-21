@@ -15,8 +15,9 @@ namespace IsvsMcp
     /// picks one for the user's request, and the plan of one job (&lt;job folder&gt;\plan.json). The plan is a fixed
     /// graph of steps with one bounded loop (evaluate, refine, design). After every tool call AfterTool records what the
     /// tool did (evidence from the connector's own code, never Claude's words), checks the current step's gates, moves on
-    /// while they pass and appends one "Plan:" line to the tool's result. In 1.2 the gates are advisory: nothing is
-    /// refused. No threads, no network: an update is a small file read and write.
+    /// while they pass and appends one "Plan:" line to the tool's result. In 1.2 the gates are advisory, with one
+    /// exception: a build waits until the user agreed the researched approach (PlansApproach.cs). No threads, no network:
+    /// an update is a small file read and write.
     /// </summary>
     public static partial class Plans
     {
@@ -983,6 +984,8 @@ namespace IsvsMcp
         /// </summary>
         public static void AfterTool(string tool, JsonObject args, ToolResult r, PlanTarget at)
         {
+            // the user's answers in the dashboard since Claude's last call travel with this result, whatever the tool
+            if (r != null && !r.PlanObserved) DeliverAnswers(tool, r);
             if (r == null || r.PlanObserved || tool == null || !Observed.Contains(tool)) return;
             var cfg = Cfg;
             if (cfg == null) return;

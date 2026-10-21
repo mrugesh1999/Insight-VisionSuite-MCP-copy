@@ -25,6 +25,7 @@
 {"tool": "analyze_image", "args": {"path": "b07.png", "mode": "stats"}}
 {"tool": "analyze_image", "args": {"path": "n12.png", "mode": "stats"}}
 {"call": "job_memory", "args": {"action": "remember", "kind": "decision", "param": "Setting_MinScore", "value": 30, "why": "Lids calibration."}, "expect": {"lacks": ["Changed:"], "memory_lacks": ["superseded"], "case": "jobs_keep_their_decisions"}}
+{"call": "job_plan", "args": {"action": "complete", "approach": [{"problem": "Tell forward from backward", "candidates": [{"tool": "FindPatMaxRedLine", "evidence": "the forward model scores 0.88-0.95 on forward caps, 0.12-0.31 on backward (analyze_image rings)"}, {"tool": "ExtractHistogram", "evidence": "the window means differ by 9 grey levels only"}], "choice": "FindPatMaxRedLine", "why": "a score gap of 0.57 between the classes"}]}, "expect": {"node": "strategy", "contains": ["Recorded the approach (rev 1)", "✓ approach:"]}}
 {"call": "job_plan", "args": {"action": "approve", "user_words": "yes"}, "expect": {"node": "design"}}
 {"tool": "import_to_vision_suite", "args": {"dry_run": true}, "evidence": {"kind": "dry_run", "facts": "starter", "design": "l1"}}
 {"tool": "preview_sheet", "args": {}, "evidence": {"design": "l1"}, "expect": {"node": "build"}}

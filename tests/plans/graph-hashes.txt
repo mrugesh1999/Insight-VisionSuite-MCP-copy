@@ -4,5 +4,5 @@
 block-counters_reset.json 1.0.0 50bbee88
 orientation.json 1.0.2 82a79c13
 presence.json 1.0.1 2acb4f0a
-spine.json 1.0.0 eea9e64d
+spine.json 1.1.0 28173741
 types.json 1.0.1 f0aea113

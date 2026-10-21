@@ -13,7 +13,7 @@ namespace IsvsMcp
     /// The live dashboard as a local web page, for the browser pane of the Claude desktop app's Code tab: the Quick Start
     /// panel's dashboard, served at http://127.0.0.1:47800/ (the next free port when another connector process has that
     /// one) and fed through POST /call by the same panel-only tools the in-chat panel uses (session status, step
-    /// pictures, opening a deliverable, Stop). Loopback only; other Host names are refused (DNS rebinding), and a call
+    /// pictures, opening a deliverable, Stop, the user's answer on the approach). Loopback only; other Host names are refused (DNS rebinding), and a call
     /// needs the X-Isvs-Dashboard header, which a page from another site cannot send without a preflight this server
     /// never answers.
     /// </summary>
@@ -21,7 +21,7 @@ namespace IsvsMcp
     {
         public const int FirstPort = 47800;
         /// <summary>The panel-only tools the page may call; everything else (Claude's tools) is refused.</summary>
-        private static readonly HashSet<string> Allowed = new HashSet<string> { "session_status", "image_preview", "open_path", "stop_task" };
+        private static readonly HashSet<string> Allowed = new HashSet<string> { "session_status", "image_preview", "open_path", "stop_task", Plans.FeedbackTool };
         private static readonly object Gate = new object();
         private static TcpListener _listener;
         private static McpServer _server;

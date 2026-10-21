@@ -28,9 +28,11 @@ namespace IsvsMcp
                     "- types: orientation, presence, counting, gauging, surface defects, Edge AI, colour, ID, OCR, LED, label, assembly, robot pick, 3D;\n" +
                     "- add-on blocks for counters, PLC/robot events, timers, reject tracking, logging and outputs.\n\n" +
                     "It returns the steps, the proven Cognex functions, a starter design and the checks the connector verifies from real results. Steps " +
-                    "checked by real results advance by themselves: each result ends with a 'Plan:' line. Use it also to see the current step, record an " +
-                    "approval the user gave in chat (quote their words), or complete or skip a judgement step. If the type is unclear, it returns a " +
-                    "question for the user.",
+                    "checked by real results advance by themselves: each result ends with a 'Plan:' line. Before the design, research the approach: per " +
+                    "sub-problem compare tools of the function catalog from several families (edge, blob, filter, geometry, PatMax, histogram, Edge AI) on " +
+                    "the images, then record it (complete approach=[...]); the user agrees it in the dashboard or the chat, and nothing is built before. " +
+                    "Use it also to see the current step, record an approval the user gave in chat (quote their words), or complete or skip a judgement " +
+                    "step. If the type is unclear, it returns a question for the user.",
                 InputSchema = S.Object(S.Props(
                     "action", S.Enum("What to do (default status).", "status", "start", "approve", "complete", "skip", "back", "block"),
                     "request", S.Str("start: the user's goal, the PASS/FAIL rule and the line rate, in their words."),
@@ -43,9 +45,32 @@ namespace IsvsMcp
                     "upgrade", S.Bool("start: adopt newer graph versions built into the connector; the position stays."),
                     "node", S.Str("The step to approve, complete, skip or go back to (default: the current step)."),
                     "note", S.Str("complete / skip: what was done or why the step is left out (kept in the plan and the report)."),
+                    "approach", S.Array(S.Object(S.Props(
+                            "problem", S.Str("The sub-problem, e.g. 'Find the top edge of the stack'."),
+                            "candidates", S.Array(S.Object(S.Props(
+                                    "tool", S.Str("A tool of the function catalog, or a chain of them, e.g. 'FindLine', 'Filter + DetectBlobs'."),
+                                    "evidence", S.Str("What it measured on the images, with numbers (analyze_image), or why it does not fit.")), "tool", "evidence"),
+                                "2 or more candidates from 2 or more families (edge, blob, filter, geometry, PatMax, histogram, Edge AI)."),
+                            "choice", S.Str("The candidate you recommend (its tool text)."),
+                            "why", S.Str("Why it wins, with numbers.")), "problem", "candidates", "choice", "why"),
+                        "complete (the approach step): the researched approach, one entry per sub-problem. The user agrees it in the dashboard (Agree / Tweak / Comment) or in the chat."),
                     "user_words", S.Str("approve: the user's own words, quoted. Required."),
                     "detail", S.Enum("Brief size (default short; full for start).", "short", "full"))),
                 Handler = JobPlan
+            });
+            server.Tools.Add(new ToolDef
+            {
+                Name = Plans.FeedbackTool,
+                Title = "Answer on the approach (panel)",
+                ReadOnly = false,
+                Meta = AppOnly(),
+                Description = "The dashboard's Agree / Tweak / Comment buttons on the researched approach: the user's answer, recorded in the plan; Claude's next call carries it. " +
+                              "Not for the model: only the user answers here (in the chat, use job_plan approve with their words).",
+                InputSchema = S.Object(S.Props(
+                    "answer", S.Enum("The button the user pressed.", "agree", "tweak", "comment"),
+                    "text", S.Str("What the user wrote (Tweak: what should change; Comment: their remark or question)."),
+                    "rev", S.Int("The revision of the approach the user read (a newer one is never agreed unseen).")), "answer"),
+                Handler = a => Plans.DashboardAnswer(a)
             });
             server.Tools.Add(new ToolDef
             {

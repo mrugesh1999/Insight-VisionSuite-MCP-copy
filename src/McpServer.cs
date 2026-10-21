@@ -183,8 +183,9 @@ namespace IsvsMcp
 
         /// <summary>The panels' own small calls: answered on a second thread, so a panel stays live while a tool call waits
         /// for Vision Suite (otherwise its polls queue behind that wait and time out, and the dashboard never moves).
-        /// Each only reads state or opens a file, except stop_task (the dashboard's Stop button), which must never wait.</summary>
-        public static readonly HashSet<string> FastTools = new HashSet<string> { "session_status", "image_preview", "browse_folders", "open_path", "stop_task" };
+        /// Each only reads state or opens a file, except stop_task (the dashboard's Stop button), which must never wait, and
+        /// approach_feedback (the user's answer on the approach), a small write to the plan.</summary>
+        public static readonly HashSet<string> FastTools = new HashSet<string> { "session_status", "image_preview", "browse_folders", "open_path", "stop_task", Plans.FeedbackTool };
 
         /// <summary>True for a request the second thread answers: one of <see cref="FastTools"/>, or reading a panel.</summary>
         public static bool IsFast(JsonObject req)

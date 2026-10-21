@@ -14,7 +14,8 @@ plan in `<job folder>\plan.json`; each tool result then ends with a `Plan:` line
   it).
 - **Events** come from add-on blocks and the `events-registers` card.
 
-In version 1.2 the checks are advisory: a failed check is reported, nothing is refused.
+In version 1.2 the checks are advisory: a failed check is reported, nothing is refused. One exception: a build waits
+until the user agreed the researched approach (below).
 
 ## Files
 
@@ -50,7 +51,7 @@ resolved = spine + type overlay + variant + blocks (alphabetical) + approvals fr
 |---|---|---|
 | `study` | judge | contact_sheet and view_image used (2 or more calls) |
 | `measure` | auto | analyze_image on 3 or more images; 5 or more training images, every image labelled |
-| `strategy` | user | the user approved the strategy |
+| `strategy` | user | Research and agree the approach: the researched approach is recorded and complete (`approach`), and the user agreed it (in the dashboard or the chat) |
 | `design` | auto | the dry run has the type's functions, results and settings, timed rows, 0 errors, a preview of the same design, and (if asked for) the user's approval |
 | `build` | auto | a live build of that design passed verify |
 | `train_run` | auto | the training set ran on the built design with no #ERR in a result |
@@ -82,6 +83,48 @@ build counts again.
 `rules`: a failed test goes to the user (`test_failure: to_user`), the loop cap goes to the user, and the calibration
 run does not count as a refine.
 
+## The researched approach
+
+Before the design, Claude researches the approach instead of taking the type's starter way (PatMax and a histogram
+for most types) as given. The `strategy` step (spine 1.1.0, titled "Research and agree the approach") holds it:
+
+1. Claude splits the job into its sub-problems (find the part, decide, measure, read) and, per sub-problem, compares
+   tools from several families of the function catalog: edge (FindLine, FindCircle, Caliper, InspectEdge), blob
+   (DetectBlobs), filter (Filter: median, morphology), geometry (LineToLine, PointToLine), PatMax, histogram, Edge AI,
+   each measured on the images with `analyze_image`.
+2. It records the result: `job_plan complete approach=[{problem, candidates: [{tool, evidence}], choice, why}]` (a list,
+   or the same as JSON text). Each record is a new revision. A tool is any tool of the function catalog, or a chain
+   (`"Filter + DetectBlobs"`); its family is the catalog section it is listed under (getters are left out).
+3. The `approach` check names what a thin approach lacks: a candidate that names no catalog tool, too few candidates,
+   candidates from one family, a candidate without evidence, a choice that is not one of the candidates, no numbers
+   for the choice, no why. Until it passes, Claude fixes it and records it again.
+4. The user agrees it. While the plan waits at this step, the live dashboard (side pane and chat panel) shows the
+   approach above the picture: per sub-problem the recommended tool first, the others with their family and numbers,
+   and **Agree**, **Tweak** and **Comment**. The page calls the panel tool `approach_feedback` (answered on the panels'
+   own thread, and allowed on the page's `/call`):
+   - Agree records the approval with the user's words ("Agreed in the dashboard", via `dashboard`) and moves the plan
+     on to the design.
+   - Tweak and Comment record the user's text in the plan (`approach_feedback`); the plan stays at the approach. A Tweak
+     is shown in the step's Next until Claude records a revised approach.
+   - Claude's next tool call, whatever the tool, carries the answer once ("DASHBOARD - the user agreed ..."), before
+     its Plan line; the brief shows the user's answers to the current revision. The chat panel also says the answer in
+     the chat, so Claude goes on at once; from the side pane the user tells Claude in the chat if it is waiting.
+   - The page sends the revision it shows: an approach Claude changed meanwhile is never agreed unseen.
+   - In the chat the user agrees with `job_plan approve user_words=...`. An approval needs a complete approach, and an
+     approval given before the approach was recorded is set aside when it is: the user agrees what they have seen.
+5. Nothing is built before. `import_to_vision_suite` refuses a build (not a dry run, not an unsaved edit) of the plan's
+   job while its approach step is not agreed or skipped, with what to do; `job_plan skip node=strategy` (on the user's
+   word) lets it go. A project that asks for no strategy approval (project memory `approvals`) moves on as soon as the
+   approach passes its check.
+6. The agreed tools decide the design check: `design_has` asks for every agreed tool, and the starter's tools of
+   families the approach does not use give way (an agreed FindCircle replaces the starter's PatMax). The starter's
+   result and setting names stay, because the later checks read them. The brief shows the agreed approach from the
+   design to the evaluation.
+
+A plan made with spine 1.0.0 has no `approach` check: it goes on as before (approve in the chat, no dashboard card, no
+build hold), and `job_plan start upgrade=true` adopts the step. A restart keeps the recorded approach for the user to
+agree again; `job_plan back node=strategy` asks for the agreement again.
+
 ## Gates
 
 Gates read only evidence the connector recorded from its own tools, and only `Result_*` and `Speed_*` cells.
@@ -101,6 +144,7 @@ Gates read only evidence the connector recorded from its own tools, and only `Re
 | `run_value` | `result`, `equals` or `range`, `wait`, `wait_note` | the value holds on every image; with `wait` a miss waits (with the note) instead of counting a refine, for a value the user sets by hand |
 | `speed` | `default_budget_ms` | max `Speed_TotalMs` within the budget (project memory `processing_budget_ms`, else the part cycle at `line_rate_ppm`, else this default); reported as emulator time |
 | `test_once` | | the test set ran on the current design; a re-run (or a run after the test images were seen) is flagged |
+| `approach` | `min_candidates`, `min_families` | the researched approach is recorded: per sub-problem at least `min_candidates` candidates from at least `min_families` tool families of the function catalog, each with evidence, a choice among them with numbers and why |
 | `documented` | `application` | document_job ran (with an application block) |
 
 ## A type overlay
@@ -120,7 +164,7 @@ Gates read only evidence the connector recorded from its own tools, and only `Re
 | `route` | As in `types.json` (below). When present it replaces the index entry's route, so keep the two the same. |
 | `variants` | `id`, `default`, `fragment` (a key of `fragments`, or null when the user builds it in Vision Suite), `when`, `patch`, `nodes`, `requires` (for example `{"edge_ai_key": true}`: unavailable without the key), `build_note`, `summary` (replaces the type's "How" when the variant works differently) and `prefer_when` (a router signal, e.g. `multi_blob`: the variant is chosen when the signal is on and Claude names none). |
 | `functions` | `name`, `note` (proven settings) and `seen` (counts from field jobs). |
-| `nodes` | Per spine node: `do` (steps added to the brief), `say` (the strategy text), `gates`, `fragment`, `verify` (the build check, as in a design), `calibrate`, `on_fail` (a hint per gate kind), `accept_rate` (test run) and `findings_hint` (report). |
+| `nodes` | Per spine node: `do` (steps added to the brief), `say` (the type's way; at the approach step it is one candidate to compare, not the answer), `gates`, `fragment`, `verify` (the build check, as in a design), `calibrate`, `on_fail` (a hint per gate kind), `accept_rate` (test run) and `findings_hint` (report). |
 | `pitfalls` | `id`, `text`, `seen`. |
 | `blocks` | Block names or P ids suggested at the strategy step, and optional ones. |
 | `fragments` | Named starter layouts (next section). |

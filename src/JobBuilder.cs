@@ -140,9 +140,14 @@ namespace IsvsMcp
             return res;
         }
 
-        /// <summary>Writes cell specs ({cell, formula|text, name, enable, style, graphics_style, state}) into a sheet.</summary>
+        /// <summary>Writes cell specs ({cell, formula|text, name, enable, style, graphics_style, state}) into a sheet. New cells
+        /// are put in row order once, at the end: a look through the sheet and a sort for every cell made a 4,900-cell design
+        /// take a minute to check, longer than a client waits for the build's task id.</summary>
         public static void ApplyCells(Sheet sheet, List<object> cells, JobBuildResult res)
         {
+            var byAddr = new Dictionary<string, Cell>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in sheet.Cells) if (!byAddr.ContainsKey(c.Address)) byAddr[c.Address] = c;
+            bool added = false;
             foreach (var o in cells)
             {
                 var cs = o as JsonObject;
@@ -161,8 +166,15 @@ namespace IsvsMcp
                     expr = (cs.Str("formula") ?? "").Trim();
                     if (expr.StartsWith("=")) expr = expr.Substring(1).TrimStart();
                 }
-                bool existed = sheet.Get(addr) != null;
-                var cell = sheet.GetOrCreate(addr);
+                Cell cell;
+                bool existed = byAddr.TryGetValue(addr, out cell);
+                if (!existed)
+                {
+                    cell = Cell.Create(addr, "");
+                    sheet.RawCells.Add(cell.Raw);
+                    byAddr[addr] = cell;
+                    added = true;
+                }
                 var detail = new List<string>();
                 if (expr != null && expr != cell.Expression)
                 {
@@ -191,7 +203,7 @@ namespace IsvsMcp
                 res.TouchedCells.Add(addr);
                 res.Changes.Add((existed ? "set " : "add ") + addr + (detail.Count > 0 ? ": " + string.Join(" | ", detail.ToArray()) : " (unchanged)"));
             }
-
+            if (added) sheet.SortRowMajor();
         }
 
         /// <summary>

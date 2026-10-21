@@ -99,6 +99,21 @@ The job ran on the training image but a check failed: the pattern didn't train, 
 showed #ERR. Ask Claude to look at the details. The job file was put back exactly as it was; the failed build is in
 `Claude-Runs/<Job>__check.jobx` if you want to open it.
 
+**"... cell(s) show 'Licenses not found'".**
+The emulator has lost its tool licence (PatMax RedLine, Filter), which can happen after some time or several builds.
+Every tool that needs it fails, and so does every cell fed by it, whatever the design. Restart the emulator (ask Claude
+to switch the emulator, or press **Switch to ... and prepare** in Quick Start), check that the CodeMeter key is plugged
+in, then build again.
+
+**"Timed out waiting for Vision Suite to save ...".**
+The build is still open in Vision Suite, complete but not saved. Ask Claude to save the open job (an edit with
+`save_as` and no cells only saves), or use *File > Save Job As* in Vision Suite. The wait grows with the job's run time
+and goes on while Vision Suite shows that it is saving.
+
+**"The paste did not appear ... the paste was only slow to show (timing)".**
+Vision Suite named no cell, the paste was tried twice, and each part of the design pasted fine on its own. Build again.
+Large designs are pasted in row bands; a smaller `ISVS_MCP_PASTE_BYTES` (e.g. 15000) makes the bands smaller.
+
 **"Error opening job" when opening a `.jobx`.**
 The file was changed by something other than Vision Suite, so its signature no longer matches. Rebuild it from its
 design: `Claude-Designs/<Job>.design.json`.

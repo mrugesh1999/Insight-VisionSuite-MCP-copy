@@ -12,6 +12,53 @@
   closed". When the work's own Vision Suite call fails first, that error becomes the same stop (an error with Vision
   Suite's window still open is reported as it is, with no wait). `--selftest dashboard` covers both, with a stand-in
   Vision Suite; the dashboard page previews it with `#closed`.
+- **Edge AI tools are pasted on their own, after the rest.** A blank build of a 4,949-cell design with five
+  EdgeAIClassify cells in rows 341-345 lost its last table row (B372:O372) while Vision Suite was still creating the Edge
+  AI tools, and with the Edge AI table moved up it lost rows 344-345 and about 56 later cells; the same design with the
+  five cells pasted one by one after the rest, 4 s apart, landed 4,949 of 4,949. Builds now leave Edge AI tool cells
+  (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead, the ViDiEL* names, OneVision) out of the row bands
+  and paste each on its own after the block, with a 4 s wait, before the 'then' steps. The dry run lists them.
+- **A saved job that lacks cells of the design is put right, or the build fails.** The check of the saved file found
+  the missing row but only reported it, while verify said passed. The build now looks for design cells the saved file
+  lacks right after its save, pastes them again into the open job (each run of neighbours in a row as one paste of
+  exactly those cells, Edge AI tools on their own) and saves once more. Still missing after that, the build fails like a
+  failed check: the job file is put back and the build kept as the check copy.
+- **Large designs are pasted in row bands, and a slow paste is called slow.** A 2,407-cell, 404 KB block pasted whole
+  did not show in the sheet within the 15 s the connector waited; the refused-cell search then found that both halves
+  paste fine and blamed "cells together (for example a name used twice)". Every block over 150 KB is now pasted in row
+  bands of 50 KB (Edge AI designs keep 15 KB bands), the wait for a paste to show grows with its size (10 s more per
+  100 KB, at most 3 minutes), and when Vision Suite named no cell and each part pastes on its own, the build says it
+  was timing, not a cell or a name used twice. A real "WebException: NotFound" is still searched as before.
+- **A paste that does not show is pasted once more first.** Right after New Job replaced an open job, a small paste
+  did not show twice in a row and pasted fine on the next call; the search then cost 30-60 s and gave a misleading
+  reason. A paste that does not show and draws no message from Vision Suite is now pasted again on the same job, with
+  the cell looked up afresh, and only a second miss starts the refused-cell search.
+- **The landed check reads a cell that shows something.** With a Filter in B2 the build looked at B2, whose image shows
+  nothing that tells it from an empty cell, and reported a successful paste as refused, twice. The paste is now seen to
+  land by the first text cell of the block (then a number, then a formula that reads no image), and a cell that shows
+  "Image" in the grid counts as filled; the refused-cell search judges its parts the same way.
+- **An edit without save_as saves over base_job.** `start_from='open'` with base_job and no save_as saved the job as
+  ".jobx" (no name) and its design as ".design.json". save_as now defaults to base_job's own file (with overwrite=true),
+  and a name with no file name in it is refused for every build, in the dry run too.
+- **Saving waits as long as Vision Suite is saving, and a save-only call needs no base_job.** A heavy build (two Filter
+  images, 34 PatMax and 32 blob tools) stopped with "Timed out waiting for Vision Suite to save" after a fixed 90 s,
+  although the job was fine and a save by hand took 13.5 s. The wait is now 90 s plus 30 times the job's last run time
+  (at most 5 minutes) and goes on while Vision Suite shows its Saving Job window or the file still grows (at most 10
+  minutes); a Save As dialog left open is closed. On a time-out the build stays open in Vision Suite, unsaved and not
+  reset, and the message says how to save it: `start_from='open'` with save_as and no cells now saves the open job
+  without a base_job (a bare name goes into the job folder; `dry_run` only says where).
+- **Frames on a blank job.** A build with `frame=` stopped with "the job did not finish on the new frame in time": with
+  only A0 the run takes 0.2 ms before and after, so the status bar's time does not change, and a frame of the same
+  name (one file loaded twice) shows the same picture. While the build's job is still blank, a Record/Playback press
+  with nothing to see now counts as done, and a move between two frames of the same name counts in every run.
+- **"Licenses not found" is named as the cause.** When the emulator lost its tool licence, builds failed with unrelated
+  reasons ("Error.", "the pattern did not train", input argument errors). Verify now checks first for cells showing
+  "Licenses not found" and says plainly that the emulator lost its licence: restart it (workspace_setup
+  switch_emulator) and check the CodeMeter key. The build report names those cells too.
+- **Big designs hand back their task id in time.** Checking a design before the build started took about a minute for
+  4,900 cells (each cell looked through the sheet and sorted it again), longer than Claude Desktop waits for a call, so
+  the connector was restarted before it could hand back the task id. It now takes about a second; the build also no
+  longer reads Vision Suite before its task starts, and the check of the saved file compares cells by address.
 
 ## 1.2.7 – 2026-10-16
 

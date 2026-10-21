@@ -33,7 +33,7 @@ namespace IsvsMcp
                     "template: title, notes, settings, steps of Cognex tools, results, per-part tables; see isvs://guide/design-files) and/or exact 'cells'. " +
                     "Through Windows UI Automation it: (1) backs up the job open in Vision Suite if the build replaces it and it holds unsaved work, (2) starts from a NEW BLANK JOB (start_from='blank': only " +
                     "A0 = AcquireImage exists; the design places every tool, including training its own PatMax pattern), opens base_job, or edits the open job " +
-                    "(start_from='open'), (3) loads 'image' (the training image), (4) pastes all cells at once, (5) runs the 'then' steps (e.g. a Train setting back " +
+                    "(start_from='open'), (3) loads 'image' (the training image), (4) pastes the cells (a large block in row bands, Edge AI tools one by one after it), (5) runs the 'then' steps (e.g. a Train setting back " +
                     "to 0), (6) Save Job As save_as, the build's one save (Vision Suite signs it), (7) checks the saved job on the image ('verify') - if a check " +
                     "fails the job file is put back as it was, (8) re-reads the saved file, reports every named Result_*/Speed_* value (Speed_TotalMs = total inspection time) and keeps the design in " +
                     "Claude-Designs (the report is written once, by document_job, when the job is final). ALWAYS run dry_run=true and preview_sheet first. Needs Vision Suite connected " +
@@ -51,7 +51,8 @@ namespace IsvsMcp
                     "legend", S.Str("What the colours on the image mean (job report), e.g. 'Green = PASS, red = FAIL'."),
                     "application", S.FreeObject(ApplicationSchemaHelp),
                     "base_job", S.Str("Existing signed .jobx to start from instead of a blank job (keeps its cells outside 'range')."),
-                    "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true."),
+                    "save_as", S.Str("Output .jobx. A bare file name goes into the project folder (blank start) or next to base_job. Never overwritten unless overwrite=true. " +
+                                     "start_from 'open' without save_as saves over base_job (with overwrite=true)."),
                     "image", S.Str("Image file to load (Vision Suite Open Image) before pasting - the image a pattern is trained on. Preferred over 'frame'."),
                     "frame", S.Str("Filmstrip frame to show before pasting: its label, e.g. '0012', or its position, e.g. '#12' (less reliable than 'image')."),
                     "verify", S.FreeObject("Checks of the saved job on the loaded image (if one fails, the job file is put back as it was and the failed build is kept as " +
@@ -72,7 +73,8 @@ namespace IsvsMcp
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
                     "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
-                                   "save once at the end (an edit with save_as and no cells only saves). Every save runs the job again and moves the filmstrip to its first frame. Default true."),
+                                   "save once at the end (an edit with save_as and no cells only saves, and needs no base_job: e.g. a build whose save timed out). " +
+                                   "Every save runs the job again and moves the filmstrip to its first frame. Default true."),
                     "backup_current", S.Bool("Before a blank or base_job build replaces the job open in Vision Suite, keep it in <save_as folder>/Claude-Backups when it holds unsaved work (default true; an edit of the open job replaces nothing and needs none). Only set false if the user said the open job can be discarded."),
                     "allow_errors", S.Bool("Continue even if static validation finds errors (default false)."),
                     "dry_run", S.Bool("Validate and show the plan without touching Vision Suite (default false)."))),
@@ -1110,7 +1112,14 @@ namespace IsvsMcp
             var layoutNotes = new List<string>();
             args = ExpandDesign(args, layoutNotes);
             bool patchOpen = args.Str("start_from") == "open";   // edit the job already open in Vision Suite (base_job = its file)
-            if (patchOpen && !args.Has("base_job")) throw new ToolException("start_from 'open' needs base_job = the .jobx that is open in Vision Suite (used to validate the edit).");
+            var cells = args.Arr("cells");
+            bool noSave = patchOpen && args.Has("save") && !args.Bool("save");
+            // nothing to paste: only save the open job. No base_job needed: a build whose save timed out is open in Vision
+            // Suite with no file of its own yet
+            if (patchOpen && (cells == null || cells.Count == 0) && !noSave && args.Has("save_as"))
+                return SaveOpenJob(args);
+            if (patchOpen && !args.Has("base_job"))
+                throw new ToolException("start_from 'open' needs base_job = the .jobx that is open in Vision Suite (used to validate the edit). To only save the open job, give save_as and no cells.");
             if (patchOpen && !args.Has("range"))
             {
                 // only the listed cells change: paste them one by one, never clear a block
@@ -1124,15 +1133,11 @@ namespace IsvsMcp
                 baseJob = Cfg.Resolve(args.Str("base_job"));
                 if (!baseJob.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) throw new ToolException("base_job must be a .jobx file.");
             }
-            var cells = args.Arr("cells");
-            bool noSave = patchOpen && args.Has("save") && !args.Bool("save");
-            if (patchOpen && (cells == null || cells.Count == 0) && !noSave && args.Has("save_as"))
-                return SaveOpenJob(args);   // nothing to paste: only save the open job
             if (cells == null || cells.Count == 0) throw new ToolException("cells is required.");
 
-            // Output path (an edit that is not saved still validates against the job file)
-            var outArg = args.Str("save_as") ?? (noSave ? baseJob : "");
-            if (!outArg.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) outArg += ".jobx";
+            // Output path (an edit that is not saved still validates against the job file; an edit without save_as saves
+            // over base_job)
+            var outArg = SaveAsArg(args.Str("save_as"), patchOpen, baseJob);
             bool bare = outArg.IndexOfAny(new[] { '\\', '/' }) < 0 && !Path.IsPathRooted(outArg);
             // a new job from scratch with a bare name goes into its own folder in the project chosen in Quick Start:
             // <project>\<Name>-Claude-<MMdd-HHmm>, created on the first real build and reused while Claude improves it
@@ -1150,7 +1155,10 @@ namespace IsvsMcp
             if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
             if (baseJob != null && !patchOpen && string.Equals(output, baseJob, StringComparison.OrdinalIgnoreCase)) throw new ToolException("save_as must differ from base_job.");
             bool overwrite = args.Bool("overwrite");
-            if (File.Exists(output) && !overwrite && !noSave) throw new ToolException("Already exists: " + Cfg.Display(output) + " (choose another name or pass overwrite=true).");
+            if (File.Exists(output) && !overwrite && !noSave)
+                throw new ToolException("Already exists: " + Cfg.Display(output) + (patchOpen && !args.Has("save_as")
+                    ? " (an edit of the open job without save_as saves over base_job: pass overwrite=true, or give save_as another name)."
+                    : " (choose another name or pass overwrite=true)."));
 
             // Paste range
             var addrs = new List<int[]>();
@@ -1225,6 +1233,8 @@ namespace IsvsMcp
             var errors = res.Issues.Where(i => i.Severity == "error").ToList();
             var warnings = res.Issues.Where(i => i.Severity == "warning").ToList();
             var chunks = VisionSuiteImport.SplitIntoChunks(block, c0, r0, c1, r1);
+            // Edge AI tool cells are pasted one by one after the block (Vision Suite creates the tool while it pastes)
+            var singles = VisionSuiteImport.SinglesOf(block.Concat(extras));
 
             var sb = new StringBuilder();
             sb.AppendLine(blank ? "Start: a new blank job (only A0 = AcquireImage), every tool placed by this design." : patchOpen ? "Edit: only the listed cells of the job open in Vision Suite (" + Cfg.Display(baseJob) + ")." : "Base job: " + Cfg.Display(baseJob));
@@ -1235,9 +1245,11 @@ namespace IsvsMcp
             sb.AppendLine("Paste block: " + range + " on sheet \"" + sheetName + "\" — " + block.Count + " cells written, the rest of the block cleared (" +
                           baseSheet.Cells.Count(c => CellAddr.InRange(c.Address, range)) + " base cells in the block replaced)" +
                           (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
+            var bandReason = VisionSuiteImport.BandReason(block);
             sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytesFor(block) / 1000) + " KB each (" +
-                          (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total" +
-                          (VisionSuiteImport.ChunkBytesFor(block) == VisionSuiteImport.EdgeAiChunkBytes ? "; row bands, because Vision Suite creates the Edge AI tool while it pastes" : "") + ").");
+                          (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total" + (bandReason.Length > 0 ? "; " + bandReason : "") + ")" +
+                          (singles.Count > 0 ? ", then the Edge AI tool cell(s) " + string.Join(", ", singles.Select(s => s.Key).ToArray()) + " one by one, " +
+                                               (VisionSuiteImport.SingleWaitMs / 1000) + " s apart" : "") + ".");
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
@@ -1266,7 +1278,8 @@ namespace IsvsMcp
             string how;
             var editorDir = VisionSuiteBridge.ResolveEditorDir(Install, out how);
             if (editorDir == null) throw new ToolException("No In-Sight spreadsheet editor is installed.");
-            var main = VisionSuiteUi.MainWindow();
+            // the paste is seen to land by a cell that shows text or a number (an image cell in B2 never seemed to land)
+            var probe = VisionSuiteImport.LandProbe(block) ?? VisionSuiteImport.LandProbe(extras);
             var plan = new VisionSuiteImport.Plan
             {
                 BaseJob = patchOpen ? null : baseJob,
@@ -1274,12 +1287,17 @@ namespace IsvsMcp
                 Frame = args.Str("frame"),
                 SaveAs = noSave ? null : output,
                 Overwrite = overwrite,
-                FirstCell = block.Where(c => c.Expression.Length > 0).OrderBy(c => c.Row).ThenBy(c => c.Col).Select(c => c.Address).FirstOrDefault(),
+                FirstCell = probe == null ? null : probe.Address,
                 EditorDir = editorDir,
                 BlockCells = block.Concat(extras).ToList()
             };
             plan.Chunks.AddRange(chunks);
-            foreach (var x in extras) plan.Extras.Add(new KeyValuePair<string, JsonObject>(x.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { x }, x.Address)));
+            foreach (var x in extras.Where(c => !VisionSuiteImport.HoldOut(c)))
+                plan.Extras.Add(new KeyValuePair<string, JsonObject>(x.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { x }, x.Address)));
+            plan.Singles.AddRange(singles);
+            // the saved file is checked for every cell of the design before the build's checks: missing ones are pasted again
+            var finalCells = FinalCells(sheet, range, extraAddrs, thenSteps);
+            plan.Missing = saved => MissingCells(saved, sheetName, finalCells);
             foreach (var st in thenSteps)
             {
                 var stepSheet = JobBuilder.BuildBlank(Json.Obj("cells", st.Arr("cells") ?? new List<object>()), null, null).Sheet;
@@ -1301,14 +1319,10 @@ namespace IsvsMcp
             plan.DiscardCurrent = args.Has("backup_current") && !args.Bool("backup_current");
             plan.FindJobFile = FindJobFile;
             // an edit of the open job replaces nothing (its unsaved work stays in it and is saved with the edit): no backup
-            // check, which would cost a save of its own
+            // check, which would cost a save of its own. The backup is named after the open job when it is made (in the
+            // background task: nothing here waits on Vision Suite, so the task id comes back in time)
             if (!plan.DiscardCurrent && !patchOpen)
-            {
-                var title = VisionSuiteImport.CurrentJobTitle(main) ?? "VisionSuite";
-                var name = title.Split('@')[0].Trim('[', ']', ' ');
-                foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
-                plan.BackupPath = Path.Combine(Path.GetDirectoryName(output), "Claude-Backups", (name.Length == 0 ? "job" : name) + "_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
-            }
+                plan.BackupPath = Path.Combine(Path.GetDirectoryName(output), "Claude-Backups", "job_backup_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".jobx");
             // keep the full design even if the build stops half way (a later small patch then merges into it)
             // (the job on disk is still the last build until this one saves, so its design hash stays)
             if (!patchOpen && !output.Contains("\\Claude-Runs\\"))
@@ -1328,10 +1342,14 @@ namespace IsvsMcp
         /// a series of unsaved edits.</summary>
         private ToolResult SaveOpenJob(JsonObject args)
         {
-            var output = Path.GetFullPath(Cfg.Resolve(args.Str("save_as"), false));
-            if (!output.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) output += ".jobx";
+            var name = SaveAsArg(args.Str("save_as"), false, null);
+            // a bare file name goes into the job folder (where a build that was not saved belongs), else as for any path
+            bool bare = name.IndexOfAny(new[] { '\\', '/' }) < 0 && !Path.IsPathRooted(name);
+            var output = Path.GetFullPath(bare && Cfg.JobFolder != null && Directory.Exists(Cfg.JobFolder) ? Path.Combine(Cfg.JobFolder, name) : Cfg.Resolve(name, false));
             if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
             if (File.Exists(output) && !args.Bool("overwrite")) throw new ToolException("Already exists: " + Cfg.Display(output) + " (pass overwrite=true to save over it).");
+            if (args.Bool("dry_run"))
+                return new ToolResult().Text("Save only: the job open in Vision Suite would be saved to " + Cfg.Display(output) + " (nothing pasted).\nDRY RUN — Vision Suite was not touched.");
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 var main = VisionSuiteUi.MainWindow();
@@ -1364,17 +1382,20 @@ namespace IsvsMcp
             if (!saved.Sheets.TryGetValue(sheetName, out savedSheet)) throw new ToolException("Saved job has no sheet '" + sheetName + "'.");
             int ok = 0;
             var problems = new List<string>();
-            var finalCells = sheet.Cells.Where(c => CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address) ||
-                                                   thenSteps.Any(st => (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Any(x => CellAddr.Normalize(x.Str("cell")) == c.Address))).ToList();
+            var finalCells = FinalCells(sheet, range, extraAddrs, thenSteps);
+            var savedCells = new Dictionary<string, Cell>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in savedSheet.Cells) if (!savedCells.ContainsKey(c.Address)) savedCells[c.Address] = c;
+            var finalAddrs = new HashSet<string>(finalCells.Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
             foreach (var want in finalCells)
             {
-                var got = savedSheet.Get(want.Address);
+                Cell got;
+                savedCells.TryGetValue(want.Address, out got);
                 if (got == null) { if (want.Expression.Length > 0) problems.Add(want.Address + ": missing"); continue; }
                 if (got.Expression != want.Expression) problems.Add(want.Address + ": expression is '" + Cell.Clip(got.Expression, 60) + "'");
                 else if (Json.Write(got.Enable) != Json.Write(want.Enable)) problems.Add(want.Address + ": enable is " + Json.Write(got.Enable));
                 else ok++;
             }
-            var stray = savedSheet.Cells.Where(c => CellAddr.InRange(c.Address, range) && c.Expression.Length > 0 && finalCells.All(b => b.Address != c.Address)).Select(c => c.Address).ToList();
+            var stray = savedSheet.Cells.Where(c => CellAddr.InRange(c.Address, range) && c.Expression.Length > 0 && !finalAddrs.Contains(c.Address)).Select(c => c.Address).ToList();
             if (stray.Count > 0) problems.Add("not cleared: " + string.Join(", ", stray.Take(20).ToArray()));
             var expectedErrors = Formula.ExpectedErrors(savedSheet);
             var cachedErrors = savedSheet.Cells.Where(c => c.IsError && !expectedErrors.Contains(c.Address)).ToList();
@@ -1388,6 +1409,9 @@ namespace IsvsMcp
                     sb.AppendLine("  " + g.Key + ": " + string.Join(", ", g.Select(c => c.Address).Take(15).ToArray()) + (g.Count() > 15 ? " …" : ""));
             }
             else sb.AppendLine("No " + (expectedErrors.Count > 0 ? "other " : "") + "cell shows #ERR on the image Vision Suite had loaded.");
+            var licence = LicenceErrors(savedSheet);
+            if (licence.Count > 0)
+                sb.AppendLine("LICENCE: " + licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLost);
             if (expectedErrors.Count > 0)
                 sb.AppendLine("#ERR expected without a PLC/FTP/TCP partner on the PC (" + expectedErrors.Count + ": communications, Online-only and cells fed by them; " +
                               "check them on the camera): " + ErrorGroups(savedSheet.Cells.Where(c => expectedErrors.Contains(c.Address))));
@@ -1456,6 +1480,11 @@ namespace IsvsMcp
             var a = JobArchive.Load(saved);
             Sheet sh;
             if (!a.Sheets.TryGetValue(sheetName, out sh)) sh = a.Sheets.Values.First();
+            // a lost tool licence fails the tools whatever the design does, and the reasons below then mislead ("Error.",
+            // "the pattern did not train", input argument errors in every find): name the cause first
+            var licence = LicenceErrors(sh);
+            if (licence.Count > 0)
+                return licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLost;
             var a0 = sh.Get("A0");
             var img = a0 != null && a0.Result is JsonObject ? ((JsonObject)a0.Result).Str("name") : null;
             if (string.IsNullOrEmpty(img)) return "could not tell which image Vision Suite had loaded (A0 has no image name).";
@@ -1528,6 +1557,63 @@ namespace IsvsMcp
                     precision, v.Num("min_precision", 0.9), recall, v.Num("min_recall", 0.8), string.Join(" ", off));
             }
             return null;
+        }
+
+        private static readonly Regex LicenceRx = new Regex(@"licen[cs]e", RegexOptions.IgnoreCase);
+
+        /// <summary>The cells whose #ERR says the tool has no licence ("Licenses not found."), in row order. On the emulator the
+        /// tool licence (PatMax RedLine, Filter) can be lost after some time or several builds (2026-10-20 and 21): those
+        /// tools fail, every cell fed by them shows "Error in input arguments", whatever the design.</summary>
+        internal static List<Cell> LicenceErrors(Sheet sh)
+        {
+            return sh.Cells.Where(c => c.IsError && LicenceRx.IsMatch(c.ErrorMessage ?? "")).OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+        }
+
+        /// <summary>The cause and the way out when cells show "Licenses not found".</summary>
+        internal const string LicenceLost =
+            "the emulator has lost its tool licence (it happens after some time or several builds), so these tools and every cell fed by them fail and the other " +
+            "checks say nothing about the design. Restart the emulator (workspace_setup action='switch_emulator'), check that the CodeMeter key is plugged in " +
+            "(CodeMeter Control Center lists it), then build again.";
+
+        /// <summary>
+        /// The save_as a build uses: as given, else for an edit of the open job (start_from 'open') base_job, the job's own
+        /// file; ".jobx" is added when missing. A name with no file name in it is refused: an edit without save_as once saved
+        /// the job as ".jobx" and its design as ".design.json" next to it (2026-10-21).
+        /// </summary>
+        internal static string SaveAsArg(string saveAs, bool patchOpen, string baseJob)
+        {
+            var outArg = (saveAs ?? (patchOpen ? baseJob : null) ?? "").Trim().Trim('"').Trim();
+            if (!outArg.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) outArg += ".jobx";
+            int cut = Math.Max(outArg.LastIndexOf('\\'), outArg.LastIndexOf('/'));
+            if (outArg.Substring(cut + 1, outArg.Length - cut - 1 - ".jobx".Length).Trim().Length == 0)
+                throw new ToolException(string.IsNullOrWhiteSpace(saveAs)
+                    ? "save_as is required: the job's file name, e.g. 'Cap-Check.jobx' (start_from 'open' saves over base_job when save_as is left out)."
+                    : "save_as '" + saveAs + "' has no file name: give one, e.g. 'Cap-Check.jobx'.");
+            return outArg;
+        }
+
+        /// <summary>The design's cells as the finished job holds them: the paste block, the single cells outside it and the
+        /// cells of the 'then' steps (at their last value).</summary>
+        private static List<Cell> FinalCells(Sheet sheet, string range, List<string> extraAddrs, List<JsonObject> thenSteps)
+        {
+            var thenAddrs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in thenSteps.SelectMany(st => (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>()))
+            {
+                int col, row;
+                if (CellAddr.TryParse(x.Str("cell"), out col, out row)) thenAddrs.Add(CellAddr.Format(col, row));
+            }
+            return sheet.Cells.Where(c => CellAddr.InRange(c.Address, range) || extraAddrs.Contains(c.Address) || thenAddrs.Contains(c.Address)).ToList();
+        }
+
+        /// <summary>The cells of the design a saved job lacks: a formula or text where the saved cell is absent or empty. The
+        /// build pastes them again (a row band lost while Vision Suite was still busy creating an Edge AI tool).</summary>
+        private static List<Cell> MissingCells(string savedFile, string sheetName, List<Cell> finalCells)
+        {
+            var archive = JobArchive.Load(savedFile);
+            Sheet sh;
+            if (!archive.Sheets.TryGetValue(sheetName, out sh)) return new List<Cell>();
+            var have = new HashSet<string>(sh.Cells.Where(c => c.Expression.Length > 0).Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            return finalCells.Where(c => c.Expression.Length > 0 && !have.Contains(c.Address)).ToList();
         }
 
         /// <summary>#ERR cells grouped by message, e.g. "Discrete output functions cannot run offline.: Y67, Y68; Error.: B39".</summary>

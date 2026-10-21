@@ -32,15 +32,22 @@ namespace IsvsMcp
             public string BackupPath;       // where to save the currently open job first (null = no backup: nothing open is replaced)
             public bool DiscardCurrent;     // the user said the open job may be discarded (no backup needed)
             public Func<string, string> FindJobFile;   // job name -> its .jobx (to tell whether the open job has unsaved changes)
-            /// <summary>The block as paste parts (top-left cell → CopyBufferObject). Normally one part: a 6,000-cell,
-            /// 930 KB block pastes fine in one go. "WebException: NotFound" on a paste means Vision Suite rejected a
-            /// cell's content (bad cell name, unsupported function form), not the size — fix the content.</summary>
+            /// <summary>The block as paste parts (top-left cell → CopyBufferObject): one part for a small block, row bands
+            /// for a large one or one with an Edge AI tool (<see cref="ChunkBytesFor"/>). "WebException: NotFound" on a
+            /// paste means Vision Suite rejected a cell's content (bad cell name, unsupported function form), not the size
+            /// — fix the content; a paste that only does not show in time was slow.</summary>
             public readonly List<KeyValuePair<string, JsonObject>> Chunks = new List<KeyValuePair<string, JsonObject>>();
-            public string FirstCell;        // a non-empty pasted cell, used to see the paste land
+            public string FirstCell;        // a pasted cell that shows plain text or a number (LandProbe), used to see the paste land
             public string EditorDir;
             public readonly List<KeyValuePair<string, JsonObject>> Extras = new List<KeyValuePair<string, JsonObject>>(); // single cells outside the block
+            /// <summary>Edge AI tool cells, pasted one by one after the block, each followed by <see cref="SingleWaitMs"/>
+            /// (see <see cref="HoldOut"/>).</summary>
+            public readonly List<KeyValuePair<string, JsonObject>> Singles = new List<KeyValuePair<string, JsonObject>>();
             public Action<string> OnStep;   // progress for the user (each logged step)
             public List<Cell> BlockCells;   // every pasted cell, to find the one Vision Suite refuses (blank builds)
+            /// <summary>The cells of the design a saved job file lacks (null: not checked). They are pasted again and the
+            /// job saved once more before the checks; still missing after that, the build fails.</summary>
+            public Func<string, List<Cell>> Missing;
         }
 
         public sealed class ThenStep
@@ -52,8 +59,8 @@ namespace IsvsMcp
             public string ImagePath;   // or an image file to open instead
         }
 
-        /// <summary>Largest serialized CopyBufferObject sent in one paste. Default: everything in one paste; set
-        /// ISVS_MCP_PASTE_BYTES (e.g. 100000) to split a block into row bands, which helps pin down a rejected cell.</summary>
+        /// <summary>Largest serialized CopyBufferObject sent in one paste. Default: everything in one paste (up to
+        /// <see cref="LargeBlockBytes"/>); set ISVS_MCP_PASTE_BYTES (e.g. 100000) to split every block into row bands.</summary>
         public static int ChunkBytes
         {
             get
@@ -69,14 +76,39 @@ namespace IsvsMcp
         /// each pasted once Vision Suite was idle again, it landed in 6 s (2026-10-15).</summary>
         public const int EdgeAiChunkBytes = 15000;
 
+        /// <summary>A block holding more than this (cells as stored) is pasted in row bands of <see cref="LargeBlockBandBytes"/>
+        /// even without an Edge AI tool. Pasted whole, a 2,407-cell, 404 KB block did not show in the sheet within the 15 s
+        /// the connector waited, while each half pasted fine on its own and 15 KB bands built it (2026-10-20); one of two
+        /// tries of a 1,435-cell block did the same.</summary>
+        public const int LargeBlockBytes = 150000;
+        public const int LargeBlockBandBytes = 50000;
+
         /// <summary>The paste size for a block: ISVS_MCP_PASTE_BYTES when set, row bands when the block holds an Edge AI
-        /// (or ViDi EL / OneVision) tool, otherwise the whole block in one paste.</summary>
+        /// (or ViDi EL / OneVision) tool or more than <see cref="LargeBlockBytes"/>, otherwise the whole block in one paste.</summary>
         public static int ChunkBytesFor(IEnumerable<Cell> block)
         {
             int set;
             var env = Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES");
             if (env != null && int.TryParse(env, out set) && set > 1000) return set;
-            return HoldsEdgeAi(block) ? EdgeAiChunkBytes : ChunkBytes;
+            if (HoldsEdgeAi(block)) return EdgeAiChunkBytes;
+            return StoredBytes(block) > LargeBlockBytes ? LargeBlockBandBytes : ChunkBytes;
+        }
+
+        /// <summary>Why a block goes in row bands, for the build's plan ("" when it is pasted whole).</summary>
+        public static string BandReason(IEnumerable<Cell> block)
+        {
+            int set;
+            var env = Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES");
+            if (env != null && int.TryParse(env, out set) && set > 1000) return "row bands of ISVS_MCP_PASTE_BYTES";
+            if (HoldsEdgeAi(block)) return "row bands, because Vision Suite creates the Edge AI tool while it pastes";
+            if (StoredBytes(block) > LargeBlockBytes) return "row bands, because a block over " + (LargeBlockBytes / 1000) + " KB pasted whole can take longer to show than a paste is waited for";
+            return "";
+        }
+
+        /// <summary>The cells' size as stored (the row bands are measured in it; a paste buffer is a little larger).</summary>
+        public static long StoredBytes(IEnumerable<Cell> cells)
+        {
+            return cells == null ? 0 : cells.Sum(c => (long)Json.Write(c.Raw).Length + 1);
         }
 
         /// <summary>True when one of the cells is an Edge AI, ViDi EL or OneVision tool.</summary>
@@ -84,6 +116,49 @@ namespace IsvsMcp
         {
             return cells != null && cells.Any(c => EdgeAiState.IsLearnedTool(c.Expression));
         }
+
+        /// <summary>
+        /// Edge AI tool cells (EdgeAIClassify, EdgeAISegment, EdgeAIAnomalyDetect, EdgeAIRead, the ViDiEL* names of older
+        /// firmware, OneVision) are left out of the block's row bands and pasted one by one after it, each followed by
+        /// <see cref="SingleWaitMs"/>. Vision Suite creates the tool (its model and workspace) while it pastes, and a band
+        /// pasted meanwhile can be lost: a 4,949-cell design with five EdgeAIClassify cells in rows 341-345 lost its last row
+        /// (B372:O372), and with the Edge AI table moved up, rows 344-345 and about 56 later cells; the same design with
+        /// the five cells pasted one by one after the rest, 4 s apart, landed 4,949 of 4,949 (2026-10-21).
+        /// </summary>
+        public static bool HoldOut(Cell c)
+        {
+            return c != null && EdgeAiState.IsLearnedTool(c.Expression);
+        }
+
+        /// <summary>The wait after each Edge AI tool cell pasted on its own (see <see cref="HoldOut"/>).</summary>
+        public const int SingleWaitMs = 4000;
+
+        /// <summary>The Edge AI tool cells of a design, pasted one by one after the block (see <see cref="HoldOut"/>), in row order.</summary>
+        public static List<KeyValuePair<string, JsonObject>> SinglesOf(IEnumerable<Cell> cells)
+        {
+            return cells.Where(HoldOut).OrderBy(c => c.Row).ThenBy(c => c.Col)
+                        .Select(c => new KeyValuePair<string, JsonObject>(c.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { c }, c.Address))).ToList();
+        }
+
+        /// <summary>
+        /// The cell a paste is seen to land by: the first, row by row, that shows plain text or a number in the grid. An
+        /// image cell (Filter, AcquireImage) shows nothing that tells it from an empty cell, so a build with a Filter in B2
+        /// was taken for refused twice in a row (2026-10-20). Text first, then a number, then a formula that reads no image
+        /// directly, then any formula; never an Edge AI tool cell (pasted later). Null when no cell shows anything.
+        /// </summary>
+        public static Cell LandProbe(IEnumerable<Cell> cells)
+        {
+            var list = (cells ?? new List<Cell>()).Where(c => c.Expression.Trim().Length > 0 && !HoldOut(c)).OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+            double d;
+            return list.FirstOrDefault(c => c.IsText && c.Expression.Substring(1).Trim().Length > 0)
+                ?? list.FirstOrDefault(c => double.TryParse(c.Expression.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d))
+                ?? list.FirstOrDefault(c => !c.IsText && !ReadsImageRx.IsMatch(c.Expression))
+                ?? list.FirstOrDefault(c => !c.IsText);
+        }
+
+        // a formula that takes the acquired image (A0) returns an image or a tool's result structure, not a value the grid shows
+        private static readonly System.Text.RegularExpressions.Regex ReadsImageRx =
+            new System.Text.RegularExpressions.Regex(@"(?<![A-Za-z0-9_$])\$?A\$?0(?![0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         /// <summary>Selects a cell: near the top via the grid itself (a real cell selection, fast for low rows),
         /// further down via the formula bar's address box.</summary>
@@ -110,55 +185,135 @@ namespace IsvsMcp
             VisionSuiteUi.SelectCell(display, address);
         }
 
-        /// <summary>Checks the paste bands without Vision Suite: a block with an Edge AI tool goes in row bands of about
-        /// <see cref="EdgeAiChunkBytes"/> that cover every row once and every cell once; one without goes whole.</summary>
+        /// <summary>Checks the paste and build rules without Vision Suite: a block with an Edge AI tool goes in row bands of
+        /// about <see cref="EdgeAiChunkBytes"/> without its Edge AI cells (pasted on their own after it), a block over
+        /// <see cref="LargeBlockBytes"/> in bands of <see cref="LargeBlockBandBytes"/>, a small one whole; the bands cover every
+        /// row once and every cell once. Also the cell a paste is seen to land by, the land and save waits, the pastes that
+        /// put missing cells back, the save name and the licence errors a check names.</summary>
         public static List<string> PasteSelfTest()
         {
             var fails = new List<string>();
-            if (Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES") != null) return fails;   // the variable decides then
-            Func<bool, List<Cell>> block = edgeAi =>
+            BuildRuleChecks(fails);
+            if (Environment.GetEnvironmentVariable("ISVS_MCP_PASTE_BYTES") != null) return fails;   // the variable decides the bands then
+            Func<int, int, List<Cell>> block = (rows, textLength) =>
             {
                 var cells = new List<Cell>();
-                for (int r = 0; r < 30; r++)
+                for (int r = 0; r < rows; r++)
                     for (int c = 1; c <= 8; c++)
-                        cells.Add(Cell.Create(CellAddr.Format(c, r), "'" + new string('x', 70)));
-                if (edgeAi) cells[17 * 8 + 2] = Cell.Create("D17", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)");
+                        cells.Add(Cell.Create(CellAddr.Format(c, r), "'" + new string('x', textLength)));
                 return cells;
             };
-            var plain = block(false);
-            var whole = SplitIntoChunks(plain, 1, 0, 8, 29);
-            if (whole.Count != 1) fails.Add("a block without Edge AI is pasted whole (" + whole.Count + " parts)");
-            var ai = block(true);
-            var bands = SplitIntoChunks(ai, 1, 0, 8, 29);
-            if (bands.Count < 2) fails.Add("a block with an Edge AI tool is pasted in row bands (" + bands.Count + " part)");
-            int inBands = 0, nextRow = 0;
-            foreach (var band in bands)
+            // bands that follow each other row by row, each within the limit, together every cell that is not held out
+            Action<List<Cell>, int, int, string> checkBands = (cells, rows, limit, what) =>
             {
-                inBands += ((List<object>)band.Value["cells"]).Count;
-                var range = Json.AsString(band.Value["range"]).Split(':');
-                int c0, r0, c1, r1;
-                CellAddr.TryParse(range[0], out c0, out r0);
-                CellAddr.TryParse(range[1], out c1, out r1);
-                if (r0 != nextRow || c0 != 1 || c1 != 8) fails.Add("band " + Json.AsString(band.Value["range"]) + " does not follow row " + (nextRow - 1));
-                nextRow = r1 + 1;
-                // a band holds whole rows up to the limit, measured on the cells as stored (a text cell's buffer also
-                // carries its text as the result, so the clipboard is larger)
-                long stored = ai.Where(c => c.Row >= r0 && c.Row <= r1).Sum(c => (long)Json.Write(c.Raw).Length + 1);
-                if (stored > EdgeAiChunkBytes) fails.Add("band " + Json.AsString(band.Value["range"]) + " holds " + stored + " bytes of cells");
-            }
-            if (inBands != ai.Count || nextRow != 30) fails.Add("the bands hold " + inBands + " of " + ai.Count + " cells and end at row " + (nextRow - 1));
+                var bands = SplitIntoChunks(cells, 1, 0, 8, rows - 1);
+                if (bands.Count < 2) fails.Add(what + " is pasted in row bands (" + bands.Count + " part)");
+                int inBands = 0, nextRow = 0;
+                foreach (var band in bands)
+                {
+                    var bandCells = ((List<object>)band.Value["cells"]).OfType<List<object>>().Select(raw => Json.AsString(raw[0])).ToList();
+                    inBands += bandCells.Count;
+                    if (cells.Where(HoldOut).Any(c => bandCells.Contains(c.Address))) fails.Add("band " + Json.AsString(band.Value["range"]) + " holds an Edge AI tool cell");
+                    var range = Json.AsString(band.Value["range"]).Split(':');
+                    int c0, r0, c1, r1;
+                    CellAddr.TryParse(range[0], out c0, out r0);
+                    CellAddr.TryParse(range[1], out c1, out r1);
+                    if (r0 != nextRow || c0 != 1 || c1 != 8) fails.Add("band " + Json.AsString(band.Value["range"]) + " does not follow row " + (nextRow - 1));
+                    nextRow = r1 + 1;
+                    // a band holds whole rows up to the limit, measured on the cells as stored (a text cell's buffer also
+                    // carries its text as the result, so the clipboard is larger)
+                    long stored = StoredBytes(cells.Where(c => c.Row >= r0 && c.Row <= r1 && !HoldOut(c)));
+                    if (stored > limit) fails.Add("band " + Json.AsString(band.Value["range"]) + " holds " + stored + " bytes of cells (limit " + limit + ")");
+                }
+                int pasted = cells.Count(c => !HoldOut(c));
+                if (inBands != pasted || nextRow != rows) fails.Add(what + ": the bands hold " + inBands + " of " + pasted + " cells and end at row " + (nextRow - 1));
+            };
+            var plain = block(30, 70);
+            var whole = SplitIntoChunks(plain, 1, 0, 8, 29);
+            if (whole.Count != 1) fails.Add("a small block without Edge AI is pasted whole (" + whole.Count + " parts)");
+            var ai = block(30, 70);
+            ai[17 * 8 + 2] = Cell.Create("D17", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)");
+            checkBands(ai, 30, EdgeAiChunkBytes, "a block with an Edge AI tool");
+            var singles = SinglesOf(ai);
+            if (singles.Count != 1 || singles[0].Key != "D17" || Json.AsString(singles[0].Value["range"]) != "D17")
+                fails.Add("the Edge AI tool cell D17 is pasted on its own after the block (" + singles.Count + " single paste(s))");
+            var large = block(80, 300);
+            if (StoredBytes(large) <= LargeBlockBytes) fails.Add("the large test block is over " + LargeBlockBytes + " bytes (" + StoredBytes(large) + ")");
+            checkBands(large, 80, LargeBlockBandBytes, "a block over " + (LargeBlockBytes / 1000) + " KB without Edge AI");
+            if (BandReason(plain).Length != 0 || BandReason(large).Length == 0 || BandReason(ai).IndexOf("Edge AI", StringComparison.Ordinal) < 0)
+                fails.Add("the build's plan says why a block goes in row bands");
             if (!HoldsEdgeAi(ai) || HoldsEdgeAi(plain) || !HoldsEdgeAi(new[] { Cell.Create("A3", "ViDiELClassify($A$0,0,0,0,1,1,9,9,0,0,0,70,1)") }))
                 fails.Add("Edge AI tools are recognised (EdgeAI*, ViDiEL*)");
+            foreach (var f in new[] { "EdgeAISegment($A$0,0,0,0,0,0,100,100,0,32,50,0)", "EdgeAIAnomalyDetect($A$0,0,0,0,0,0,9,9,0)", "EdgeAIRead($A$0,0,0,0,0,0,9,9,0)", "ViDiELClassify($A$0,0,0,0,1,1,9,9,0,0,0,70,1)" })
+                if (!HoldOut(Cell.Create("C3", f))) fails.Add("an Edge AI tool is pasted on its own: " + f);
+            if (HoldOut(Cell.Create("C3", "GetX($D$22,0)")) || HoldOut(Cell.Create("C3", "'EdgeAIClassify")))
+                fails.Add("only Edge AI tool cells are pasted on their own (not cells that read them, not text)");
             return fails;
         }
 
+        /// <summary>The checks of <see cref="PasteSelfTest"/> that do not depend on ISVS_MCP_PASTE_BYTES.</summary>
+        private static void BuildRuleChecks(List<string> fails)
+        {
+            Action<bool, string> check = (ok, what) => { if (!ok) fails.Add(what); };
+            // the cell a paste is seen to land by shows text or a number, never an image
+            Func<string[][], string> probe = list => { var p = LandProbe(list.Select(x => Cell.Create(x[0], x[1]))); return p == null ? null : p.Address; };
+            var filter = new[] { "B2", "Filter($A$0,0,0,0,0,0,2368,1120,0,0,3,3)" };
+            check(probe(new[] { filter, new[] { "C2", "12" }, new[] { "B3", "'Title" } }) == "B3", "the landed check reads a text cell, not the Filter image in B2");
+            check(probe(new[] { filter, new[] { "C2", "12" } }) == "C2", "without text, the landed check reads a number");
+            check(probe(new[] { filter, new[] { "C2", "GetX($D$22,0)" } }) == "C2", "without text or a number, a formula that reads no image");
+            check(probe(new[] { filter }) == "B2", "a block of image cells only is still checked");
+            check(probe(new[] { new[] { "B2", "" }, new[] { "C2", "'  " } }) == null, "formatted empty cells show nothing to check");
+            check(probe(new[] { new[] { "J341", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)" }, new[] { "B342", "'Slot 2" } }) == "B342",
+                  "the landed check never reads an Edge AI tool (it is pasted after the block)");
+            // the land wait grows with the block and has an end
+            var small = new List<Cell> { Cell.Create("B2", "'x") };
+            var big = Enumerable.Range(0, 1500).Select(i => Cell.Create(CellAddr.Format(1 + i % 8, i / 8), "'" + new string('x', 230))).ToList();
+            var huge = Enumerable.Range(0, 3200).Select(i => Cell.Create(CellAddr.Format(1 + i % 8, i / 8), "'" + new string('x', 900))).ToList();
+            check(LandWaitMs(small) == 15000 && LandWaitMs(new[] { Cell.Create("D17", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)") }) == 45000,
+                  "a small block is waited for 15 s, one with an Edge AI tool 45 s");
+            check(LandWaitMs(big) > 30000 && LandWaitMs(big) < 60000, "a block of about 400 KB is waited for longer (" + LandWaitMs(big) + " ms)");
+            check(LandWaitMs(huge) == 180000, "the land wait ends at 3 minutes (" + LandWaitMs(huge) + " ms)");
+            // missing cells go back in runs of neighbours (a wider range would clear the cells between), Edge AI tools alone
+            var row = Enumerable.Range(1, 14).Select(c => Cell.Create(CellAddr.Format(c, 372), "'r" + c)).ToList();
+            var parts = RepairParts(row);
+            check(parts.Count == 1 && Json.AsString(parts[0].Value["range"]) == "B372:O372" && ((List<object>)parts[0].Value["cells"]).Count == 14,
+                  "a whole missing row goes back in one paste of exactly B372:O372");
+            row.RemoveAt(1);
+            row.Add(Cell.Create("J341", "EdgeAIClassify($A$0,0,0,0,10,10,100,100,0,$I$7,1,70,0)"));
+            parts = RepairParts(row);
+            check(parts.Select(p => Json.AsString(p.Value["range"])).SequenceEqual(new[] { "B372", "D372:O372", "J341" }),
+                  "missing cells with a gap go back as two pastes, the Edge AI tool on its own last: " + string.Join(" ", parts.Select(p => Json.AsString(p.Value["range"])).ToArray()));
+            // the save wait grows with the job's run time
+            check(SaveWaitMs(null) == 90000 && SaveWaitMs("Total: 0.2 ms") == 90006, "a save is waited for 90 s");
+            check(SaveWaitMs("Total: 1500.0 ms") == 135000 && SaveWaitMs("Total: 1,500.0 ms") == 135000 && SaveWaitMs("Total: 1500,0 ms") == 135000,
+                  "a job that runs 1.5 s is waited for 135 s (" + SaveWaitMs("Total: 1,500.0 ms") + ")");
+            check(SaveWaitMs("Total: 60000 ms") == 300000, "the save wait ends at 5 minutes");
+            // the save name: base_job for an edit of the open job, never a nameless ".jobx"
+            Func<string, bool, string, string> saveName = (s, open, b) => { try { return Toolbox.SaveAsArg(s, open, b); } catch (ToolException) { return null; } };
+            check(saveName(null, true, @"C:\x\Stack.jobx") == @"C:\x\Stack.jobx", "an edit of the open job without save_as saves over base_job");
+            check(saveName("Cap-Check", false, null) == "Cap-Check.jobx" && saveName(@"C:\x\New.jobx", true, @"C:\x\Stack.jobx") == @"C:\x\New.jobx", "save_as is used as given (.jobx added)");
+            check(saveName(null, false, null) == null && saveName(".jobx", false, null) == null && saveName(@"C:\x\.jobx", true, @"C:\x\Stack.jobx") == null && saveName("Accounts/A/ ", false, null) == null,
+                  "a save name without a file name is refused");
+            // a licence lost on the emulator is named as the cause
+            var sh = new Sheet(new JsonObject());
+            var trained = sh.GetOrCreate("D40");
+            trained.Expression = "TrainPatMaxRedLine($A$0,0,0,0,10,10,100,100,0,0)";
+            trained.Result = Json.Parse("{\"$type\":\"Error\",\"message\":\"Licenses not found.\",\"status\":-2147483517}");
+            var find = sh.GetOrCreate("D45");
+            find.Expression = "FindPatMaxRedLine($A$0,0,0,0,10,10,100,100,0,$D$40,1,50)";
+            find.Result = Json.Parse("{\"$type\":\"Error\",\"message\":\"Error in input arguments.\",\"status\":-1}");
+            var lic = Toolbox.LicenceErrors(sh);
+            check(lic.Count == 1 && lic[0].Address == "D40", "a 'Licenses not found' cell is found (and only that one)");
+        }
+
         /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most <see cref="ChunkBytesFor"/>
-        /// each (a row is never split).</summary>
+        /// each (a row is never split). Edge AI tool cells are left out (their addresses are cleared with the band): they
+        /// are pasted on their own afterwards (<see cref="HoldOut"/>, <see cref="SinglesOf"/>).</summary>
         public static List<KeyValuePair<string, JsonObject>> SplitIntoChunks(IList<Cell> block, int c0, int r0, int c1, int r1)
         {
             int maxBytes = ChunkBytesFor(block);
             var chunks = new List<KeyValuePair<string, JsonObject>>();
-            var byRow = block.GroupBy(c => c.Row).ToDictionary(g => g.Key, g => g.ToList());
+            var byRow = block.Where(c => !HoldOut(c)).GroupBy(c => c.Row).ToDictionary(g => g.Key, g => g.ToList());
             int start = r0; long size = 0;
             var cur = new List<Cell>();
             Action<int> emit = end =>
@@ -217,7 +372,7 @@ namespace IsvsMcp
             }
             int filmPos = -1;   // the filmstrip frame the build is on (counted: the thumbnail highlight does not follow)
             if (!string.IsNullOrEmpty(plan.ImagePath)) step(OpenImage(main, plan.ImagePath));
-            else if (!string.IsNullOrEmpty(plan.Frame)) step(GoToFrame(main, plan.Frame, ref filmPos));
+            else if (!string.IsNullOrEmpty(plan.Frame)) step(GoToFrame(main, plan.Frame, ref filmPos, plan.StartBlank ? BlankJobPress(main, step) : null));
 
             int strayBefore = VisionSuiteUi.StrayEditsCancelled;
             Action strayNote = () =>
@@ -225,9 +380,12 @@ namespace IsvsMcp
                 int n = VisionSuiteUi.StrayEditsCancelled - strayBefore;
                 if (n > 0) step("Cancelled " + n + " formula edit(s) left open in the formula bar with its red X (keys typed into Vision Suite while the build had it in front)");
             };
+            bool blockPaste = true;   // a refusal the refused-cell search can look for: the block's own paste
             try
             {
                 PasteAll(main, plan, step);
+                blockPaste = false;
+                PasteSingles(main, plan, step);
                 foreach (var t in plan.Then)
                 {
                     bool byFrame = string.IsNullOrEmpty(t.ImagePath) && !string.IsNullOrEmpty(t.Frame);
@@ -264,21 +422,29 @@ namespace IsvsMcp
                 // "WebException: NotFound" names no cell: find it by pasting parts of the block into a blank job (not when
                 // the stray edit explains it: the halves would paste fine and the search would take minutes)
                 string found = null;
+                // the cells of the block's own paste (the Edge AI tools are pasted on their own after it, and a single paste
+                // or a 'then' step names its cell)
+                var pasted = plan.BlockCells == null ? new List<Cell>() : plan.BlockCells.Where(c => !HoldOut(c)).ToList();
                 if (stray) found = strayHint;
-                // an Edge AI paste that only did not show in time (Vision Suite named nothing) was slow, not refused: the
-                // search would paste halves into blank jobs for nothing and blame "cells together"
-                else if (ex.Message.IndexOf("did not appear in Vision Suite", StringComparison.OrdinalIgnoreCase) >= 0 && HoldsEdgeAi(plan.BlockCells))
-                    found = " The design holds an Edge AI tool, which Vision Suite creates while it pastes, and it named no refused cell: it was slow, not " +
-                            "refusing. Build again (it is pasted in row bands of " + (ChunkBytesFor(plan.BlockCells) / 1000) + " KB); a smaller ISVS_MCP_PASTE_BYTES makes the bands smaller.";
-                else if (plan.StartBlank && plan.BlockCells != null && plan.BlockCells.Count > 1 && IsRefusedPaste(ex.Message))
+                else if (blockPaste && plan.StartBlank && pasted.Count > 1 && IsRefusedPaste(ex.Message))
                 {
                     try
                     {
-                        step("Vision Suite refused the paste without naming the cell: finding it by pasting parts of the block into a blank job");
-                        var bad = FindRefusedCell(main, plan, plan.BlockCells, step);
+                        // Vision Suite showed "WebException: NotFound" (it refused something), or showed nothing and the
+                        // paste did not appear, twice
+                        bool named = ex.Message.IndexOf("did not appear in Vision Suite", StringComparison.OrdinalIgnoreCase) < 0;
+                        step("Vision Suite " + (named ? "refused the paste without naming the cell" : "did not show the paste and named no cell") +
+                             ": finding the cell by pasting parts of the block into a blank job");
+                        var bad = FindRefusedCell(main, plan, pasted, step);
+                        // both halves landing after a paste that did not appear means it was slow, not refused (a 404 KB block
+                        // pasted whole, 2026-10-20): "cells together" sent people looking for a name used twice
                         found = bad != null
                             ? " The refused cell is " + bad.Address + ": " + bad.Expression + " (found by pasting parts of the block into a blank job). Change that cell (read_guide 'spreadsheet-primer' lists the paste rules) and build again."
-                            : " No single cell is refused on its own: the refusal comes from cells together (for example a name used twice).";
+                            : named ? " No single cell is refused on its own: the refusal comes from cells together (for example a name used twice)."
+                            : " Each part of the block pastes on its own and Vision Suite named no cell, so no cell is refused: the paste was only slow to show (timing), " +
+                              "not refused because of a cell or a name used twice. Build again" +
+                              (plan.Chunks.Count > 1 ? " (it was pasted in " + plan.Chunks.Count + " row bands; a smaller ISVS_MCP_PASTE_BYTES makes them smaller)."
+                                                     : "; ISVS_MCP_PASTE_BYTES=" + LargeBlockBandBytes + " pastes it in row bands.");
                     }
                     catch (ToolException tx) { found = " " + tx.Message; Log.Write("Refused cell search: " + tx.Message); }
                     catch (Exception bx) { Log.Write("Could not find the refused cell: " + bx.Message); }
@@ -296,17 +462,29 @@ namespace IsvsMcp
             if (target == null) throw new ToolException("verify needs a file to check: give save_as, or the check copy's path.");
             byte[] previous = null;
             var previousStamp = DateTime.MinValue;
-            if (plan.SaveAs != null && plan.Verify != null && File.Exists(plan.SaveAs))
+            if (plan.SaveAs != null && (plan.Verify != null || plan.Missing != null) && File.Exists(plan.SaveAs))
             {
                 previous = File.ReadAllBytes(plan.SaveAs);
                 previousStamp = File.GetLastWriteTimeUtc(plan.SaveAs);
             }
-            SaveJobAs(main, target, plan.SaveAs == null || plan.Overwrite, step);
-            if (plan.Verify != null)
+            SaveBuild(main, target, plan.SaveAs == null || plan.Overwrite, step);
+            // cells of the design the saved file lacks (a band lost while Vision Suite was still busy) are pasted again and the
+            // job saved once more; a build that still lacks them fails like a failed check (one saved without its last row
+            // while its checks passed, 2026-10-21)
+            string lacking = null;
+            if (plan.Missing != null)
             {
-                string why;
-                try { why = plan.Verify(target, step); }
-                catch (Exception vx) { why = "the check could not run (" + vx.Message + ")."; }
+                try { lacking = RepairMissing(main, plan, target, step); }
+                catch (ToolException rx) { lacking = "the saved job lacks cells of the design, and pasting them again stopped: " + rx.Message; }
+            }
+            if (lacking != null || plan.Verify != null)
+            {
+                string why = lacking;
+                if (why == null)
+                {
+                    try { why = plan.Verify(target, step); }
+                    catch (Exception vx) { why = "the check could not run (" + vx.Message + ")."; }
+                }
                 if (why != null)
                 {
                     string putBack = null;
@@ -314,7 +492,8 @@ namespace IsvsMcp
                     if (putBack != null) step(putBack);
                     bool reset = plan.BaseJob != null || plan.StartBlank;
                     ResetToClean(main, plan, step);
-                    throw new ToolException((restored ? "Verification failed, the job was NOT saved: " : "Verification failed: ") + why +
+                    var failed = lacking != null ? "The build is incomplete" : "Verification failed";
+                    throw new ToolException((restored ? failed + ", the job was NOT saved: " : failed + ": ") + why +
                                             (restored ? "" : " " + putBack) + (reset ? "" : " The job open in Vision Suite still has the change (not saved)."));
                 }
                 step("Verification passed");
@@ -336,6 +515,96 @@ namespace IsvsMcp
                 step("Vision Suite was reset to a clean " + (plan.StartBlank ? "blank job" : "copy of " + Path.GetFileName(plan.BaseJob)) + ".");
             }
             catch (Exception) { }
+        }
+
+        /// <summary>Save Job As for the build's own save. A save that does not finish leaves the build open in Vision Suite,
+        /// complete but unsaved (nothing is reset), and the message says how to save it.</summary>
+        private static void SaveBuild(AutomationElement main, string target, bool overwrite, Action<string> step)
+        {
+            try { SaveJobAs(main, target, overwrite, step); }
+            catch (ToolException ex)
+            {
+                if (ex.Message.IndexOf("Timed out waiting for Vision Suite to save", StringComparison.OrdinalIgnoreCase) < 0) throw;
+                throw new ToolException(ex.Message + " The build is still open in Vision Suite, complete but not saved (nothing was reset). Save it with " +
+                                        "import_to_vision_suite start_from='open', save_as='" + target + "', overwrite=true and no cells (a save only), " +
+                                        "or with File > Save Job As in Vision Suite.");
+            }
+        }
+
+        /// <summary>
+        /// After the build's save: the cells of the design the saved file lacks are pasted again into the open job (runs of
+        /// neighbours in a row, Edge AI tools on their own with their wait) and the job is saved once more. Null when the file
+        /// has every cell (now), else what it still lacks.
+        /// </summary>
+        private static string RepairMissing(AutomationElement main, Plan plan, string target, Action<string> step)
+        {
+            List<Cell> missing;
+            try { missing = plan.Missing(target); }
+            catch (Exception ex) { Log.Write("Could not look for missing cells in " + target + ": " + ex.Message); return null; }
+            if (missing == null || missing.Count == 0) return null;
+            step("The saved job lacks " + missing.Count + " cell(s) of the design (" + Addresses(missing) + "): Vision Suite lost them while it pasted. Pasting them again");
+            var held = new HashSet<string>(missing.Where(HoldOut).Select(c => c.Address), StringComparer.OrdinalIgnoreCase);
+            foreach (var part in RepairParts(missing))
+            {
+                PasteCells(main, plan, new List<KeyValuePair<string, JsonObject>> { part }, "to put back cells the saved job lacked");
+                if (held.Contains(part.Key)) Thread.Sleep(SingleWaitMs);
+            }
+            Thread.Sleep(1500);
+            SaveBuild(main, target, true, step);
+            try { missing = plan.Missing(target); }
+            catch (Exception ex) { Log.Write("Could not look for missing cells in " + target + ": " + ex.Message); return null; }
+            if (missing == null || missing.Count == 0) { step("Pasted them again and saved: the saved job has every cell of the design now"); return null; }
+            return "the saved job lacks " + missing.Count + " cell(s) of the design (" + Addresses(missing) + "), also after pasting them again and saving once more.";
+        }
+
+        /// <summary>"B372, C372, D372 ...": the first addresses of a list of cells, in row order.</summary>
+        private static string Addresses(List<Cell> cells)
+        {
+            return string.Join(", ", cells.OrderBy(c => c.Row).ThenBy(c => c.Col).Take(12).Select(c => c.Address).ToArray()) + (cells.Count > 12 ? " ..." : "");
+        }
+
+        /// <summary>
+        /// The pastes that put cells back into a job: each run of neighbouring cells in a row is one paste whose range is
+        /// exactly that run (a wider range would clear the cells between), in row order; then each Edge AI tool cell on its
+        /// own (see <see cref="HoldOut"/>).
+        /// </summary>
+        public static List<KeyValuePair<string, JsonObject>> RepairParts(IEnumerable<Cell> cells)
+        {
+            var list = cells.ToList();
+            var parts = new List<KeyValuePair<string, JsonObject>>();
+            var run = new List<Cell>();
+            Action flush = () =>
+            {
+                if (run.Count == 0) return;
+                parts.Add(new KeyValuePair<string, JsonObject>(run[0].Address, VisionSuiteBridge.BuildCopyBuffer(run.ToList(), null)));
+                run.Clear();
+            };
+            foreach (var c in list.Where(x => !HoldOut(x)).OrderBy(x => x.Row).ThenBy(x => x.Col))
+            {
+                var last = run.Count > 0 ? run[run.Count - 1] : null;
+                if (last != null && (c.Row != last.Row || c.Col != last.Col + 1)) flush();
+                run.Add(c);
+            }
+            flush();
+            parts.AddRange(SinglesOf(list));
+            return parts;
+        }
+
+        /// <summary>
+        /// A Record/Playback press while the build's job is still blank (only A0): it runs in a fraction of a millisecond,
+        /// so the status bar's Total hardly changes (0.2 ms before and after), and a frame that shows the same picture as the
+        /// one before (one file loaded twice, two frames "0008") changes nothing on the display either. Such a press failed
+        /// builds with "the job did not finish on the new frame in time" (2026-10-20). The button was enabled and pressed and
+        /// the blank job has nothing to finish, so a press with no change to see counts as done.
+        /// </summary>
+        private static Func<string, bool> BlankJobPress(AutomationElement main, Action<string> step)
+        {
+            return which =>
+            {
+                if (PressAndWait(main, which, 8000)) return true;
+                step("Pressed " + which + " in the Record/Playback filmstrip: nothing changed on the display (the same picture, or the blank job ran too fast to see); counted as done");
+                return true;
+            };
         }
 
         /// <summary>The check copy next to a job: Claude-Runs/&lt;Job&gt;__check.jobx.</summary>
@@ -390,8 +659,8 @@ namespace IsvsMcp
             Func<List<Cell>, bool> refused = part =>
             {
                 // a part is judged by a cell that shows something: a formatted empty cell (a band) never does, and
-                // judging by it blamed such a cell for every refusal (N12 in a speed panel)
-                var probe = part.FirstOrDefault(c => c.Expression.Length > 0);
+                // judging by it blamed such a cell for every refusal (N12 in a speed panel); nor does an image cell
+                var probe = LandProbe(part);
                 if (probe == null) return false;
                 tries++;
                 // a formula edit left open keeps the toolbar disabled: every try would look refused
@@ -407,13 +676,13 @@ namespace IsvsMcp
                 catch (ToolException tx) { return IsRefusedPaste(tx.Message); }
                 // no message: refused when nothing landed
                 Select(main, display, probe.Address);
-                return !WaitFor(LandWaitMs(part), () => !VisionSuiteUi.CellText(display, probe.Address).EndsWith("(Empty)"));
+                return Landed(main, display, probe.Address, LandWaitMs(part)) == null;
             };
             // neighbours stay together: a part is a run of cells in row order
             var current = cells.OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
             // first one plain text cell on its own: when Vision Suite refuses even that, it takes no pastes at all right
             // now and no cell of the design is to blame, so the search would only loop through blank jobs for minutes
-            var text = current.FirstOrDefault(c => c.Expression.StartsWith("'"));
+            var text = current.FirstOrDefault(c => c.IsText && c.Expression.Substring(1).Trim().Length > 0);
             if (text != null && refused(new List<Cell> { text }))
                 throw new ToolException("Vision Suite takes no pastes right now: even the text cell " + text.Address + " on its own did not appear, so no cell of the design is to blame. " +
                                         "Look at Vision Suite for an open dialog or a cell left in edit mode.");
@@ -433,11 +702,67 @@ namespace IsvsMcp
             return alone ? current[0] : null;
         }
 
-        /// <summary>How long a paste may take to show in the sheet: Vision Suite creates an Edge AI tool (its model and
-        /// workspace) while it pastes, which can take far longer than plain cells, the first time after a start most.</summary>
-        static int LandWaitMs(IEnumerable<Cell> cells)
+        /// <summary>How long a paste may take to show in the sheet: 15 s; 45 s with an Edge AI tool (Vision Suite creates its
+        /// model and workspace while it pastes, the first time after a start most); and 10 s more for every 100 KB of cells
+        /// above the first 100 KB (a 404 KB block did not show within 15 s, 2026-10-20), at most 3 minutes. A paste that
+        /// shows sooner is not waited for.</summary>
+        internal static int LandWaitMs(IEnumerable<Cell> cells)
         {
-            return cells != null && cells.Any(c => c.Expression.IndexOf("EdgeAI", StringComparison.OrdinalIgnoreCase) >= 0) ? 45000 : 15000;
+            var list = cells == null ? new List<Cell>() : cells.ToList();
+            long wait = list.Any(c => c.Expression.IndexOf("EdgeAI", StringComparison.OrdinalIgnoreCase) >= 0) ? 45000 : 15000;
+            wait += Math.Max(0, StoredBytes(list) - 100000) / 10;   // 10 s per 100 KB
+            return (int)Math.Min(180000, wait);
+        }
+
+        /// <summary>
+        /// Waits up to <paramref name="waitMs"/> until a cell shows something; returns what it shows, or null. The cell is
+        /// looked up once (seconds for a cell far down) and read again while the paste lands; a lookup that went stale (the
+        /// grid rebuilt its cells, e.g. right after New Job) is made again from a fresh display.
+        /// </summary>
+        private static string Landed(AutomationElement main, AutomationElement display, string address, int waitMs)
+        {
+            AutomationElement cell = null;
+            string shown = null;
+            bool ok = WaitFor(waitMs, () =>
+            {
+                try
+                {
+                    if (cell == null) cell = VisionSuiteUi.Cell(display, address);
+                    shown = Shows(cell);
+                    return shown != null;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    cell = null;
+                    VisionSuiteUi.ForgetElements();
+                    display = VisionSuiteUi.Display(main);
+                    return false;
+                }
+            });
+            return ok ? shown : null;
+        }
+
+        /// <summary>What a grid cell shows, or null while it is empty: its help text ('B2 (Float): 12.5'), or the value the
+        /// grid draws in it ("Image" for an image cell, whose help text can read like an empty cell's).</summary>
+        private static string Shows(AutomationElement cell)
+        {
+            var help = cell.Current.HelpText ?? "";
+            if (!help.EndsWith("(Empty)")) return help;
+            object p;
+            var value = cell.TryGetCurrentPattern(ValuePattern.Pattern, out p) ? (((ValuePattern)p).Current.Value ?? "").Trim() : "";
+            return value.Length > 0 && value != "(Empty)" ? value : null;
+        }
+
+        /// <summary>Pastes the Edge AI tool cells one by one after the block (see <see cref="HoldOut"/>), each followed by
+        /// <see cref="SingleWaitMs"/> while Vision Suite creates the tool.</summary>
+        private static void PasteSingles(AutomationElement main, Plan plan, Action<string> step)
+        {
+            foreach (var x in plan.Singles)
+            {
+                PasteCells(main, plan, new List<KeyValuePair<string, JsonObject>> { x }, "(an Edge AI tool, pasted on its own after the block)");
+                Thread.Sleep(SingleWaitMs);
+                step("Pasted the Edge AI tool " + x.Key + " on its own, then waited " + (SingleWaitMs / 1000) + " s while Vision Suite created it");
+            }
         }
 
         /// <summary>Pastes single cells (each its own one-cell CopyBufferObject at its own address).</summary>
@@ -454,7 +779,29 @@ namespace IsvsMcp
             }
         }
 
+        /// <summary>
+        /// Pastes the block (its parts and the single cells outside it) and waits until it shows in the sheet. A paste that
+        /// does not show and draws no message from Vision Suite is pasted once more on the same job before it counts as
+        /// refused: right after New Job replaced an open job, a small paste did not show twice and pasted fine on the next
+        /// call (2026-10-20), and the refused-cell search then cost 30-60 s and blamed "cells together".
+        /// </summary>
         private static void PasteAll(AutomationElement main, Plan plan, Action<string> step)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                int waitMs = LandWaitMs(plan.BlockCells == null ? null : plan.BlockCells.Where(c => !HoldOut(c)));
+                if (PasteAllOnce(main, plan, step, attempt, waitMs)) return;
+                if (attempt >= 2)
+                    throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty, also after pasting it a second time), and Vision Suite named no refused cell.");
+                step("The paste did not show in the sheet within " + (waitMs / 1000) + " s (cell " + plan.FirstCell + " is still empty) and Vision Suite named nothing: " +
+                     "pasting it again on the same job before looking for a refused cell");
+                VisionSuiteUi.CancelStrayEdit(main);
+                VisionSuiteUi.ForgetElements();
+            }
+        }
+
+        /// <summary>One paste of the block; false when it did not show in the sheet within <paramref name="waitMs"/>.</summary>
+        private static bool PasteAllOnce(AutomationElement main, Plan plan, Action<string> step, int attempt, int waitMs)
         {
             var display = VisionSuiteUi.Display(main);
             int cellsPasted = 0;
@@ -477,27 +824,20 @@ namespace IsvsMcp
                 cellsPasted += n;
                 if (plan.Chunks.Count + plan.Extras.Count <= 4 || n < 3) step("Pasted " + range + " (" + n + " cells, via " + how + ")");
             }
-            step("Pasted " + cellsPasted + " cells in " + (plan.Chunks.Count + plan.Extras.Count) + " paste(s), " + (pasteWatch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s");
-            if (plan.FirstCell != null)
+            step("Pasted " + cellsPasted + " cells in " + (plan.Chunks.Count + plan.Extras.Count) + " paste(s), " + (pasteWatch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s" +
+                 (attempt > 1 ? " (second time)" : ""));
+            if (plan.FirstCell == null) return true;
+            // the anchor of the last paste stays selected (and in view): selecting it again through the address box
+            // moves nothing, so the box keeps the focus and the selection looked failed
+            if (anchor == null || !string.Equals(CellAddr.Normalize(anchor), CellAddr.Normalize(plan.FirstCell), StringComparison.OrdinalIgnoreCase))
             {
-                // the anchor of the last paste stays selected (and in view): selecting it again through the address box
-                // moves nothing, so the box keeps the focus and the selection looked failed
-                if (anchor == null || !string.Equals(CellAddr.Normalize(anchor), CellAddr.Normalize(plan.FirstCell), StringComparison.OrdinalIgnoreCase))
-                {
-                    try { Select(main, display, plan.FirstCell); }
-                    catch (ToolException sx) { throw new ToolException("Pasted " + cellsPasted + " cells, but could not select " + plan.FirstCell + " to see the paste land: " + sx.Message); }
-                }
-                // the cell is looked up once (seconds for a cell far down) and read again while the paste lands
-                AutomationElement first = null;
-                Func<string> text = () =>
-                {
-                    try { if (first == null) first = VisionSuiteUi.Cell(display, plan.FirstCell); return first.Current.HelpText ?? ""; }
-                    catch (ElementNotAvailableException) { first = null; return ""; }
-                };
-                if (!WaitFor(LandWaitMs(plan.BlockCells), () => !text().EndsWith("(Empty)")))
-                    throw new ToolException("The paste did not appear in Vision Suite (cell " + plan.FirstCell + " is still empty): Vision Suite refused it.");
-                step("Paste landed: " + Cell.Clip(text(), 90));
+                try { Select(main, display, plan.FirstCell); }
+                catch (ToolException sx) { throw new ToolException("Pasted " + cellsPasted + " cells, but could not select " + plan.FirstCell + " to see the paste land: " + sx.Message); }
             }
+            var shown = Landed(main, display, plan.FirstCell, waitMs);
+            if (shown == null) return false;
+            step("Paste landed" + (attempt > 1 ? " the second time" : "") + ": " + Cell.Clip(shown, 90));
+            return true;
         }
 
         // ------------------------------------------------------------------ steps
@@ -737,8 +1077,34 @@ namespace IsvsMcp
             return false;
         }
 
+        /// <summary>
+        /// How long a save is waited for before the connector stops waiting: 90 s plus 30 times the job's last run time (the
+        /// status bar's "Total: 1234.5 ms"; every save runs the job again, and a heavy job on the emulator - large Filter
+        /// images, dozens of PatMax and blob tools - runs for seconds), at most 5 minutes. A heavy build's save timed out at
+        /// a fixed 90 s although the job was fine, and a save by hand then took 13.5 s (2026-10-20). While Vision Suite still
+        /// shows that it is saving, the wait goes on (<see cref="MaxSaveWaitMs"/>).
+        /// </summary>
+        internal static int SaveWaitMs(string total)
+        {
+            double ms = 0;
+            var m = System.Text.RegularExpressions.Regex.Match(total ?? "", @"([0-9][0-9.,]*)\s*ms");
+            if (m.Success)
+            {
+                var n = m.Groups[1].Value;
+                // "1,234.5" (a thousands separator) or "1234,5" (a decimal comma)
+                n = n.Contains(".") ? n.Replace(",", "") : n.Replace(',', '.');
+                double.TryParse(n, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ms);
+            }
+            return (int)Math.Min(300000, 90000 + 30 * ms);
+        }
+
+        /// <summary>The longest wait for a save that Vision Suite still shows as going on (its Saving Job window, the file
+        /// still growing).</summary>
+        private const int MaxSaveWaitMs = 600000;
+
         private static void SaveJobAsOnce(AutomationElement main, string path, bool overwrite, Action<string> step)
         {
+            int waitMs = SaveWaitMs(VisionSuiteUi.StatusTotal(main));
             var before = Handles();
             InvokeMenuItem(main, "File", "Menu_InSightRuntime_SaveJobAs");
             // the Save As window itself, not whatever other window appears first (that one was waited on for 60 s and
@@ -755,7 +1121,10 @@ namespace IsvsMcp
             var title = Path.GetFileNameWithoutExtension(path);
             var sw = Stopwatch.StartNew();
             long lastSize = -1; int stable = 0, tick = 0;
-            while (sw.ElapsedMilliseconds < 90000)
+            // the time since Vision Suite last showed that it is still saving (its Saving Job window, the file growing): past
+            // the wait for this job the save is waited for only while such a sign is at most 20 s old
+            var busy = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < waitMs || (busy.ElapsedMilliseconds < 20000 && sw.ElapsedMilliseconds < MaxSaveWaitMs))
             {
                 Thread.Sleep(300);
                 // the "already exists, replace?" question is a window inside the (then disabled) file dialog, which the
@@ -778,7 +1147,7 @@ namespace IsvsMcp
                         }
                         continue; // file dialog still closing
                     }
-                    if (IsProgress(d)) continue; // "Saving Job" progress window
+                    if (IsProgress(d)) { busy.Restart(); continue; } // "Saving Job" progress window: still saving
                     var text = VisionSuiteUi.DialogText(d);
                     if (text.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("replace", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
@@ -794,6 +1163,7 @@ namespace IsvsMcp
                 if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) == oldStamp) continue;
                 long size;
                 try { size = new FileInfo(path).Length; } catch (IOException) { continue; }
+                if (size != lastSize) busy.Restart();   // the file is still being written
                 stable = size > 0 && size == lastSize ? stable + 1 : 0;
                 lastSize = size;
                 if (stable < 3) continue;
@@ -801,7 +1171,13 @@ namespace IsvsMcp
                 var cur = CurrentJobTitle(main);
                 if (cur == null || cur.StartsWith(title + "@", StringComparison.OrdinalIgnoreCase) || sw.ElapsedMilliseconds > 20000) { _openJobFile = Path.GetFullPath(path); return; }
             }
-            throw new ToolException("Timed out waiting for Vision Suite to save " + Path.GetFileName(path) + ".");
+            // the Save As window still open means Vision Suite never took its Save: close it, so the job can be saved again
+            bool dialogLeft = false;
+            try { dialogLeft = Handles().Contains(dlg.Current.NativeWindowHandle) && CloseDialog(dlg); }
+            catch (ElementNotAvailableException) { }
+            throw new ToolException("Timed out waiting for Vision Suite to save " + Path.GetFileName(path) + " (" + (sw.ElapsedMilliseconds / 1000) + " s" +
+                                    (File.Exists(path) && File.GetLastWriteTimeUtc(path) != oldStamp ? ", the file was written but did not settle" : ", the file was not written") + ")." +
+                                    (dialogLeft ? " Its Save Job As dialog was still open and was closed again." : ""));
         }
 
         // ------------------------------------------------------------------ backups that are worth keeping
@@ -1482,16 +1858,20 @@ namespace IsvsMcp
             bool landed = false;
             Action<string, int> go = (which, to) =>
             {
+                int from = p;
                 bool seen = press(which);
                 // First or Last that was not seen to run (the frame showed the image already on the display) but did reach
                 // its end (the button is disabled there): count it as a move only, so the job runs on the frame by moving
                 // off it and back
                 bool end = string.Equals(which, "First", StringComparison.OrdinalIgnoreCase) || string.Equals(which, "Last", StringComparison.OrdinalIgnoreCase);
-                if (!seen && !(end && !FilmstripEnabled(main, which)))
+                // a move between two frames of the same name (one file loaded twice) shows the same picture, so nothing on
+                // the display can change: the press is taken as done
+                bool samePicture = !seen && from >= 0 && from < n && string.Equals(names[from], names[to], StringComparison.OrdinalIgnoreCase);
+                if (!seen && !samePicture && !(end && !FilmstripEnabled(main, which)))
                     throw new ToolException("Pressed " + which + " in the Record/Playback filmstrip on the way to frame " + frame + ", but the job did not finish on the new frame in time.");
                 presses++;
                 p = to;
-                landed = seen && to == target;
+                landed = (seen || samePicture) && to == target;
             };
             if (p < 0 || p >= n)
             {

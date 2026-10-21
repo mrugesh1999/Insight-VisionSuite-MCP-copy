@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Closing Vision Suite is the user's stop.** A user who closes Vision Suite while the connector drives it (to end a
+  long Edge AI training, say) got the task's next error instead ("The Vision Suite spreadsheet editor is not open"), and
+  Claude took it for a failure to work around. No tool closes Vision Suite itself, so while a Vision Suite task runs the
+  connector now looks every second; once it has seen Vision Suite open, Vision Suite gone ends the task the way the
+  dashboard's Stop does: Claude's call returns `STOPPED: Vision Suite was closed at <time> while '<task>' was running
+  (<step>)`, saying that what Vision Suite had not saved is lost and when the job file was last saved, Claude's next call
+  is refused once, the task's row says "Vision Suite was closed at <time>" and the dashboard banner "Vision Suite was
+  closed". When the work's own Vision Suite call fails first, that error becomes the same stop (an error with Vision
+  Suite's window still open is reported as it is, with no wait). `--selftest dashboard` covers both, with a stand-in
+  Vision Suite; the dashboard page previews it with `#closed`.
+
 ## 1.2.7 – 2026-10-16
 
 - **Run screenshots show the whole image.** The report's run pictures showed the spreadsheet: runs that read the

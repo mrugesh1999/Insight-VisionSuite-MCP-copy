@@ -27,6 +27,8 @@ namespace IsvsMcp
             Cfg = cfg;
             Install = install;
             Library = new JobLibrary(cfg);
+            // what survived when the user closes Vision Suite under a running task
+            Tasks.CurrentJobFile = () => Cfg.DefaultJob;
         }
 
         // a reinstall or a downgrade needs the restart too, so not "newer"

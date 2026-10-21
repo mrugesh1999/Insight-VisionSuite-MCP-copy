@@ -291,11 +291,12 @@ namespace IsvsMcp
 
         private static string _stopAt, _stopLabel;
         private static int _stopId;
-        private static bool _stopReleased, _stopStuck;
+        private static bool _stopReleased, _stopStuck, _stopClosed;
 
-        /// <summary>The user pressed Stop (Tasks.StopFromUser): the running operation's row ends now. With nothing running,
-        /// a row of its own says that Claude's next step stops.</summary>
-        public static void Stopped(string tool, DateTime at, bool idle)
+        /// <summary>The user pressed Stop (Tasks.StopFromUser), or closed Vision Suite under a running operation
+        /// (<paramref name="closed"/>): the operation's row ends now. With nothing running, a row of its own says that
+        /// Claude's next step stops.</summary>
+        public static void Stopped(string tool, DateTime at, bool idle, bool closed = false)
         {
             lock (Gate)
             {
@@ -304,7 +305,7 @@ namespace IsvsMcp
                 {
                     it.State = "stopped";
                     it.Seconds = (at - it.At).TotalSeconds;
-                    it.Note = "Stopped by you at " + at.ToString("HH:mm:ss");
+                    it.Note = (closed ? "Vision Suite was closed at " : "Stopped by you at ") + at.ToString("HH:mm:ss");
                 }
                 else
                 {
@@ -317,6 +318,7 @@ namespace IsvsMcp
                 _stopId = it.Id;
                 _stopReleased = idle;
                 _stopStuck = false;
+                _stopClosed = closed;
                 _rev++;
             }
         }
@@ -344,6 +346,7 @@ namespace IsvsMcp
                 if (_stopAt == null || Items.Any(x => x.Id > _stopId && x.State != "info" && x.State != "next")) return null;
                 var o = Json.Obj("at", _stopAt, "label", _stopLabel, "id", _stopId, "released", _stopReleased);
                 if (_stopStuck) o["stuck"] = true;
+                if (_stopClosed) o["closed"] = true;
                 return o;
             }
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 
@@ -24,6 +25,8 @@ namespace IsvsMcp
         /// <summary>The user pressed Stop: the task is over for everyone, and its work ends at its next step or is aborted.</summary>
         public volatile bool StopRequested;
         public DateTime StoppedAt;
+        /// <summary>Vision Suite was open while the task ran: if it is gone afterwards, the user closed it (their stop).</summary>
+        public volatile bool SawVisionSuite;
         public double Seconds { get { return (DateTime.Now - Started).TotalSeconds; } }
         public bool Finished { get { return Done.WaitOne(0); } }
         /// <summary>Still driving Vision Suite: running, or stopped but not yet let go (for at most 30 s: a work thread
@@ -89,7 +92,7 @@ namespace IsvsMcp
                     return ToolResult.Error("Vision Suite is busy with '" + _running.Tool + "' (task " + _running.Id + ", " + (int)_running.Seconds +
                                             " s, now: " + _running.Step + "). Call wait_for_task with task_id \"" + _running.Id + "\" first.");
                 if (exclusive && _running != null && _running.Busy)
-                    return ToolResult.Error("Vision Suite is still letting go of the stopped '" + _running.Tool + "' (the user pressed Stop). Try again in a few seconds.");
+                    return ToolResult.Error("Vision Suite is still letting go of the stopped '" + _running.Tool + "' (the user's stop). Try again in a few seconds.");
                 t = new LongTask { Id = "task-" + (++_next), Tool = tool, Args = McpServer.CurrentArgs, Plan = PlanTarget() };
                 All[t.Id] = t;
                 if (exclusive) _running = t;
@@ -120,6 +123,10 @@ namespace IsvsMcp
                 }
                 finally
                 {
+                    // Vision Suite closed under the work usually shows first as the work's own error ("the spreadsheet editor
+                    // is not open"), before the watcher's next look: it is the user's stop all the same
+                    if (exclusive && !t.StopRequested && (res == null || res.IsError) && t.SawVisionSuite && VisionSuiteGone(3000))
+                        VisionSuiteClosed(t);
                     lock (t) { if (!t.StopRequested) t.Result = res; }
                     if (t.Result == null) t.Result = ToolResult.Error(tool + " ended without a result.");
                     // the plan sees the result here, once, before wait_for_task can hand it out (with its Plan: line)
@@ -134,7 +141,89 @@ namespace IsvsMcp
             th.Name = tool;
             t.Worker = th;
             th.Start();
+            if (exclusive) WatchVisionSuite(t);
             return Wait(t, WaitMs);
+        }
+
+        // ---------------------------------------------------------------- the user closing Vision Suite
+
+        /// <summary>Whether Vision Suite is open (its process), and its main window. The dashboard self-test swaps in stand-ins.</summary>
+        public static Func<bool> VisionSuiteOpen = Setup.VisionSuiteProcessRunning;
+        public static Func<bool> VisionSuiteWindowOpen = () => Setup.MainWindowOrNull() != null;
+
+        /// <summary>The job the connector works on (its file on disk), to say what survived a closed Vision Suite.</summary>
+        public static Func<string> CurrentJobFile;
+
+        private static bool OpenNow()
+        {
+            try { return VisionSuiteOpen(); } catch (Exception) { return true; }
+        }
+
+        /// <summary>Gone within <paramref name="ms"/> (closing takes a moment: the window goes before the process). With its
+        /// window still there it is not closing: an ordinary error does not wait.</summary>
+        private static bool VisionSuiteGone(int ms)
+        {
+            if (OpenNow())
+            {
+                try { if (VisionSuiteWindowOpen()) return false; } catch (Exception) { return false; }
+            }
+            var sw = Stopwatch.StartNew();
+            while (OpenNow())
+            {
+                if (sw.ElapsedMilliseconds >= ms) return false;
+                Thread.Sleep(250);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// No tool closes Vision Suite, so Vision Suite closing under a running task is the user's doing (or it quit): their
+        /// stop, as the dashboard's Stop button is. A look every second while the task runs; once it has seen Vision Suite
+        /// open (a task may start it), two looks that find it gone end the task with STOPPED - what it was doing and what
+        /// was saved - instead of the next Vision Suite call's error, and the dashboard row says Vision Suite was closed.
+        /// </summary>
+        private static void WatchVisionSuite(LongTask t)
+        {
+            var th = new Thread(() =>
+            {
+                int gone = 0;
+                do
+                {
+                    if (t.StopRequested) return;
+                    if (OpenNow()) { t.SawVisionSuite = true; gone = 0; }
+                    else if (t.SawVisionSuite && ++gone >= 2) { VisionSuiteClosed(t); return; }
+                }
+                while (!t.Done.WaitOne(1000));
+            });
+            th.IsBackground = true;
+            th.Name = "watch " + t.Tool;
+            th.Start();
+        }
+
+        private static void VisionSuiteClosed(LongTask t)
+        {
+            var at = DateTime.Now;
+            var what = Session.Label(t.Tool);
+            var notice = "STOPPED: Vision Suite was closed at " + at.ToString("HH:mm:ss") + " while '" + what + "' was running (" + t.Step + "). " +
+                         "The user closed it (or it quit): that is their stop, like the dashboard's Stop. Stop here: do not reopen Vision Suite, retry or start other work. " +
+                         "What Vision Suite had not saved is lost" + SavedNote(t) + ". Tell the user in a sentence or two what was done and what was not, then wait for " +
+                         "their next message. If the user has told you to go on since " + at.ToString("HH:mm:ss") + ", reopen it with workspace_setup action='ready' first.";
+            End(t, at, notice, true, "Vision Suite closed");
+        }
+
+        /// <summary>"; Cap-Check.jobx is as saved at 16:17:15" - the job file the task worked on (its arguments, else the
+        /// connector's job), or nothing.</summary>
+        private static string SavedNote(LongTask t)
+        {
+            try
+            {
+                var job = new[] { "job_file", "base_job", "save_as" }.Select(k => t.Args == null ? null : t.Args.Str(k))
+                              .FirstOrDefault(p => !string.IsNullOrEmpty(p) && Path.IsPathRooted(p) && File.Exists(p));
+                if (job == null && CurrentJobFile != null) job = CurrentJobFile();
+                if (string.IsNullOrEmpty(job) || !File.Exists(job)) return "";
+                return "; " + Path.GetFileName(job) + " is as saved at " + File.GetLastWriteTime(job).ToString("HH:mm:ss");
+            }
+            catch (Exception) { return ""; }
         }
 
         // ---------------------------------------------------------------- the dashboard's Stop button
@@ -160,21 +249,44 @@ namespace IsvsMcp
                          (what != null ? "; Vision Suite may still show a dialog or a half-finished edit, so check it (vision_suite_status) before the next build" : "") +
                          ". If the user has told you to go on since " + at.ToString("HH:mm:ss") + ", call the tool again.";
             lock (Gate) { _stopNotice = notice; _stopAt = at; }
-            if (t == null)
+            if (t == null || !End(t, at, notice, false, "Stop pressed"))
             {
                 Session.Stopped(null, at, true);
                 Log.Write("Stop pressed: nothing running, Claude's next call stops");
                 return new ToolResult().Text("Stopped: Claude's next step is refused, and Claude reports back.");
             }
+            return new ToolResult().Text("Stopped " + what + ".");
+        }
+
+        /// <summary>Ends a running task for the user (Stop, or Vision Suite <paramref name="closed"/>), once: its result is
+        /// <paramref name="notice"/> at once for everyone (Claude's next call too), its row ends now, and its work ends at its
+        /// next step or is aborted after a short grace. False when it had already ended.</summary>
+        private static bool End(LongTask t, DateTime at, string notice, bool closed, string why)
+        {
             var stopped = ToolResult.Error(notice);
             stopped.PlanObserved = true;   // not a result the plan judges
-            lock (t) { t.StoppedAt = at; t.StopRequested = true; t.Result = stopped; }
-            t.Done.Set();
-            Session.Stopped(t.Tool, at, false);
-            Log.Write("Stop pressed: " + t.Tool + " (" + t.Id + ", " + (int)t.Seconds + " s, at: " + t.Step + ")");
+            var w = t.Worker;
+            // the work itself found out (its last error): it is ending already, and its own end hands the result out
+            bool self = w == Thread.CurrentThread;
+            lock (t)
+            {
+                // Stop, the watcher and the work's own last error can race: the first one ends it
+                if (t.StopRequested || t.Finished) return false;
+                if (!self) t.StoppedAt = at;   // (Busy waits for a stopped work to let go)
+                t.StopRequested = true; t.Result = stopped;
+            }
+            // before the result is out: a wait that hands it to Claude takes the notice with it
+            lock (Gate) { _stopNotice = notice; _stopAt = at; }
+            if (!self) t.Done.Set();
+            Session.Stopped(t.Tool, at, false, closed);
+            Log.Write(why + ": " + t.Tool + " (" + t.Id + ", " + (int)t.Seconds + " s, at: " + t.Step + ")");
+            if (self)
+            {
+                Session.Released(t.Tool, false);
+                return true;
+            }
             var watch = new Thread(() =>
             {
-                var w = t.Worker;
                 bool aborted = false;
                 if (w != null && !w.Join(1500))
                 {
@@ -187,7 +299,7 @@ namespace IsvsMcp
             watch.IsBackground = true;
             watch.Name = "stop " + t.Tool;
             watch.Start();
-            return new ToolResult().Text("Stopped " + what + ".");
+            return true;
         }
 
         /// <summary>The user's Stop, once, for Claude's next call (null when there is none). Kept for three minutes: a

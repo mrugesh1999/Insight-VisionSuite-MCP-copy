@@ -44,6 +44,25 @@ namespace IsvsMcp
                 return new ToolResult().Text("finished");
             }) });
             server.Tools.Add(new ToolDef { Name = "selftest_quick", Title = "Quick", InputSchema = S.Object(S.Props()), Handler = a => new ToolResult().Text("ran") });
+            // Vision Suite as the tasks see it: a stand-in the test opens and closes (never the real one)
+            bool vsOpen = true;
+            Tasks.VisionSuiteOpen = () => vsOpen;
+            Tasks.VisionSuiteWindowOpen = () => vsOpen;
+            Tasks.CurrentJobFile = () => null;
+            // one whose own next Vision Suite call fails because Vision Suite is gone, one that fails with it still open
+            server.Tools.Add(new ToolDef { Name = "selftest_editor_gone", Title = "Editor gone", InputSchema = S.Object(S.Props()), Handler = a => Tasks.Run("selftest_editor_gone", say =>
+            {
+                say("collecting frame 1 of 17");
+                Thread.Sleep(1200);   // (the watcher has seen Vision Suite open)
+                vsOpen = false;
+                throw new ToolException("The Vision Suite spreadsheet editor is not open. Open the emulator or camera in Vision Suite first.");
+            }) });
+            server.Tools.Add(new ToolDef { Name = "selftest_refused", Title = "Refused", InputSchema = S.Object(S.Props()), Handler = a => Tasks.Run("selftest_refused", say =>
+            {
+                say("pasting");
+                Thread.Sleep(1200);
+                throw new ToolException("Vision Suite refused the paste.");
+            }) });
             Tasks.WaitAtMost(20000);
             Dashboard.Start(server);
             Check(Dashboard.Url != null, "the dashboard page has a port: " + Dashboard.Url);
@@ -108,6 +127,39 @@ namespace IsvsMcp
             Check(marker != null && marker.Str("state") == "stopped", "the stream shows the Stop as a row of its own");
             var shown = Structured(Http("POST", "/call", hostPort, "{\"name\":\"session_status\",\"arguments\":{}}", true).Value);
             Check(shown == null || shown["stop"] == null, "a step after the Stop clears the stopped banner");
+
+            // ---- the user closes Vision Suite under a running task: their stop, like the Stop button
+            var closing = CallAsync(server, "selftest_steps");
+            Check(WaitFor(() => Tasks.Current != null && Tasks.Current.Tool == "selftest_steps" && Tasks.Current.SawVisionSuite, 5000),
+                  "a task runs with Vision Suite open");
+            var third = Tasks.Current;
+            sw.Restart();
+            vsOpen = false;
+            Check(closing.Join(4000), "Claude's waiting call returns once Vision Suite is gone (" + sw.ElapsedMilliseconds + " ms)");
+            Check(Text(closing.Result).StartsWith("STOPPED: Vision Suite was closed at ") && closing.Result.Bool("isError") && Text(closing.Result).Contains("'"),
+                  "it returns STOPPED, saying what was running: " + Short(Text(closing.Result)));
+            row = LastRow("selftest_steps");
+            Check(row != null && row.Str("state") == "stopped" && (row.Str("note") ?? "").StartsWith("Vision Suite was closed at "), "its row says Vision Suite was closed");
+            var lastStop = Session.LastStop();
+            Check(lastStop != null && lastStop.Bool("closed"), "the banner knows it was closed, not the Stop button");
+            Check(WaitFor(() => third.Worker == null || !third.Worker.IsAlive, 2000), "the work ended at its next step");
+            vsOpen = true;
+            Check(Text(CallSync(server, "selftest_quick")) == "ran", "the stop reached Claude through its wait: the next call runs");
+
+            // ---- the work's own error comes first ("the editor is not open"): still the user's stop, not that error
+            sw.Restart();
+            var gone = CallSync(server, "selftest_editor_gone");
+            Check(Text(gone).StartsWith("STOPPED: Vision Suite was closed at ") && Text(gone).Contains("collecting frame 1 of 17"),
+                  "a Vision Suite call failing because it was closed returns STOPPED with the step: " + Short(Text(gone)));
+            Check(sw.ElapsedMilliseconds < 3000, "without waiting for the watcher (" + sw.ElapsedMilliseconds + " ms)");
+            vsOpen = true;
+            Check(Text(CallSync(server, "selftest_quick")) == "ran", "and the call after it runs");
+
+            // ---- an ordinary error with Vision Suite open stays that error, at once
+            sw.Restart();
+            var refusedPaste = CallSync(server, "selftest_refused");
+            Check(Text(refusedPaste) == "Vision Suite refused the paste." && sw.ElapsedMilliseconds < 2500,
+                  "an error with Vision Suite still open is reported as it is (" + sw.ElapsedMilliseconds + " ms): " + Short(Text(refusedPaste)));
 
             // ---- dashboard notes in the user's words
             Check(Session.Plain("Vision Suite is busy with 'x' (task-1, 3 s, now: y). Call wait_for_task with task_id \"task-1\" first.") == "Vision Suite is busy with 'x' (task-1, 3 s, now: y).",

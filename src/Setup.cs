@@ -63,7 +63,13 @@ namespace IsvsMcp
             return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
         }
 
-        public static bool VisionSuiteProcessRunning() { return Process.GetProcessesByName("Cognex.Explorer").Length > 0; }
+        public static bool VisionSuiteProcessRunning()
+        {
+            // (asked every second while a task runs: let go of the process objects)
+            var ps = Process.GetProcessesByName("Cognex.Explorer");
+            foreach (var p in ps) p.Dispose();
+            return ps.Length > 0;
+        }
 
         public static AutomationElement MainWindowOrNull()
         {

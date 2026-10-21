@@ -955,9 +955,11 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
     b.setAttribute("aria-label", stopping ? "Stopping" : busy ? "Stop " + ($("liveLabel").textContent || "the running step").replace(/…$/, "") : "Stop Claude before its next step");
     stp.hidden = !st;
     if (st) {
-      setText($("stoppedTitle"), st.label && st.label !== "You pressed Stop" ? "Stopped: " + st.label : "Stopped by you");
+      setText($("stoppedTitle"), st.closed ? "Vision Suite was closed" + (st.label ? ": " + st.label : "") :
+        st.label && st.label !== "You pressed Stop" ? "Stopped: " + st.label : "Stopped by you");
       setText($("stoppedAt"), st.at || "");
-      setText($("stoppedSub"), st.stuck ? "Vision Suite is still finishing one action; the connector lets go when it returns. Claude reports back." :
+      setText($("stoppedSub"), st.closed ? "Claude stops and reports what was saved." :
+        st.stuck ? "Vision Suite is still finishing one action; the connector lets go when it returns. Claude reports back." :
         st.released ? "Vision Suite is free. Claude stops at its next step and reports back." : "Letting go of Vision Suite…");
     }
   }
@@ -1438,6 +1440,11 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
     if (/stopped/.test(location.hash)) {
       se.items.forEach(function (i) { if (i.state === "running") { i.state = "stopped"; i.seconds = 6; i.note = "Stopped by you at 10:35:18"; delete i.step; } });
       se.busy = false; se.activity = null; se.stop = { at: "10:35:18", label: "Running the job on images", released: true };
+    }
+    // #closed: the user closed Vision Suite during the test run
+    if (/closed/.test(location.hash)) {
+      se.items.forEach(function (i) { if (i.state === "running") { i.state = "stopped"; i.seconds = 6; i.note = "Vision Suite was closed at 10:35:18"; delete i.step; } });
+      se.busy = false; se.activity = null; se.stop = { at: "10:35:18", label: "Running the job on images", released: true, closed: true };
     }
     onResult(SAMPLE, false);
     S.page = page; render();

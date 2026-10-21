@@ -439,7 +439,7 @@ namespace IsvsMcp
                         // both halves landing after a paste that did not appear means it was slow, not refused (a 404 KB block
                         // pasted whole, 2026-10-20): "cells together" sent people looking for a name used twice
                         found = bad != null
-                            ? " The refused cell is " + bad.Address + ": " + bad.Expression + " (found by pasting parts of the block into a blank job). Change that cell (read_guide 'spreadsheet-primer' lists the paste rules) and build again."
+                            ? " The refused cell is " + bad.Address + ": " + Cell.Clip(bad.Expression, 400) + " (found by pasting parts of the block into a blank job)." + Formula.LengthHint(bad.Expression) + " Change that cell (read_guide 'spreadsheet-primer' lists the paste rules) and build again."
                             : named ? " No single cell is refused on its own: the refusal comes from cells together (for example a name used twice)."
                             : " Each part of the block pastes on its own and Vision Suite named no cell, so no cell is refused: the paste was only slow to show (timing), " +
                               "not refused because of a cell or a name used twice. Build again" +

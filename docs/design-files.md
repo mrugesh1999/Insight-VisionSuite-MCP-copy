@@ -150,6 +150,10 @@ arguments than the help lists, so copy a working formula for that one. Other too
   the user's jobs use instead of an annulus (PatMax models, calipers all around a part, grey level in a ring). Verify
   the stored shape in Vision Suite. **`bend: true`** lets the operator change the curvature; keep it off when the tool
   has no curve.
+- **Edge regions point along their X axis.** FindLine searches for the edge along the region's X axis (its arrow) and
+  returns a line along its Y axis (measured in Vision Suite): `w` is how far to search across the edge, `h` how much of
+  the edge to fit, and an edge running at angle *a* needs `angle` *a* + 90. Angles are positive clockwise on screen.
+  `lookup_function FindLine` has the details and what applies to the other edge tools.
 
 A region that must follow the part goes in a **step row** right after its locator, with `fixture` and `fixture_at`:
 
@@ -193,6 +197,12 @@ Each step has a `title` and `rows`. Each row has `label`, `formula` (or `formula
 `name`, `note`, `enable` and `timed`. A row with **`"timed": true`** gets its own line in the SPEED panel
 (`Speed_<label>Ms`), so you can see what costs time. A row with **`region`** instead of a formula places an interactive
 region there (see Regions above), usually right after the locator it follows.
+
+**`enable`** runs the row's (first) cell only while another cell is not 0: `true`, `false`, one name such as
+`"{Found}"`, or an expression such as `"{LeftFound}&&{RightFound}"`. In-Sight enables a cell from one other cell, so
+for an expression the layout adds a small grey helper cell right after the row's formulas (the note moves one column to
+the right) and points the enable at it. A disabled cell keeps its last value: guard what reads it with the same
+condition.
 
 **A filter step feeding later tools.** Any step row can hold an image function, and later rows take its name as their
 Image. Filter has no External Region slot (19 arguments) and no Curve, so unpack a region row into it (Bend is off by
@@ -356,6 +366,11 @@ for customer facts instead of guessing them.
 | `columns` | Each column has `head`, `formula` or `text`, and optionally `enable`, `decimals` and `style`. |
 | `timed` / `timed_column` | Adds a SPEED line for the table: the time until every row of `timed_column` is computed. |
 
+A column's **`enable`** is `true`, `false`, one reference such as `"{c:Found?}"`, or an expression such as
+`"{c:LeftPlane/Found?}&&{c:RightPlane/Found?}"`. For an expression the layout adds a helper column right of the table
+(heading `Enable <column>`, small grey cells, one per row) and enables each row from its own helper cell, so the table
+needs one free column to its right (the sheet ends at column Z).
+
 ### References in formulas
 
 Write names in braces and the connector fills in the address:
@@ -371,8 +386,17 @@ Write names in braces and the connector fills in the address:
 | `{c:Head}` | this row's cell in column *Head*, e.g. `D29` | tables |
 | `{c:Other/Head}` | the same row index in another table | tables |
 | `{first:Head}` / `{last:Head}` | first / last cell of a column, e.g. `Sum({first:FAIL?}:{last:FAIL?})` | anywhere |
+| `{cell:Table/Head/N}` | row *N* (from 0) of a table column, e.g. `{cell:Bottom/Fit X/3}` becomes `$H$161` | anywhere |
 
 The same references work in hand-placed `cells`, `then` steps and `verify` (e.g. `"trained_cell": "{Model_Trained}"`).
+
+**Never write a table's sheet address by hand.** Settings, results, steps, the SPEED panel (every `"timed": true` adds
+a line) and the outputs all push the tables down, so a `$H$161` in a formula points at the wrong row after the next
+change. `{cell:Table/Head/N}` is worked out when the layout is placed: use it for formulas that read fixed rows of a
+table, such as a fit through rows 0-7 (`LineFromNPoints($A$0,{cell:Fits/Fit X/0},{cell:Fits/Fit Y/0},...,1)`) or a
+check of every row against row 3. The table name can be left out when only one table has the column
+(`{cell:Fit X/0}`). Inside a table, `{c:Other/Head}` reads the same row of another table and `{cell:Other/Head/{i}}`
+is the same cell as an absolute address.
 
 ### Styles
 

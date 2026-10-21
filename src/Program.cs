@@ -223,6 +223,8 @@ namespace IsvsMcp
             check(insideOk, "IsInside never throws on a value that is not a path (it is simply not inside)");
             check(JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Cap-Orientation-Claude-1013-1544") && !JobFolders.IsJobFolder(@"C:\Accounts\Feeder\Claude-Runs"),
                   "a <Name>-Claude-<MMdd-HHmm> folder is a job folder, Claude-Runs is not (a picked job folder resolves to its project)");
+            ValidatorChecks(check);
+            EnableAndTableCellChecks(check);
             HousekeepingChecks(check);
             ImageSetChecks(check);
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
@@ -313,6 +315,85 @@ namespace IsvsMcp
             check(!m.CoversTrain && m.Sets[0] == null, "two 0008 images with different labels cannot be told apart: not counted");
             m = Toolbox.MatchFrames(new List<string> { "Top_0008_a", "Top_0008_b", "Top_0009" }, new List<string> { "Top_0008_a", "Top_0008_b", "Top_0009" }, sets);
             check(m.CoversTrain && m.Files.All(f => f != null), "folder frames are labelled with their file names: matched one by one");
+        }
+
+        /// <summary>Validator rules: variadic syntax lines ("..." or "…") and the formula length Vision Suite refuses.</summary>
+        private static void ValidatorChecks(Action<bool, string> check)
+        {
+            // LineFromNPoints(Image, Point X 0, ..., [Point X 3, Point Y 3, …, Show]) was capped at 12 arguments
+            const string fitSyntax = "Image, Point X 0, Point Y 0, Point X 1, Point X 1, Point Y 1, Point X 2, Point Y 2, [Point X 3, Point Y 3, …, Show]";
+            var parsed = Formula.ParseSignature("LineFromNPoints", fitSyntax);
+            check(parsed != null && parsed.Max < 0, "a syntax line with '…' takes any number of arguments (LineFromNPoints)");
+            var fits = new Sheet(new JsonObject());
+            fits.GetOrCreate("A0").Expression = "AcquireImage()";
+            fits.GetOrCreate("B2").Expression = "LineFromNPoints($A$0," + string.Join(",", Enumerable.Range(0, 16).Select(k => (100 + k).ToString()).ToArray()) + ",1)";
+            fits.GetOrCreate("B3").Expression = "LineFromNPoints($A$0,10,20,30,40,1)";
+            fits.GetOrCreate("B4").Expression = "CircleFromNPoints($A$0,10,20,30,40,50,60,1)";
+            fits.GetOrCreate("B5").Expression = "Switch(B2,0,1,10,2,20,3,30,4,40)";
+            var fitIssues = Formula.ValidateSheet(fits, null, null, null, n => n == "Switch" ? Formula.ParseSignature(n, "FindCase, Default, Case0, Value0, [Case1, Value1, ...]") :
+                                                                                n.EndsWith("FromNPoints") ? Formula.ParseSignature(n, fitSyntax) : null);
+            check(fitIssues.Count == 0, "LineFromNPoints with 2 or 8 point pairs, CircleFromNPoints with 3 and a long Switch pass" + (fitIssues.Count == 0 ? "" : ": " + string.Join("; ", fitIssues.Select(i => i.ToString()).ToArray())));
+            // formula length: a 1683-character formula was refused, shorter forms of it pasted
+            Func<int, string> ofLength = n => "1" + string.Concat(Enumerable.Repeat("+1", (n - 1) / 2).ToArray());
+            Func<string, string, bool> has = (f, sev) => Formula.PasteCompatibility(f).Any(i => i.Key == sev && i.Value.Contains("characters long"));
+            check(has(ofLength(1683), "error") && !has(ofLength(1201), "error") && has(ofLength(1201), "warning") && Formula.PasteCompatibility(ofLength(999)).Count == 0,
+                  "formula length: 1683 characters is an error, 1201 a warning, 999 fine");
+            check(Formula.LengthHint(ofLength(1201)).Contains("1201 characters") && Formula.LengthHint(ofLength(999)) == "" && Formula.LengthHint("'" + ofLength(1683)) == "",
+                  "a refused cell over 1000 characters names its length as the likely cause (text cells and short formulas do not)");
+        }
+
+        /// <summary>Layout template: an 'enable' expression gets a helper cell, and {cell:Table/Head/N} follows the table
+        /// when the layout grows.</summary>
+        private static void EnableAndTableCellChecks(Action<bool, string> check)
+        {
+            Func<bool, JsonObject> design = grown => (JsonObject)Json.Parse(@"{""title"":""T"",""settings"":[{""name"":""Min"",""value"":5}],
+                ""steps"":[{""title"":""S"",""rows"":[{""name"":""Ready"",""formula"":""1""" + (grown ? @",""timed"":true" : "") + @"},
+                  {""name"":""Check"",""label"":""Check"",""formula"":""2"",""enable"":""{Ready}&&{Min}"",""note"":""runs when Ready and Min""}]}],
+                ""results"":[{""name"":""Pass"",""pass"":true,""formula"":""{Ready}==1""},
+                  {""name"":""Fit"",""formula"":""LineFromNPoints($A$0,{cell:Pts/X/0},{cell:Pts/Y/0},{cell:X/1},{cell:Pts/Y/1},1)""}],
+                ""tables"":[{""name"":""Pts"",""rows"":3,""columns"":[{""head"":""Found?"",""formula"":""{i}<2""},{""head"":""Ok?"",""formula"":""1""},
+                  {""head"":""X"",""formula"":""{i}*10"",""enable"":""{c:Found?}&&{c:Ok?}""},{""head"":""Y"",""formula"":""{i}+0.5"",""enable"":""{c:Found?}""},
+                  {""head"":""Z"",""formula"":""{i}+100"",""enable"":true}]}]}");
+            try
+            {
+                var lay = JobLayout.Expand(design(false), 0, 0);
+                var cells = lay.Cells.OfType<JsonObject>().ToList();
+                Func<string, JsonObject> at = a => cells.LastOrDefault(c => string.Equals(c.Str("cell"), a, StringComparison.OrdinalIgnoreCase));
+                Func<string, JsonObject> withFormula = f => cells.FirstOrDefault(c => c.Str("formula") == f);
+                // table column X (D): enable = a helper column right of the table (G, after Z in F) holding Found? && Ok?
+                var x1 = withFormula("1*10");
+                var help = x1 == null ? null : at(x1.Str("enable") ?? "");
+                int row = x1 == null ? -1 : int.Parse(x1.Str("cell").Substring(1));
+                check(x1 != null && x1.Str("enable") == "G" + row && help != null && help.Str("formula") == "B" + row + "&&C" + row,
+                      "a table column's 'enable' expression gets a helper column right of the table: " + (x1 == null ? "X not found" : x1.Str("cell") + " enabled-if " + x1.Str("enable") + " = " + (help == null ? "?" : help.Str("formula"))));
+                var y1 = withFormula("1+0.5");
+                var z1 = withFormula("1+100");
+                check(y1 != null && y1.Str("enable") == "B" + row && cells.Any(c => c.Str("cell") == "G" + (row - 2) && c.Str("text") == "Enable X") &&
+                      z1 != null && z1["enable"] is bool && (bool)z1["enable"],
+                      "a single-reference enable stays as it is, true stays true, and the helper column has a heading");
+                // step row B (D): helper right after its formula (E), note moved to F
+                var b = withFormula("2");
+                int brow = b == null ? -1 : int.Parse(b.Str("cell").Substring(1));
+                var bh = b == null ? null : at(b.Str("enable") ?? "");
+                check(b != null && b.Str("enable") == "E" + brow && bh != null && bh.Str("formula") == lay.Names["Ready"] + "&&" + lay.Names["Min"] &&
+                      cells.Any(c => c.Str("cell") == "F" + brow && c.Str("text") == "runs when Ready and Min") && lay.EnableHelpers.Contains("E" + brow),
+                      "a step row's 'enable' expression gets a helper cell after its formula and the note moves right");
+                // {cell:Pts/X/1} = row 1 of column X, absolute; it moves with the table when the SPEED panel grows
+                Func<JobLayout.Result, string> fitOf = l => l.Cells.OfType<JsonObject>().First(c => c.Str("name") == "Result_Fit").Str("formula");
+                Func<JobLayout.Result, string> xRow1 = l => { var c = l.Cells.OfType<JsonObject>().First(o => o.Str("formula") == "1*10").Str("cell"); return "$" + c[0] + "$" + c.Substring(1); };
+                var grown = JobLayout.Expand(design(true), 0, 0);
+                check(fitOf(lay).Contains("," + xRow1(lay) + ",") && fitOf(grown).Contains("," + xRow1(grown) + ",") && xRow1(lay) != xRow1(grown),
+                      "{cell:Table/Head/N} is row N of the column, and follows the table when the layout grows: " + xRow1(lay) + " -> " + xRow1(grown));
+                // the cells build: the enables are cell references the paste accepts, and no circular reference
+                var built = JobBuilder.BuildBlank(Json.Obj("cells", lay.Cells), null, null);
+                var errors = built.Issues.Where(i => i.Severity == "error").ToList();
+                check(errors.Count == 0, "a layout with 'enable' expressions builds without errors" + (errors.Count == 0 ? "" : ": " + string.Join("; ", errors.Select(i => i.ToString()).ToArray())));
+                string refusedRef = null;
+                try { JobLayout.Expand((JsonObject)Json.Parse(@"{""results"":[{""name"":""R"",""formula"":""{cell:Pts/X/9}""}],""tables"":[{""name"":""Pts"",""rows"":3,""columns"":[{""head"":""X"",""formula"":""1""}]}]}"), 0, 0); }
+                catch (ToolException ex) { refusedRef = ex.Message; }
+                check(refusedRef != null && refusedRef.Contains("rows 0-2"), "{cell:} past the last row is refused with the table's rows: " + (refusedRef ?? "not refused"));
+            }
+            catch (Exception ex) { check(false, "layout enable and {cell:} checks: " + ex.Message); }
         }
 
         /// <summary>What the housekeeping removes and keeps, in a scratch folder (never this PC's own AppData or temp).</summary>
@@ -549,6 +630,12 @@ namespace IsvsMcp
             check(dupIds.Count == 0, "card ids are unique" + listed(dupIds));
             var dupTitles = cards.GroupBy(c => (c.Title ?? "").Trim().ToLowerInvariant()).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
             check(dupTitles.Count == 0, "card titles are unique" + listed(dupTitles));
+            // notes measured in Vision Suite, shown by lookup_function under the function's help page
+            Func<string, string, bool> noted = (fn, word) => Reference.FunctionNotes(fn).Any(s => s.Value.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+            check(noted("FindLine", "arrow") && noted("findline", "clockwise") && noted("FindSegment", "arrow") && noted("InspectEdge", "dashed") &&
+                  noted("LineFromNPoints", "#ERR") && noted("CircleFromNPoints", "#ERR") && noted("EdgeAIClassify", "PredictedClass") && noted("GetClassLabel", "ranked") &&
+                  Reference.FunctionNotes("Sum").Count == 0,
+                  "function notes for lookup_function: edge region direction, #ERR points in fits, the Edge AI result table");
 
             // camera / lens / light data (docs/reference/data/*.json)
             var dataFiles = names.Where(n => n.StartsWith("IsvsMcp.refdata.", StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList();

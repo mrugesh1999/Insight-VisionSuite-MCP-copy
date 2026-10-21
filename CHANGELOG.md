@@ -151,6 +151,38 @@
   file (samples, labels per class, formula). `copy_to` alone copies a classifier that already holds labelled samples,
   without training. A job with five identical classifiers took five trainings of about 14 minutes each. Written from
   the steps the user took by hand; not yet run live.
+- **Fits through any number of points pass validation.** A dry run refused `LineFromNPoints($A$0, 8 point pairs, 1)`
+  (18 arguments) because the help's syntax line, which writes its ellipsis as one character ("…"), was read as a
+  maximum of 12 arguments. A syntax line with "…" or "..." now takes any number of arguments, like the help's other
+  variadic functions (Sum, Choose, Switch, FormatString ...), and LineFromNPoints (Image, two or more X, Y pairs, Show)
+  and CircleFromNPoints (three or more pairs) have their own counts: their syntax line lists three points with "Point
+  X 1" twice.
+- **Long formulas are caught before the paste.** Vision Suite refused a 1,683-character table formula on its own
+  ('WebException: NotFound') while shorter forms of it pasted, and the dry run had found nothing; the refused-cell
+  search then took 72 s to name it. The validator now warns about a formula over 1,000 characters and stops at 1,683
+  (the shortest length known to fail; the help gives no limit), and when the search names one long cell it gives its
+  length as the likely cause and shows the formula cut short. The paste rules in the spreadsheet primer list it.
+- **Layout: an 'enable' can be an expression.** In-Sight enables a cell from one other cell, so
+  `"enable": "{c:LeftPlane/Found?}&&{c:RightPlane/Found?}"` was refused and designs needed hand-made helper columns.
+  The layout now adds the helper itself: a small grey cell right after a step row's formulas (the note moves one column
+  right), or a column right of a table with one cell per row, headed `Enable <column>`; the enable points at it. A
+  table's `"enable": true` stays true instead of becoming the text "true". A hand-placed cell on such a helper is
+  refused, and a hand-placed cell's expression enable is refused with what to do instead.
+- **Layout: `{cell:Table/Head/N}` for a fixed row of a table.** Formulas that read fixed rows of a table (a fit through
+  rows 0-7, a duplicate check against every row) had to hard-code addresses such as `$H$161`, which moved whenever
+  settings, results, steps or the SPEED panel grew: marking two tables `timed` moved every table down 5 rows and gave 96
+  circular references. `{cell:Bottom/Fit X/3}` is the absolute address of row 3 of that column, worked out when the
+  layout is placed, anywhere in the design (`{cell:Fit X/3}` when one table has the column). The design-files guide
+  says how.
+- **lookup_function shows what testing found where the help is unclear.** A new reference card, function-notes, holds
+  notes measured in Vision Suite, and `lookup_function` shows the ones that name the function under its help page:
+  FindLine searches along the region's X axis (its arrow), with polarity and Find By "first" along the arrow, and
+  returns a line along region Y spanning the region's height (a 120 x 6 region found a vertical edge, a 6 x 120 one
+  nothing), angles positive clockwise on screen; what of that applies to FindMultiLine, FindSegment, FindCurve, Caliper
+  and InspectEdge (not measured, so check the arrow); one #ERR point makes a whole LineFromNPoints fit #ERR, contrary to
+  how the help reads; and EdgeAIClassify's result table is ranked (`GetClassLabel(cell,0)` and `GetScore(cell,0)` are
+  the predicted class and its score), one classifier cell per region, and a trained classifier copied in Vision Suite
+  keeps its samples. The function catalog, the Edge AI card and the design-files guide point to them.
 
 ## 1.2.7 – 2026-10-16
 

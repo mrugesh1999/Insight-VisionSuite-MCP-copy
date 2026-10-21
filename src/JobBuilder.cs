@@ -192,7 +192,9 @@ namespace IsvsMcp
                     else
                     {
                         var s = Json.AsString(en) ?? "";
-                        if (!Formula.IsCellRef(s)) throw new ToolException("Cell " + addr + ": 'enable' must be true/false or a cell reference like \"P9\".");
+                        if (!Formula.IsCellRef(s))
+                            throw new ToolException("Cell " + addr + ": 'enable' must be true/false or one cell reference like \"P9\"" + (s.Trim().Length > 0 ? ", not '" + Cell.Clip(s, 80) +
+                                                    "'. Put an expression in a cell of its own and enable with that cell (a layout step row or table column does this for you)." : "."));
                         cell.Enable = CellAddr.Normalize(s.Replace("$", ""));
                     }
                     detail.Add("enable=" + Json.AsString(cell.Enable));

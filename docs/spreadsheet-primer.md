@@ -53,6 +53,10 @@ into a blank job and names it in the error.
 7. **A `Get...()` function reads its first argument from a cell.** `GetClock(Now($A$0),"%Y%m%d")` is rejected by the
    paste (2026-10-13): put `Now($A$0)` in its own cell and use `GetClock(<that cell>,"%Y%m%d")`, as all 123 GetClock
    calls in the user's jobs do. None of their 11,350 `Get...` calls nests a function there. The validator flags it.
+8. **Keep each formula under 1,000 characters.** A 1,683-character formula (ten `Abs`/`ErrFree` terms in one table
+   cell) was rejected by the paste on its own, while shorter forms of the same check pasted (2026-10-20); the help
+   gives no limit. Compute parts in helper cells (one column per term) and combine those. The validator warns above
+   1,000 characters and stops at 1,683, and a refused long cell is named with its length.
 
 Two more things to know:
 

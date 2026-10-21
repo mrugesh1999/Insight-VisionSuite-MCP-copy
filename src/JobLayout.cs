@@ -26,6 +26,8 @@ namespace IsvsMcp
     /// Formulas refer to other items by name in braces: {SliceTopPct} becomes $I$4, {FindCans} becomes $D$23.
     /// Inside tables: {i} (0-based row index), {n} (1-based), {r} (sheet row), {c:Head} (this row's cell in column
     /// Head), {c:Table/Head} (same index in another table), {first:Head} / {last:Head} (column ends, for Sum ranges).
+    /// Anywhere: {cell:Table/Head/N} (row N of a table column, from 0, e.g. $H$161), fixed when the layout is placed.
+    /// An 'enable' may be an expression ({c:Left?}&amp;&amp;{c:Right?}): it gets a helper cell and the enable points there.
     /// </summary>
     public static class JobLayout
     {
@@ -95,6 +97,7 @@ namespace IsvsMcp
             public readonly List<object> Then = new List<object>();        // then-steps (e.g. training trigger back to 0)
             public readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public readonly List<string> Map = new List<string>();          // human-readable placement summary
+            public readonly List<string> EnableHelpers = new List<string>(); // helper cells made for 'enable' expressions, e.g. E17
             public int LastRow;
             internal readonly List<Table> Tables = new List<Table>();
         }
@@ -110,6 +113,17 @@ namespace IsvsMcp
                 for (int k = 0; k < Heads.Count; k++) if (string.Equals(Heads[k], head, StringComparison.OrdinalIgnoreCase)) return Cols[k];
                 return -1;
             }
+        }
+
+        /// <summary>A layout cell with an 'enable', and where its helper cell goes should the enable turn out to be an
+        /// expression: a step row's helper sits right after the row's formulas (its note moves one column right), a table
+        /// column's helpers fill a column right of the table.</summary>
+        sealed class EnableSlot
+        {
+            public JsonObject Cell, Note;
+            public Table Table;          // null for a step row
+            public int Column, Row;      // a step row: the helper's column; a table: the index of the enabled column
+            public bool Zebra;
         }
 
         static string Abs(int col, int row) { return "$" + (char)('A' + col) + "$" + row.ToString(CultureInfo.InvariantCulture); }
@@ -309,6 +323,7 @@ namespace IsvsMcp
             // ---- steps: placed after the panels; rows are numbered now so names resolve everywhere
             var steps = (layout.Arr("steps") ?? new List<object>()).OfType<JsonObject>().ToList();
             var timed = new List<string[]>();   // { label, cell to wait for, or null + helper formula }
+            var enableSlots = new List<EnableSlot>();
             int speedRows = speedOn ? 3 : 0;   // header + limit + timed-out
             // timed items are known before placement: count them for the speed panel size
             int timedCount = steps.Sum(st => (st.Arr("rows") ?? new List<object>()).OfType<JsonObject>().Count(rw => rw.Bool("timed")) + (st.Bool("timed") ? 1 : 0)) +
@@ -343,19 +358,21 @@ namespace IsvsMcp
                     }
                     var formulas = rw.Arr("formulas") != null ? rw.Arr("formulas").Select(Json.AsString).ToList() : new List<string> { rw.Str("formula") };
                     int col = D;
+                    JsonObject enabled = null, noteCell = null;
                     for (int k = 0; k < formulas.Count; k++, col++)
                     {
                         if (formulas[k] == null) continue;
                         var nm = k == 0 && rw.Has("name") ? CheckName(rw.Str("name"), "A tool row") : null;
                         if (nm != null && rw.Has("decimals")) decimalsOf[nm] = Json.AsInt(rw["decimals"], 0);
                         var cell = Formula(Rel(col, row), formulas[k], NamedStyle(rw.Str("style"), Json.AsInt(rw["decimals"] ?? 0, 0), false) ?? ToolValueStyle(), nm);
-                        if (rw.Has("enable") && k == 0) cell["enable"] = rw["enable"];
+                        if (rw.Has("enable") && k == 0) { cell["enable"] = rw["enable"]; enabled = cell; }
                         pending.Add(new KeyValuePair<JsonObject, string>(cell, "step row " + (rw.Str("label") ?? "")));
                         cells.Add(cell);
                         stepCells.Add(Rel(col, row));
                         if (nm != null) res.Names[nm] = Abs(col, row);
                     }
-                    if (!string.IsNullOrEmpty(rw.Str("note"))) cells.Add(Text(Rel(col, row), rw.Str("note"), NoteStyle));
+                    if (!string.IsNullOrEmpty(rw.Str("note"))) cells.Add(noteCell = Text(Rel(col, row), rw.Str("note"), NoteStyle));
+                    if (enabled != null) enableSlots.Add(new EnableSlot { Cell = enabled, Note = noteCell, Column = col, Row = row });
                     if (rw.Bool("timed")) timed.Add(new[] { rw.Str("label") ?? rw.Str("name"), Rel(D, row), null });
                     row++;
                 }
@@ -470,7 +487,14 @@ namespace IsvsMcp
                         else
                         {
                             cell = Formula(Rel(t.Cols[k], r), TableText(cs.Str("formula") ?? "", t, tables, i, r), style);
-                            if (cs.Has("enable")) cell["enable"] = TableText(Json.AsString(cs["enable"]), t, tables, i, r);
+                            if (cs.Has("enable"))
+                            {
+                                // true / false stay as they are; a reference or an expression such as {c:A?}&&{c:B?} is
+                                // resolved with the names, and an expression then gets a helper column (PlaceEnableHelpers)
+                                var en = cs["enable"];
+                                cell["enable"] = en is bool || en is JsonNumber ? en : TableText(Json.AsString(en), t, tables, i, r);
+                                enableSlots.Add(new EnableSlot { Cell = cell, Table = t, Column = k, Row = r, Zebra = zebra });
+                            }
                         }
                         pending.Add(new KeyValuePair<JsonObject, string>(cell, "table " + t.Name));
                         cells.Add(cell);
@@ -553,8 +577,79 @@ namespace IsvsMcp
                 if (en != null) p.Key["enable"] = Resolve(en, res.Names, tables, p.Value);
             }
             foreach (var rc in pendingRegions) rc["formula"] = Resolve(rc.Str("formula"), res.Names, tables, "region " + rc.Str("name"));
+            PlaceEnableHelpers(res, cells, enableSlots);
             if (thenCells.Count > 0) res.Then.Add(Json.Obj("note", "set trigger settings back after the first run (e.g. stop training)", "cells", thenCells));
             return res;
+        }
+
+        /// <summary>"true", "1", "false" and "0" as true / false (a table's text enable); anything else as it is.</summary>
+        static object EnableValue(object en)
+        {
+            var s = en as string;
+            if (s == null) return en;
+            switch (s.Trim().ToLowerInvariant())
+            {
+                case "true": case "1": return true;
+                case "false": case "0": return false;
+                default: return en;
+            }
+        }
+
+        /// <summary>True for an 'enable' that is neither true/false nor one cell reference.</summary>
+        static bool IsEnableExpression(object en)
+        {
+            var s = en as string;
+            return s != null && s.Trim().Length > 0 && !IsvsMcp.Formula.IsCellRef(s.Trim());
+        }
+
+        /// <summary>
+        /// In-Sight enables a cell from one other cell (or not at all), so an 'enable' that resolved to an expression -
+        /// {c:LeftPlane/Found?}&amp;&amp;{c:RightPlane/Found?}, or a button that has a build switch - gets a helper cell that
+        /// computes it, and the enable points at that cell. A step row's helper is the cell right after its formulas (the
+        /// note moves one column right); a table column's helpers fill a machine-styled column right of the table, one cell
+        /// per row (a column with an expression in any row uses the helper in every row).
+        /// </summary>
+        static void PlaceEnableHelpers(Result res, List<object> cells, List<EnableSlot> slots)
+        {
+            foreach (var s in slots) s.Cell["enable"] = EnableValue(s.Cell["enable"]);
+            foreach (var s in slots.Where(x => x.Table == null && IsEnableExpression(x.Cell["enable"])))
+            {
+                var at = s.Cell.Str("cell");
+                if (s.Column + (s.Note != null ? 1 : 0) > 25)
+                    throw new ToolException("Step row " + at + ": its 'enable' is an expression, which needs a helper cell after the row's formulas, but the sheet ends at column Z. " +
+                                            "Put the expression in a step row of its own and enable with {ThatRowName}.");
+                var addr = Rel(s.Column, s.Row);
+                cells.Add(Formula(addr, ((string)s.Cell["enable"]).Trim(), MachineStyle));
+                s.Cell["enable"] = addr;
+                if (s.Note != null) s.Note["cell"] = Rel(s.Column + 1, s.Row);
+                res.EnableHelpers.Add(addr);
+                res.Map.Add("enable helper " + addr + " (the 'enable' expression of " + at + ")");
+            }
+            foreach (var byTable in slots.Where(x => x.Table != null).GroupBy(x => x.Table))
+            {
+                var t = byTable.Key;
+                int next = t.Cols.Last() + 1;
+                foreach (var byColumn in byTable.GroupBy(x => x.Column).OrderBy(g => g.Key))
+                {
+                    if (!byColumn.Any(x => IsEnableExpression(x.Cell["enable"]))) continue;
+                    var head = t.Heads[byColumn.Key];
+                    if (next > 25)
+                        throw new ToolException("Table '" + t.Name + "': the 'enable' of column '" + head + "' is an expression, which needs a helper column right of the table, but the sheet ends at column Z. " +
+                                                "Add a column for it, e.g. {\"head\": \"" + head + " on\", \"formula\": \"<the expression>\"}, and enable with {c:" + head + " on}.");
+                    cells.Add(Text(Rel(next, t.FirstRow - 1), "Enable " + head, ColHeadStyle));
+                    foreach (var s in byColumn)
+                    {
+                        var en = s.Cell["enable"];
+                        var formula = en is bool ? ((bool)en ? "1" : "0") : en is JsonNumber ? ((JsonNumber)en).Raw : ((string)en).Trim();
+                        var addr = Rel(next, s.Row);
+                        cells.Add(Formula(addr, formula, Css(s.Zebra ? Zebra : null, Grey, align: "center")));
+                        s.Cell["enable"] = addr;
+                        res.EnableHelpers.Add(addr);
+                    }
+                    res.Map.Add("table " + t.Name + ": column " + (char)('A' + next) + " holds the 'enable' of column '" + head + "' (an expression)");
+                    next++;
+                }
+            }
         }
 
         // ------------------------------------------------------------------ interactive controls
@@ -1128,7 +1223,7 @@ namespace IsvsMcp
 
         static readonly Regex TablePlaceholder = new Regex(@"\{(i|n|r|c:[^{}]+)\}");
 
-        /// <summary>Table-only placeholders ({i} {n} {r} {c:Head}); {Name}, {first:..} and {last:..} are resolved later.</summary>
+        /// <summary>Table-only placeholders ({i} {n} {r} {c:Head}); {Name}, {first:..}, {last:..} and {cell:..} are resolved later.</summary>
         static string TableText(string s, Table t, List<Table> all, int i, int r)
         {
             if (string.IsNullOrEmpty(s)) return s;
@@ -1154,13 +1249,44 @@ namespace IsvsMcp
             });
         }
 
-        static readonly Regex NamePlaceholder = new Regex(@"\{((?:first|last):[^{}]+|[A-Za-z_][A-Za-z0-9_]*)\}");
+        static readonly Regex NamePlaceholder = new Regex(@"\{((?:first|last|cell):[^{}]+|[A-Za-z_][A-Za-z0-9_]*)\}");
+
+        /// <summary>
+        /// {cell:Table/Head/N}: the absolute address of row N (from 0) of a table column, e.g. $H$161. It is worked out
+        /// when the layout is placed, so a formula that reads fixed rows of a table (a fit over rows 0-7, a duplicate
+        /// check against row 3) follows the table when settings, results, steps or the SPEED panel grow. The table may be
+        /// left out when only one table has the column ({cell:Head/N}).
+        /// </summary>
+        static string TableCell(string spec, List<Table> tables, string where)
+        {
+            var bad = "{cell:" + spec + "} in " + where + ": ";
+            int slash = spec.LastIndexOf('/'), index;
+            if (slash <= 0 || !int.TryParse(spec.Substring(slash + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out index))
+                throw new ToolException(bad + "write {cell:Table/Head/N} with N the row index from 0, e.g. {cell:Parts/X/3}.");
+            var head = spec.Substring(0, slash);
+            var cands = tables;
+            int ts = head.IndexOf('/');
+            if (ts > 0)
+            {
+                var named = tables.Where(x => string.Equals(x.Name, head.Substring(0, ts), StringComparison.OrdinalIgnoreCase)).ToList();
+                if (named.Count > 0) { cands = named; head = head.Substring(ts + 1); }
+            }
+            var hits = cands.Where(x => x.Col(head) >= 0).ToList();
+            if (hits.Count == 0)
+                throw new ToolException(bad + "no table column '" + head + "'" + (cands.Count == 1 ? " in table '" + cands[0].Name + "' (columns: " + string.Join(", ", cands[0].Heads.ToArray()) + ")" :
+                                        tables.Count == 0 ? " (the layout has no tables)" : " (tables: " + string.Join(", ", tables.Select(x => x.Name).ToArray()) + ")") + ".");
+            if (hits.Count > 1) throw new ToolException(bad + "column '" + head + "' is in several tables; write {cell:Table/" + head + "/" + index + "}.");
+            var t = hits[0];
+            if (index < 0 || index >= t.Rows) throw new ToolException(bad + "table '" + t.Name + "' has rows 0-" + (t.Rows - 1) + ".");
+            return Abs(t.Col(head), t.FirstRow + index);
+        }
 
         static string Resolve(string s, Dictionary<string, string> names, List<Table> tables, string where)
         {
             return NamePlaceholder.Replace(s, m =>
             {
                 var k = m.Groups[1].Value;
+                if (k.StartsWith("cell:")) return TableCell(k.Substring(5), tables, where);
                 if (k.StartsWith("first:") || k.StartsWith("last:"))
                 {
                     bool first = k.StartsWith("first:");

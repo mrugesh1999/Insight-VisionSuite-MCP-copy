@@ -80,8 +80,9 @@ row r+2                                                          E 'Unlabeled   
 
 Results to read (Result_* cells):
 - **Classifier.** Pass a class index: `GetClassLabel(tool,i)` and `GetScore(tool,i)`. The help marks the index optional,
-  but the user's jobs always pass it (256 + 256 calls). **Index 0 is the predicted class.** In all 44 saved results
-  GetScore(tool,0) is the highest score, and Cognex's Classify snippet names GetClassLabel(tool,0) "PredictedClass". Also
+  but the user's jobs always pass it (256 + 256 calls). **Index 0 is the predicted class:** the result table is ranked
+  (index 1 is the runner-up). In all 44 saved results GetScore(tool,0) is the highest score, and Cognex's Classify
+  snippet and the user's jobs name the GetClassLabel(tool,0) cell "PredictedClass". Also
   read `GetModelHealth(tool)` (train until it is high) and `GetIsUnclassified(tool)`.
 - **Anomaly detector** (one application, two jobs): `GetClassLabel(tool,0,1)` ("OK"/"NG"), `GetAnomalyScore(tool)`,
   `GetPassed(tool)` and `GetOutputMask(tool)`. The help lists an Index argument for GetAnomalyScore; the jobs use the

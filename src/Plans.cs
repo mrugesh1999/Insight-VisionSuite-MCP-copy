@@ -1211,7 +1211,7 @@ namespace IsvsMcp
                 foreach (var t in Objs(layout["tables"]))
                 {
                     var name = t.Str("name") ?? "table";
-                    bool readByTimed = new[] { "{c:", "{first:", "{last:" }.Any(k => timedText.IndexOf(k + name + "/", StringComparison.OrdinalIgnoreCase) >= 0);
+                    bool readByTimed = new[] { "{c:", "{first:", "{last:", "{cell:" }.Any(k => timedText.IndexOf(k + name + "/", StringComparison.OrdinalIgnoreCase) >= 0);
                     if (!t.Bool("timed") && !readByTimed && Objs(t["columns"]).Any(col => IsVision(col))) untimed.Add(name);
                 }
             }

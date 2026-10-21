@@ -14,7 +14,7 @@ namespace IsvsMcp
             {
                 Name = "lookup_function",
                 Title = "Look up spreadsheet function",
-                Description = "Reference for one In-Sight spreadsheet function (2D or 3D): the official help page from the locally installed In-Sight documentation (syntax, parameters, results, getters) with its docs.cognex.com link, plus real examples of how it is used in the user's own jobs (argument counts, typical values). Use before writing any formula you are not certain about.",
+                Description = "Reference for one In-Sight spreadsheet function (2D or 3D): the official help page from the locally installed In-Sight documentation (syntax, parameters, results, getters) with its docs.cognex.com link, notes measured in Vision Suite where the help is unclear (e.g. FindLine's region direction), plus real examples of how it is used in the user's own jobs (argument counts, typical values). Use before writing any formula you are not certain about.",
                 InputSchema = S.Object(S.Props(
                     "name", S.Str("Function name, e.g. 'ExtractHistogram', 'FindPatMaxRedLine', 'HistThresh', 'PlotCircle'."),
                     "max_chars", S.Int("Maximum help text characters (default 9000).", 500, 60000),
@@ -108,6 +108,19 @@ namespace IsvsMcp
                 }
             }
             else sb.AppendLine("(In-Sight help is not installed on this PC.)");
+
+            // what testing in Vision Suite found where the help is unclear or wrong (reference card function-notes)
+            var notes = Reference.FunctionNotes(name);
+            if (notes.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("## Measured in Vision Suite (isvs://reference/function-notes)");
+                foreach (var n in notes)
+                {
+                    sb.AppendLine("### " + n.Key);
+                    sb.AppendLine(n.Value);
+                }
+            }
 
             var st = Library.Stat(name);
             sb.AppendLine();

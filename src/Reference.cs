@@ -254,6 +254,21 @@ namespace IsvsMcp
             return c;
         }
 
+        /// <summary>The sections of the function-notes card (docs/reference/function-notes.md) about one function: their
+        /// heading names it before the colon, e.g. "## FindMultiLine, FindCurve: region direction". (heading, text) pairs,
+        /// shown by lookup_function under the help page.</summary>
+        public static List<KeyValuePair<string, string>> FunctionNotes(string name)
+        {
+            var card = Cards.FirstOrDefault(c => c.Id == "function-notes");
+            if (card == null || string.IsNullOrWhiteSpace(name)) return new List<KeyValuePair<string, string>>();
+            var n = name.Trim();
+            return card.Sections.Where(s =>
+            {
+                int colon = s.Key.IndexOf(':');
+                return colon > 0 && s.Key.Substring(0, colon).Split(',').Any(f => string.Equals(f.Trim(), n, StringComparison.OrdinalIgnoreCase));
+            }).ToList();
+        }
+
         public static Card FindCard(string idOrModel)
         {
             if (string.IsNullOrWhiteSpace(idOrModel)) return null;

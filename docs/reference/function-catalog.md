@@ -166,7 +166,7 @@ Argument lists used in real jobs (the legacy ViDiEL names take the same argument
 - FindCircle - finds one circular edge in an annulus (centre and radius). Syntax: Image, Fixture(3), Annulus(X, Y, Inner, Outer), Polarity, Find By, Accept Thresh, Normalize Score, Edge Width, Show.
 - FindCircleMinMax - measures circularity of a circular edge (min, max and sdev of radii); not for locating.
 - FindCurve - finds one circular arc edge in a curved region.
-- FindLine - finds one straight edge in a region. Syntax: Image, Fixture(3), Region(6), Polarity (0 black-to-white, 1 white-to-black, 2 either), Find By (0 best, 1 first, 2 last), Accept Thresh (default 25), Normalize Score, Angle Range (0-10), Edge Width, Show.
+- FindLine - finds one straight edge in a region. Syntax: Image, Fixture(3), Region(6), Polarity (0 black-to-white, 1 white-to-black, 2 either), Find By (0 best, 1 first, 2 last), Accept Thresh (default 25), Normalize Score, Angle Range (0-10), Edge Width, Show. The edge is searched along the region's X axis (its arrow) and the line found runs along region Y (measured; function-notes card).
 - FindMultiLine - finds several straight edges in a region.
 - FindSegment - finds an edge pair and its arc distance in a region.
 - PairDistance - distance between two indexed edges of an Edge structure.
@@ -332,7 +332,7 @@ Argument lists used in real jobs (the legacy ViDiEL names take the same argument
 
 - BoundingRectangle(Blobs, Index, Alignment, Theta, PadWidth, PadHeight, Show) - Region around one blob (Alignment 0 blob frame, 1 image frame at 0 deg, 2 the given Theta). GetX/GetY return the region origin corner in image coordinates, plus GetWidth, GetHeight and GetAngle. With TransFixtureToPixel it gives the other corners.
 - CircleFromNPoints(Image, X0, Y0, X1, Y1, X2, Y2, ...) - best-fit circle through points.
-- LineFromNPoints(Image, X0, Y0, X1, Y1, ...) - best-fit line through points.
+- LineFromNPoints(Image, X0, Y0, X1, Y1, ...) - best-fit line through points (any number of X, Y pairs, then Show). One #ERR point makes the whole fit #ERR (measured in 26.2): guard each point first (function-notes card).
 - SegmentFromLines(Image, line 1, line 2, Show) - average (mid) line of two lines.
 - GetDistance(CircleFit or LineFit, [Index]) - distance of a point from the fit.
 - GetMaxDist / GetMaxDistIndex (fit) - furthest point from the fit.

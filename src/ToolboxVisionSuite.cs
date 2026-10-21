@@ -45,7 +45,8 @@ namespace IsvsMcp
                     "layout", S.FreeObject("The job in the standard layout template (see isvs://guide/design-files): {title, notes[], settings[{name,label,min,max,value,unit,after_build}], " +
                                            "results[{name,label,formula,pass,unit,decimals}], steps[{title,rows[{name,label,formula|formulas[],note,timed}]}], banner{details,rotated_setting}, " +
                                            "tables[{name,title,rows,timed,columns[{head,formula|text,enable,decimals,style}]}], speed{time_limit_ms}}. Formulas refer to items as {Name}; " +
-                                           "tables use {i} {r} {c:Head} {first:Head} {last:Head}. Settings become Setting_*, results Result_*, timing Speed_*."),
+                                           "tables use {i} {r} {c:Head} {first:Head} {last:Head}; {cell:Table/Head/N} is row N (from 0) of a table column anywhere. " +
+                                           "An 'enable' may be an expression (a helper cell is added). Settings become Setting_*, results Result_*, timing Speed_*."),
                     "about", S.Str("Plain-English summary of what the job does and how (goes into the job report)."),
                     "maintenance", S.Str("What to look after / how to adjust it (job report). Lines starting with '- ' become bullets."),
                     "legend", S.Str("What the colours on the image mean (job report), e.g. 'Green = PASS, red = FAIL'."),
@@ -240,6 +241,11 @@ namespace IsvsMcp
             var raw = (args.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
             JobLayout.ResolveCells(raw, lay);
             var rawAddrs = new HashSet<string>(raw.OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
+            // a hand-placed cell on the helper of an 'enable' expression would silently become that enable
+            var onHelper = lay.EnableHelpers.Where(rawAddrs.Contains).ToList();
+            if (onHelper.Count > 0)
+                throw new ToolException("Hand-placed cell(s) " + string.Join(", ", onHelper.ToArray()) + " sit where the layout put the helper cell of an 'enable' expression " +
+                                        "(right after a step row's formulas, or right of a table): move them, or give that row or column room.");
             var merged = new List<object>();
             int replaced = 0;
             foreach (var c in lay.Cells.OfType<JsonObject>())

@@ -305,6 +305,9 @@ namespace IsvsMcp
         public static Signature ParseSignature(string name, string paramList)
         {
             if (paramList == null) return null;
+            // the help writes the ellipsis as "..." or as one character, "…" (LineFromNPoints(Image, Point X 0, ...,
+            // [Point X 3, Point Y 3, …, Show])): either way the group before it repeats, so there is no maximum
+            paramList = paramList.Replace("…", "...");
             paramList = GlossaryRx.Replace(OrBracketsRx.Replace(paramList, " or "), "");
             if (LooksLikeExample(paramList)) return null;
             var parts = new List<KeyValuePair<string, bool>>(); // (text, optional)
@@ -365,8 +368,10 @@ namespace IsvsMcp
         /// Width, Height, Angle[, Curve]); the lower count leaves out an optional External Region, as older jobs do
         /// (e.g. Filter with 19 arguments), or the Image the help leaves out of the Trans* tools. The rest: the
         /// forms the user's jobs (101 jobs, firmware 24.2-26.2) and Vision Suite's function list use where the help's
-        /// syntax line is short, long or prose. More arguments than the largest form is an error (a warning for
-        /// getters, which differ per result type); fewer, or a count between two forms, a warning.
+        /// syntax line is short, long or prose. LineFromNPoints and CircleFromNPoints take any number of point pairs
+        /// (their syntax line lists three points with Point X 1 twice; the text says "two or more" points for a line).
+        /// More arguments than the largest form is an error (a warning for getters, which differ per result type);
+        /// fewer, or a count between two forms, a warning.
         /// </summary>
         private static readonly Dictionary<string, int[]> Arity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
         {
@@ -402,9 +407,11 @@ namespace IsvsMcp
             { "ViDiELSegment", new[] { 12, 12 } },
             // graphics, controls and logic
             { "Button", new[] { 1, 2 } },
+            { "CircleFromNPoints", new[] { 7, -1 } },
             { "ErrFree", new[] { 1, -1 } },
             { "GetClock", new[] { 2, 3 } },
             { "HistMean", new[] { 3, 4 } },
+            { "LineFromNPoints", new[] { 5, -1 } },
             { "Mean", new[] { 1, -1 } },
             { "Mod", new[] { 2, 2 } },
             { "PlotLine", new[] { 10, 10 } },
@@ -454,9 +461,11 @@ namespace IsvsMcp
             { "TransFixtureToWorld", "Image, Calib, Fixture X, Y, Theta, Show - the syntax line leaves Image out" },
             { "TransPixelToFixture", "Image, Fixture X, Y, Theta, Point X, Y, Show - the syntax line leaves Image out" },
             { "Button", "Name[, Event]" },
+            { "CircleFromNPoints", "Image, Point X 0, Point Y 0, Point X 1, Point Y 1, Point X 2, Point Y 2[, more Point X, Point Y pairs ...][, Show] - three or more points; the help's syntax line lists Point X 1 twice" },
             { "ErrFree", "Cell or range[, more cells]" },
             { "GetClock", "Time, Format[, Local/GMT: 0 = local time, the default]" },
             { "HistMean", "Hist, First Bin, Last Bin[, Channel 0-5 on an ExtractColorHistogram]" },
+            { "LineFromNPoints", "Image, Point X 0, Point Y 0, Point X 1, Point Y 1[, more Point X, Point Y pairs ...][, Show] - two or more points; the help's syntax line lists Point X 1 twice. One #ERR point makes the whole fit #ERR (26.2)" },
             { "Mean", "Value1[, Value2, ...]" },
             { "Mod", "Value1, Value2" },
             { "PlotLine", "Image, X0, Y0, X1, Y1, Name, Color, Show, Start Adornment, End Adornment" },
@@ -574,13 +583,19 @@ namespace IsvsMcp
         /// WebException: NotFound"), found by testing even where the help suggests otherwise:
         /// GetJobTimeOutElapsed/GetJobTimeOutRemaining take single cells only (no A1:B9 ranges), and CountError
         /// rejected a multi-column range over empty cells (saved jobs use it over filled ones; isFilled tells, when
-        /// given). (severity, message) pairs.
+        /// given), and a formula can be too long (FormulaLengthRefused). (severity, message) pairs.
         /// </summary>
         public static List<KeyValuePair<string, string>> PasteCompatibility(string expr, Func<string, bool> isFilled = null)
         {
             var list = new List<KeyValuePair<string, string>>();
             var body = Body(expr);
             if (body.Length == 0) return list;
+            if (body.Length >= FormulaLengthRefused)
+                list.Add(new KeyValuePair<string, string>("error", "The formula is " + body.Length + " characters long: Vision Suite 26.2 refused a formula of " + FormulaLengthRefused +
+                         " characters ('WebException: NotFound') while shorter forms of it pasted. Keep it under " + FormulaLengthWarn + " characters: compute parts in helper cells (e.g. one column per term) and combine those cells"));
+            else if (body.Length > FormulaLengthWarn)
+                list.Add(new KeyValuePair<string, string>("warning", "The formula is " + body.Length + " characters long: Vision Suite refuses long formulas (" + FormulaLengthRefused +
+                         " characters was refused; the limit is not documented). Keep it under " + FormulaLengthWarn + " characters: compute parts in helper cells and combine those cells"));
             if (Regex.IsMatch(body, @"\b(GetJobTimeOut(Elapsed|Remaining)|SetJobTimeOut|GetJobTimedOut)\s*\(", RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(body.Trim(), @"^(GetJobTimeOut(Elapsed|Remaining)|SetJobTimeOut|GetJobTimedOut)\s*\([^()]*\)$", RegexOptions.IgnoreCase))
                 list.Add(new KeyValuePair<string, string>("error", "Job-timer functions must be the whole formula of their cell (Vision Suite rejects e.g. GetJobTimeOutElapsed(A1)-B2): put the timer in its own cell and do the arithmetic in another"));
@@ -619,6 +634,23 @@ namespace IsvsMcp
                                  string.Join(" ", said.ToArray()) + "\" Make the region at most " + SegmentRegionMax + " x " + SegmentRegionMax + " px around the surface to inspect."));
                 }
             return list;
+        }
+
+        /// <summary>
+        /// Formula length. The help gives no limit, but Vision Suite 26.2 refused a 1683-character formula on its own
+        /// ('WebException: NotFound', a Checks column of ten Abs/ErrFree terms) while shorter forms of the same expression
+        /// pasted. So 1683 characters is the shortest length known to fail (an error), and the real limit lies somewhere
+        /// below it: a formula over 1000 characters gets a warning.
+        /// </summary>
+        public const int FormulaLengthWarn = 1000, FormulaLengthRefused = 1683;
+
+        /// <summary>For a refused cell: " Its formula is N characters long, the likely cause ..." when it is over
+        /// FormulaLengthWarn characters, else "".</summary>
+        public static string LengthHint(string expr)
+        {
+            var n = Body(expr).Length;
+            return n <= FormulaLengthWarn ? "" : " Its formula is " + n + " characters long, the likely cause: Vision Suite refuses long formulas (" + FormulaLengthRefused +
+                   " characters was refused). Keep each formula under " + FormulaLengthWarn + " characters by computing parts in helper cells.";
         }
 
         /// <summary>The largest region width and height EdgeAISegment accepts (Vision Suite 26.2).</summary>

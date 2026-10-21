@@ -533,19 +533,32 @@ namespace IsvsMcp
                                                                                              string.Equals(k.Key, "FormatString", StringComparison.OrdinalIgnoreCase));
                         if (fs.Value != null)
                         {
-                            foreach (var arg in fs.Value.Skip(1))
+                            // a text result is logged in quotes, Concatenate(quote, cell, quote): the column is that cell's
+                            var printed = fs.Value.Skip(1).Select(Unquoted).ToList();
+                            foreach (var arg in printed)
                             {
                                 var src = CellAt(sh, arg);
                                 log.Columns.Add(src != null && src.Name.Length > 0 ? src.Name : arg.Trim());
                             }
                             log.Text = TextColumns(fs.Value.Count > 0 ? TextValue(sh, fs.Value[0]) : null,
-                                                   fs.Value.Skip(1).Select(arg => { var src = CellAt(sh, arg); return src != null ? src.Expression : arg; }).ToList());
+                                                   printed.Select(arg => { var src = CellAt(sh, arg); return src != null ? src.Expression : arg; }).ToList());
                         }
                         return log;
                     }
             }
             catch (Exception ex) { Log.Write("Could not look for the job's CSV log: " + ex.Message); }
             return null;
+        }
+
+        /// <summary>The cell a log argument prints: X of Concatenate(Stringf("%c",34),X,Stringf("%c",34)) (a text result
+        /// in quotes, JobLayout.LogQuote), else the argument itself.</summary>
+        internal static string Unquoted(string arg)
+        {
+            var call = Formula.CallArguments(arg ?? "").FirstOrDefault();
+            if (call.Value != null && string.Equals(call.Key, "Concatenate", StringComparison.OrdinalIgnoreCase) && call.Value.Count == 3 &&
+                call.Value[0].Replace(" ", "") == JobLayout.LogQuote && call.Value[2].Replace(" ", "") == JobLayout.LogQuote)
+                return call.Value[1].Trim();
+            return arg;
         }
 
         private static Cell CellAt(Sheet sh, string reference)

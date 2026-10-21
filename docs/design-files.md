@@ -311,7 +311,7 @@ Save the FAIL images and, for `fail`, a failed or #ERR result).
 `path` (the folder, as for images), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`, the
 default, or `fail`) and `values` (default: every result and `Speed_TotalMs`; step rows such as `{Code}` can be listed
 too). Each line starts with the time stamp; numbers keep the decimals of their result or step row, text results are
-written in double quotes (`\x22%s\x22` in the format), so a comma inside one stays in its column. The line is a
+written in double quotes (`Concatenate(Stringf("%c",34),<text>,Stringf("%c",34))`: Stringf has no escape for a quote), so a comma inside one stays in its column. The line is a
 `Stringf` ending in `\r\n`: WriteData appends the text exactly as given, with no line break of its own. `Output_WriteData` uses the 10-argument form the user's jobs store:
 `WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, 3, 1)` (Format 3 = CSV before Append 1).
 WriteData writes Offline too.

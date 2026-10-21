@@ -712,6 +712,9 @@ namespace IsvsMcp
         // ------------------------------------------------------------------ outputs (send the result)
 
         static readonly Regex OneName = new Regex(@"^\{[A-Za-z_][A-Za-z0-9_]*\}$");
+
+        /// <summary>A double quote, for the CSV log line: text results are logged as Concatenate(LogQuote, text, LogQuote).</summary>
+        public const string LogQuote = "Stringf(\"%c\",34)";
         static readonly Regex FileWord = new Regex(@"^[A-Za-z0-9_-]{1,60}$");
         static readonly Regex BufferType = new Regex(@"^(?:b|i|u|il|ul|uq|d|f|~?s([0-9]{1,3}))$");
         static readonly string[] OutputKeys = { "discrete", "plc", "images", "data", "enabled" };
@@ -1088,19 +1091,22 @@ namespace IsvsMcp
                 if (vals.Count == 0) throw new ToolException("outputs.data needs values, e.g. [\"{Result_Pass}\", \"{Result_WidthMm}\"], or results to log.");
                 var fmt = new List<string> { "%s" };
                 var cols = new List<string> { "time" };
+                var args = new List<string>();
                 foreach (var v in vals)
                 {
                     var nm = OneName.IsMatch(v) ? v.Substring(1, v.Length - 2) : null;
                     int dec;
                     if (nm == null || !decimalsOf.TryGetValue(nm, out dec)) dec = nm != null && IsFloat(nm, decimalsOf) ? 1 : 3;
-                    // a text result goes in double quotes (\x22 in the Stringf format), so a comma in it stays in its column
-                    fmt.Add(dec < 0 ? "\\x22%s\\x22" : "%." + dec + "f");
+                    fmt.Add(dec < 0 ? "%s" : "%." + dec + "f");
+                    // a text result goes in double quotes, so a comma in it stays in its column. Stringf has no escape for a
+                    // quote (a backslash before another character just inserts it); %c of 34 is the documented way
+                    args.Add(dec < 0 ? "Concatenate(" + LogQuote + "," + v + "," + LogQuote + ")" : v);
                     cols.Add(nm != null ? Regex.Replace(nm, "^(Result|Setting|Speed)_", "") : v);
                 }
                 label(row, "Log line  (CSV)");
                 // Stringf, not FormatString: WriteData appends the text as it is, so the line carries its own CR LF
-                put(D, row, "Stringf(\"" + string.Join(",", fmt.ToArray()) + "\\r\\n\",{Output_Time}," + string.Join(",", vals.ToArray()) + ")", "Output_LogLine");
-                note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + "." + (fmt.Any(x => x.Contains("x22")) ? " Text in double quotes." : ""));
+                put(D, row, "Stringf(\"" + string.Join(",", fmt.ToArray()) + "\\r\\n\",{Output_Time}," + string.Join(",", args.ToArray()) + ")", "Output_LogLine");
+                note(F, row, "Columns: " + string.Join(", ", cols.ToArray()) + "." + (args.Any(x => x.StartsWith("Concatenate(" + LogQuote, StringComparison.Ordinal)) ? " Text in double quotes." : ""));
                 row++;
                 label(row, "Log this image?");
                 var gate = gated("{Setting_LogData}");

@@ -92,7 +92,7 @@
   are, and the run split the line at every comma: a diagnostic text such as `412.5,388.0 s0.91 | ...` moved every column
   after it, so a PASS read as 0, results took their neighbours' values, extra `Column22` fields appeared and the plan
   scored a run that mostly passed as 1 of 17. The layout's log line now writes text results in double quotes
-  (`\x22%s\x22` in the `Stringf` format, the help's escape for a character by its code), and the run reads the line as
+  (each text value as `Concatenate(Stringf("%c",34),<text>,Stringf("%c",34))`: `Stringf` has no escape for a quote, and `%c` of 34 is the documented way to print one), and the run reads the line as
   CSV with quotes, naming the columns by the job's own `Stringf` (or by a header line the log starts with). A job built
   before keeps its unquoted log: the commas of its one text result are put back into that text (the columns before it
   are read from the start of the line, the ones after it from the end); with commas in two text results the columns

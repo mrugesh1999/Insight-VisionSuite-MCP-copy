@@ -207,8 +207,11 @@ namespace IsvsMcp
             check(formulas.Any(f => f == "Now($A$0)") && formulas.Any(f => System.Text.RegularExpressions.Regex.IsMatch(f, @"^GetClock\(\$?[A-Z]+\$?\d+,""[^""]+""\)$")), "the time stamp is Now() in one cell and GetClock(<that cell>, format)");
             var line = formulas.FirstOrDefault(f => f.StartsWith("Stringf(", StringComparison.Ordinal)) ?? "";
             check(line.Contains("\\r\\n\","), "the log line is a Stringf ending in \\r\\n (WriteData adds no line break)");
-            check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,\\x22%s\\x22\\r\\n\",", StringComparison.Ordinal),
-                  "the log prints text results with %s in double quotes (\\x22) and the code without decimals: " + line);
+            check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s\\r\\n\",", StringComparison.Ordinal) &&
+                  System.Text.RegularExpressions.Regex.IsMatch(line, @",Concatenate\(Stringf\(""%c"",34\),\$T\$\d+,Stringf\(""%c"",34\)\)\)$"),
+                  "the log prints the code without decimals and text results in double quotes (Concatenate with %c of 34): " + line);
+            check(Toolbox.Unquoted("Concatenate(Stringf(\"%c\",34),$T$9,Stringf(\"%c\",34))") == "$T$9" && Toolbox.Unquoted("$T$9") == "$T$9",
+                  "the run names a quoted text column after the cell inside the quotes");
             LogChecks(check, lay, line);
             check(formulas.Any(f => f.StartsWith("WriteData(", StringComparison.Ordinal) && f.EndsWith(",\"logs\",\"cap-log\",3,1)", StringComparison.Ordinal)), "WriteData writes to the fixed folder on the camera");
             check(formulas.Any(f => f == "If(ErrFree($T$4),1,0)" || System.Text.RegularExpressions.Regex.IsMatch(f, @"^If\(ErrFree\(\$T\$\d+\),1,0\)$")), "OUT0 = PASS is 1 only for a pass (an error keeps it 0)");
@@ -237,7 +240,7 @@ namespace IsvsMcp
             var formulaAt = lay.Cells.OfType<JsonObject>().GroupBy(c => addr(c.Str("cell"))).ToDictionary(g => g.Key, g => g.Last().Str("formula") ?? "", StringComparer.OrdinalIgnoreCase);
             var call = Formula.CallArguments(logLine).FirstOrDefault(k => k.Key == "Stringf");
             var format = call.Value == null ? null : call.Value[0].Trim().Trim('"');
-            var exprs = call.Value == null ? new List<string>() : call.Value.Skip(1).Select(a => { string f; return formulaAt.TryGetValue(addr(a), out f) ? f : a; }).ToList();
+            var exprs = call.Value == null ? new List<string>() : call.Value.Skip(1).Select(Toolbox.Unquoted).Select(a => { string f; return formulaAt.TryGetValue(addr(a), out f) ? f : a; }).ToList();
             var text = Toolbox.TextColumns(format, exprs);
             check(text != null && string.Join(",", text.Select(t => t ? "text" : "-").ToArray()) == "-,-,-,text",
                   "the log line's text columns: only the text result (not the time stamp): " + (text == null ? "(none)" : string.Join(",", text.Select(t => t ? "text" : "-").ToArray())));

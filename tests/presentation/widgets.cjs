@@ -238,6 +238,27 @@ const server = http.createServer((req, res) => {
     // the report prints as 16:9 pages
     await page.goto(origin + '/artifacts/presentation/demo-report.html');
     await page.pdf({ path: path.join(artifacts, 'report-print.pdf'), preferCSSPageSize: true, printBackground: true });
+    // nothing runs under the yellow footer of a printed page: the results pictures, the statistics cards, and a
+    // walkthrough of 12 steps and 10 tables that continues on more pages
+    for (const file of ['demo-report.html', 'big-report.html']) {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto(origin + '/artifacts/presentation/' + file);
+      await page.emulateMedia({ media: 'print' });
+      const under = await page.evaluate(() => Array.from(document.querySelectorAll('.slide')).flatMap((s, i) => {
+        const band = s.querySelector(':scope > .band');
+        if (!band) return [];
+        const top = band.getBoundingClientRect().top;
+        const hit = Array.from(s.querySelectorAll('*')).find(e => !band.contains(e) && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().bottom > top + 1);
+        return hit ? [i + ' ' + (s.querySelector('h2') || {}).textContent + ': ' + hit.tagName + '.' + hit.className] : [];
+      }));
+      assert.deepEqual(under, [], 'Content under the footer in ' + file);
+      if (file === 'big-report.html') {
+        const walk = await page.evaluate(() => ({ pages: Array.from(document.querySelectorAll('h2')).filter(h => h.textContent === 'How the job works (continued)').length,
+          items: document.querySelectorAll('ol.walk > li').length, numbers: Array.from(document.querySelectorAll('ol.walk')).map(o => o.start) }));
+        assert.ok(walk.pages >= 1 && walk.items === 22, 'The walkthrough continues on more pages with all 22 sections: ' + JSON.stringify(walk));
+      }
+      await page.emulateMedia({ media: null });
+    }
     // captures come from the real HTML, never drawn mock screenshots
     fs.mkdirSync(path.join(root, 'docs/images'), { recursive: true });
     await page.setViewportSize({ width: 760, height: 1000 }); await page.goto(origin + '/ui/quick-start.html#screenshot');
@@ -249,6 +270,6 @@ const server = http.createServer((req, res) => {
     await page.screenshot({ path: path.join(root, 'docs/images/job-report.png') });
     await page.screenshot({ path: path.join(artifacts, 'report-full.png'), fullPage: true });
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, picture pane, setup popover, Stop, deliverables, plan headline and chat hand-off, errors, superseded panel, side pane over HTTP, 4 widths, dark mode, print and offline assets passed.');
+    console.log('Widgets: three-step setup, in-panel folders, prepare, live dashboard stream, picture pane, setup popover, Stop, deliverables, plan headline and chat hand-off, errors, superseded panel, side pane over HTTP, 4 widths, dark mode, print (nothing under the report footer) and offline assets passed.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

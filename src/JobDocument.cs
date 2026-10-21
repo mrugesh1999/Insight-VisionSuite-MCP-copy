@@ -12,10 +12,11 @@ namespace IsvsMcp
     /// <summary>
     /// Writes the job and application report: a self-contained HTML document in the Cognex deck style (16:9 pages,
     /// printed to PDF next to it) that an application engineer can hand to a customer as a feasibility or demo
-    /// summary. Cover, assessment and findings, system and requirements, camera / optics / lighting, results per
-    /// image set (training and held-back test images), inspection evidence, how the job works, appendix (settings,
-    /// named outputs, functions) and maintenance. Everything comes from the saved (signed) job, its recorded test runs,
-    /// the reference data for the camera and the text Claude supplies (the design's "application" block).
+    /// summary. Cover, assessment and findings, system and requirements, camera / optics / lighting, results (every
+    /// image large with the job's own graphics and a line on what it found, set by set, then one statistics card per
+    /// set), how the job works, appendix (settings, named outputs, functions) and maintenance. Everything comes from
+    /// the saved (signed) job, its recorded test runs (with any reviewed verdicts), the reference data for the camera
+    /// and the text Claude supplies (the design's "application" block).
     /// </summary>
     public static class JobDocument
     {
@@ -24,7 +25,10 @@ namespace IsvsMcp
             public string Name;
             public Dictionary<string, string> Results = new Dictionary<string, string>();
             public string ScreenshotPath;
-            public string Set;   // "train" (developed on) or "test" (held back), when the job has image sets
+            public string Set;          // "train" (developed on) or "test" (held back), when the job has image sets
+            public string Label;        // the image's label in the image sets ("good", "bad", a class name), when it has one
+            public string Reviewed;     // a person's verdict after looking at the result: "OK: why" or "NG: why" (document_job reviewed)
+            public string Description;  // what the job found on the image, in one line (document_job descriptions)
         }
 
         /// <summary>What the report shows about the camera (from the reference data).</summary>
@@ -99,9 +103,11 @@ namespace IsvsMcp
             var bandName = appTitle.ToUpperInvariant();
             Func<ImageRun, string, string> val = (r, k) => { string x; return r.Results.TryGetValue(k, out x) ? x : ""; };
             var times = runs.Select(r => Json.AsDouble(val(r, "Speed_TotalMs"), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
-            int passed = runs.Count(r => ResultState(r) == "pass"), failed = runs.Count(r => ResultState(r) == "fail");
-            // one number per image, in the order the results table lists them, used on every page that shows the image
-            var listed = runs.GroupBy(r => r.Set ?? "").OrderBy(g => g.Key == "train" ? 0 : g.Key == "test" ? 1 : 2).SelectMany(g => g).ToList();
+            // OK / NG as reviewed: a person's verdict on an image replaces the job's own Result_Pass in every count
+            int passed = runs.Count(r => Final(r) == "pass"), failed = runs.Count(r => Final(r) == "fail");
+            int reviewed = runs.Count(r => Review(r) != null), changed = runs.Count(r => Review(r) != null && Review(r) != ResultState(r));
+            // one number per image, in the order the results pages show them, used on every page that shows the image
+            var listed = runs.GroupBy(r => r.Set ?? "").OrderBy(g => SetRank(g.Key)).SelectMany(g => g).ToList();
             var number = new Dictionary<ImageRun, int>();
             for (int k = 0; k < listed.Count; k++) number[listed[k]] = k + 1;
             var wordmark = Presentation.Wordmark("wm");
@@ -125,7 +131,9 @@ namespace IsvsMcp
             Action<string, string, bool> fact = (k, x, yellow) => { if (!string.IsNullOrEmpty(x)) sb.Append("<div><span class=\"eyebrow\">").Append(H(k)).Append("</span><b").Append(yellow ? " class=\"y\"" : "").Append(">").Append(H(x)).Append("</b></div>"); };
             fact("Vision system", camera != null ? "In-Sight " + Regex.Replace(camera.Model ?? "", "^IS", "") : null, false);
             fact("Images tested", runs.Count > 0 ? runs.Count.ToString(Inv) : null, false);
-            fact("Result", runs.Count > 0 && passed + failed > 0 ? passed + " OK / " + failed + " NG" : null, false);
+            fact(changed > 0 ? "Result after review" : "Result", runs.Count > 0 && passed + failed > 0 ? passed + " OK / " + failed + " NG" : null, false);
+            if (changed > 0) fact("The job's own result", runs.Count(r => ResultState(r) == "pass") + " OK / " + runs.Count(r => ResultState(r) == "fail") + " NG", false);
+            else if (reviewed > 0) fact("Reviewed", reviewed + " confirmed", false);
             fact("Inspection time", times.Count > 0 ? times.Average().ToString("0", Inv) + " ms avg" : null, true);
             sb.Append("</div>");
             sb.Append("<p class=\"byline\">").Append(H(app.Str("prepared_by") != null ? app.Str("prepared_by") + "  |  " : "")).Append(H(DateTime.Now.ToString("MMMM d, yyyy", Inv))).Append("</p>");
@@ -218,100 +226,6 @@ namespace IsvsMcp
                 sb.Append("</div></div>").Append(band("Camera · optics · lighting")).Append("</section>");
             }
 
-            // ---------------- results (the table per image runs over as many pages as it needs)
-            if (runs.Count == 0)
-                sb.Append("<section class=\"slide\">").Append(head("Results", null))
-                  .Append("<div class=\"callout y\"><b>No test runs recorded.</b> Run the job on the training images while developing and once on the held-back test images to fill this page.</div>")
-                  .Append(band("Results · " + appTitle)).Append("</section>");
-            else
-            {
-                var bySet = runs.GroupBy(r => r.Set ?? "").ToList();
-                var intro = new StringBuilder("<div class=\"metrics\">");
-                foreach (var g in bySet.OrderBy(g => g.Key == "train" ? 0 : g.Key == "test" ? 1 : 2))
-                {
-                    var p2 = g.Count(r => ResultState(r) == "pass"); var f2 = g.Count(r => ResultState(r) == "fail");
-                    intro.Append("<div class=\"metric\"><b>").Append(g.Count()).Append("</b><span>").Append(H(g.Key == "train" ? "Training images" : g.Key == "test" ? "Test images (held back)" : "Images tested"))
-                         .Append(": ").Append(p2).Append(" OK, ").Append(f2).Append(" NG</span></div>");
-                }
-                if (times.Count > 0)
-                {
-                    intro.Append("<div class=\"metric\"><b>").Append(times.Average().ToString("0", Inv)).Append(" ms</b><span>Average inspection time</span></div>");
-                    intro.Append("<div class=\"metric\"><b>").Append(times.Max().ToString("0", Inv)).Append(" ms</b><span>Slowest inspection time</span></div>");
-                    var limit = runs.Select(r => Json.AsDouble(val(r, "Speed_LimitMs"), double.NaN)).FirstOrDefault(t => !double.IsNaN(t));
-                    if (limit > 0) intro.Append("<div class=\"metric\"><b>").Append(limit.ToString("0", Inv)).Append(" ms</b><span>Time limit in the job</span></div>");
-                }
-                intro.Append("</div>");
-                bool hasPass = runs.Any(r => r.Results.ContainsKey("Result_Pass"));
-                var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in named) if (!order.ContainsKey(c.Name)) order[c.Name] = c.Row * 100 + c.Col;
-                var keys = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
-                               .Where(k => k.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) && !k.Equals("Result_Pass", StringComparison.OrdinalIgnoreCase))
-                               .OrderBy(k => order.ContainsKey(k) ? order[k] : int.MaxValue).Take(6).ToList();
-                Func<string, string> label = k => Label(sheet, named, k);
-                var thead = new StringBuilder("<thead><tr><th>Image</th>").Append(hasPass ? "<th>Result</th>" : "");
-                foreach (var k in keys) thead.Append("<th>").Append(H(label(k))).Append("</th>");
-                thead.Append("<th>Total time</th></tr></thead>");
-                var rows = new List<string>();
-                foreach (var g in bySet.OrderBy(g => g.Key == "train" ? 0 : g.Key == "test" ? 1 : 2))
-                {
-                    if (bySet.Count > 1 || g.Key.Length > 0)
-                        rows.Add("<tr class=\"group\"><td colspan=\"" + (keys.Count + (hasPass ? 3 : 2)) + "\">" +
-                                 H(g.Key == "train" ? "Training set (the job was developed on these)" : g.Key == "test" ? "Test set (held back, never used for tuning)" : "Other images") + "</td></tr>");
-                    foreach (var r in g)
-                    {
-                        var st = ResultState(r);
-                        // the image itself next to its number and file name: a name like Frame_0016_... says nothing
-                        var row = new StringBuilder("<tr><td><div class=\"imgcell\">").Append(Thumb(r.ScreenshotPath, 150, r.Name, "thumb"))
-                            .Append("<div><b class=\"no\">#").Append(number[r]).Append("</b><span class=\"fname\">").Append(Breakable(r.Name)).Append("</span></div></div></td>");
-                        if (hasPass) row.Append("<td><span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "Not reported").Append("</span></td>");
-                        foreach (var k in keys) row.Append("<td class=\"num\">").Append(H(Num(val(r, k)))).Append("</td>");
-                        rows.Add(row.Append("<td class=\"num\">").Append(H(Ms(val(r, "Speed_TotalMs")))).Append("</td></tr>").ToString());
-                    }
-                }
-                // where the time goes, under the last rows (or on a page of its own when they fill it)
-                var after = new StringBuilder();
-                var parts = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Where(k => k.StartsWith("Speed_", StringComparison.OrdinalIgnoreCase) && k.EndsWith("Ms", StringComparison.OrdinalIgnoreCase) &&
-                                !k.Equals("Speed_TotalMs", StringComparison.OrdinalIgnoreCase) && !k.Equals("Speed_LimitMs", StringComparison.OrdinalIgnoreCase) &&
-                                k.IndexOf("DoneAt", StringComparison.OrdinalIgnoreCase) < 0)
-                    .OrderBy(k => order.ContainsKey(k) ? order[k] : int.MaxValue).ToList();
-                if (parts.Count > 0 && times.Count > 0)
-                {
-                    var total = times.Average();
-                    after.Append("<div class=\"table-scroll\" role=\"region\" aria-label=\"Timing per step\" tabindex=\"0\"><table class=\"data\"><thead><tr><th>Where the time goes</th><th>Average</th><th>Share</th></tr></thead><tbody>");
-                    foreach (var k in parts)
-                    {
-                        var vals = runs.Select(r => Json.AsDouble(val(r, k), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
-                        if (vals.Count == 0) continue;
-                        var avg = vals.Average();
-                        after.Append("<tr><td>").Append(H(label(k))).Append("</td><td class=\"num\">").Append(avg.ToString("0.0", Inv)).Append(" ms</td><td class=\"num\">")
-                             .Append(total > 0 ? (100 * avg / total).ToString("0", Inv) + " %" : "").Append("</td></tr>");
-                    }
-                    after.Append("</tbody></table></div>");
-                }
-                after.Append("<p class=\"small\">OK and NG are the job's own Result_Pass values on each recorded image. A run on test images is evidence for this image set, not a production qualification.</p>");
-                sb.Append(PagedTable(head, band, "", "Results", intro.ToString(), thead.ToString(), rows, 6, 10, "Results · " + appTitle, after.ToString(), 6, "Results per image"));
-
-                // every image the job ran on, side by side: the variation in the sample set at a glance
-                var all = listed.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
-                for (int pg = 0; pg * 8 < all.Count; pg++)
-                {
-                    sb.Append("<section class=\"slide\">").Append(head(pg == 0 ? "All test images" : "All test images (continued)", null));
-                    if (pg == 0)
-                        sb.Append("<p>Every image the job was run on, as Vision Suite showed it with the job's graphics, numbered as in the results table (")
-                          .Append(all.Count).Append(" image(s): ").Append(all.Count(r => ResultState(r) == "pass")).Append(" OK, ").Append(all.Count(r => ResultState(r) == "fail")).Append(" NG).</p>");
-                    sb.Append("<div class=\"gallery\">");
-                    foreach (var r in all.Skip(pg * 8).Take(8))
-                    {
-                        var st = ResultState(r);
-                        sb.Append("<figure>").Append(Thumb(r.ScreenshotPath, 760, r.Name, "")).Append("<figcaption><b class=\"no\">#").Append(number[r]).Append("</b>")
-                          .Append("<span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "?").Append("</span>")
-                          .Append("<span class=\"fname\">").Append(H(r.Name)).Append("</span></figcaption></figure>");
-                    }
-                    sb.Append("</div>").Append(band("Results · all test images")).Append("</section>");
-                }
-            }
-
             // ---------------- how the job measures: images with the job's regions drawn on them (application.figures)
             // grouped by section: "How the job measures" (no section) first, then each named section (for example the
             // previous working distance, for comparison)
@@ -333,38 +247,88 @@ namespace IsvsMcp
                       .Append(band("Results · " + sectionTitle.ToLowerInvariant())).Append("</section>");
             }
 
-            // ---------------- evidence, large enough to examine (two per page): up to 6 failures and a spread of passes,
-            // 10 at most (every image is in the "All test images" pages)
-            var shots = runs.Where(r => r.ScreenshotPath != null && File.Exists(r.ScreenshotPath)).ToList();
-            if (shots.Count > 0)
+            // ---------------- results: every image large, with the job's own graphics and a line on what it found, set by
+            // set (two per page), then one statistics card per set. No per-image tables: the numbers are summarised once.
+            if (runs.Count == 0)
+                sb.Append("<section class=\"slide\">").Append(head("Results", null))
+                  .Append("<div class=\"callout y\"><b>No test runs recorded.</b> Run the job on the training images while developing and once on the held-back test images to fill this page.</div>")
+                  .Append(band("Results · " + appTitle)).Append("</section>");
+            else
             {
-                var fails = shots.Where(r => ResultState(r) == "fail").ToList();
-                var oks = shots.Where(r => ResultState(r) != "fail").ToList();
-                var pickFails = Spread(fails, Math.Max(6, 10 - oks.Count));
-                var pickOks = Spread(oks, 10 - pickFails.Count);
-                var ordered = pickFails.Concat(pickOks).OrderBy(r => number.ContainsKey(r) ? number[r] : 0).ToList();
-                for (int pg = 0; pg * 2 < ordered.Count; pg++)
+                var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in named) if (!order.ContainsKey(c.Name)) order[c.Name] = c.Row * 100 + c.Col;
+                var keys = KeyResults(runs, order, app);
+                Func<string, string> label = k => Label(sheet, named, k);
+                Func<string, string> unit = k =>
                 {
-                    sb.Append("<section class=\"slide dark\">").Append(head(pg == 0 ? "Inspection evidence" : "Inspection evidence (continued)", null));
-                    if (pg == 0 && !string.IsNullOrEmpty(legend)) sb.Append("<p>").Append(H(legend)).Append("</p>");
-                    sb.Append("<div class=\"evidence\">");
-                    foreach (var r in ordered.Skip(pg * 2).Take(2))
+                    var c = named.FirstOrDefault(x => x.Name.Equals(k, StringComparison.OrdinalIgnoreCase));
+                    return c == null ? "" : Unit(sheet, c);
+                };
+                var bySet = runs.GroupBy(r => r.Set ?? "").OrderBy(g => SetRank(g.Key)).ToList();
+                // application.images_per_page: 1 (largest), 2 (default) or 4 (a set of more than 30 images gets 4)
+                int wanted = (int)app.Num("images_per_page", 0);
+                bool firstPage = true;
+                foreach (var g in bySet)
+                {
+                    var items = g.ToList();
+                    int per = wanted == 1 || wanted == 2 || wanted == 4 ? wanted : items.Count > 30 ? 4 : 2;
+                    var setTitle = g.Key == "train" ? "Results: training images" : g.Key == "test" ? "Results: test images (held back)" : bySet.Count > 1 ? "Results: other images" : "Results";
+                    var bandText = "Results · " + (g.Key == "train" ? "training images" : g.Key == "test" ? "test images" : appTitle);
+                    for (int pg = 0; pg * per < items.Count; pg++)
                     {
-                        var st = ResultState(r);
-                        var mime = r.ScreenshotPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                        sb.Append("<figure><img alt=\"").Append(H(r.Name)).Append("\" src=\"data:").Append(mime).Append(";base64,").Append(Convert.ToBase64String(File.ReadAllBytes(r.ScreenshotPath))).Append("\"><figcaption>")
-                          .Append("<span class=\"chip ").Append(st == "pass" ? "ok" : st == "fail" ? "ng" : "na").Append("\">").Append(st == "pass" ? "OK" : st == "fail" ? "NG" : "?").Append("</span>")
-                          .Append(r.Set != null ? "<span class=\"chip " + (r.Set == "train" ? "train" : "set") + "\">" + H(r.Set) + "</span>" : "")
-                          .Append(number.ContainsKey(r) ? "<b class=\"no\">#" + number[r] + "</b>" : "")
-                          .Append("<span>").Append(H(r.Name)).Append(Ms(val(r, "Speed_TotalMs")) != "Not reported" ? "  " + H(Ms(val(r, "Speed_TotalMs"))) : "").Append("</span></figcaption></figure>");
+                        var slice = items.Skip(pg * per).Take(per).ToList();
+                        var pager = "<span class=\"pager\">#" + number[slice[0]] + (slice.Count > 1 ? "–#" + number[slice[slice.Count - 1]] : "") + " of " + runs.Count + "</span>";
+                        sb.Append("<section class=\"slide shots-page\">").Append(head(pg == 0 ? setTitle : setTitle + " (continued)", pager));
+                        if (firstPage && !string.IsNullOrEmpty(legend)) sb.Append("<p class=\"legend\">").Append(H(Clip(legend, 220))).Append("</p>");
+                        firstPage = false;
+                        sb.Append("<div class=\"shots n").Append(per).Append("\">");
+                        foreach (var r in slice) sb.Append(Shot(r, number[r], per, Describe(r, keys, label, unit)));
+                        sb.Append("</div>").Append(band(bandText)).Append("</section>");
                     }
-                    sb.Append("</div>").Append(band("Results · inspection evidence")).Append("</section>");
                 }
-            }
 
-            // ---------------- how the job works
+                // the statistics: one card per set after the last image, and where the time goes
+                var limit = runs.Select(r => Json.AsDouble(val(r, "Speed_LimitMs"), double.NaN)).FirstOrDefault(t => !double.IsNaN(t) && t > 0);
+                var cards = bySet.Select(g => StatCard(g.Key, g.ToList(), keys, label, unit, number, limit)).ToList();
+                var parts = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(k => k.StartsWith("Speed_", StringComparison.OrdinalIgnoreCase) && k.EndsWith("Ms", StringComparison.OrdinalIgnoreCase) &&
+                                !k.Equals("Speed_TotalMs", StringComparison.OrdinalIgnoreCase) && !k.Equals("Speed_LimitMs", StringComparison.OrdinalIgnoreCase) &&
+                                k.IndexOf("DoneAt", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(k => order.ContainsKey(k) ? order[k] : int.MaxValue).ToList();
+                if (times.Count > 0)
+                {
+                    var total = times.Average();
+                    var tc = new StringBuilder("<div class=\"stat\"><span class=\"eyebrow\">Where the time goes</span><h3>Inspection time</h3><div class=\"rule\"></div>");
+                    tc.Append("<div class=\"counts\"><div><b>").Append(total.ToString("0", Inv)).Append("</b><span>ms average</span></div><div><b>")
+                      .Append(times.Max().ToString("0", Inv)).Append("</b><span>ms slowest</span></div></div>");
+                    tc.Append("<p class=\"small\">Measured in Vision Suite on ").Append(times.Count).Append(times.Count == 1 ? " image" : " images")
+                      .Append(limit > 0 ? "; the job's time limit is " + limit.ToString("0", Inv) + " ms" : "").Append(".</p>");
+                    var trows = new StringBuilder();
+                    foreach (var k in parts)
+                    {
+                        var vals = runs.Select(r => Json.AsDouble(val(r, k), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
+                        if (vals.Count == 0) continue;
+                        var avg = vals.Average();
+                        trows.Append("<tr><td>").Append(H(label(k))).Append("</td><td class=\"num\">").Append(avg.ToString("0.0", Inv)).Append(" ms</td><td class=\"num\">")
+                             .Append(total > 0 ? (100 * avg / total).ToString("0", Inv) + " %" : "").Append("</td></tr>");
+                    }
+                    if (trows.Length > 0)
+                        tc.Append("<div class=\"table-scroll\" role=\"region\" aria-label=\"Timing per step\" tabindex=\"0\"><table class=\"data\"><thead><tr><th>Step</th><th>Average</th><th>Share</th></tr></thead><tbody>")
+                          .Append(trows).Append("</tbody></table></div>");
+                    cards.Add(tc.Append("</div>").ToString());
+                }
+                const string statNote = "<p class=\"small\">OK and NG are the job's own Result_Pass values, replaced by the reviewed verdict where a person reviewed the image. " +
+                                        "A run on test images is evidence for this image set, not a production qualification.</p>";
+                // three cards side by side at most; the rest go on a page of their own
+                for (int pg = 0; pg * 3 < cards.Count; pg++)
+                    sb.Append("<section class=\"slide alt\">").Append(head(pg == 0 ? "Statistics" : "Statistics (continued)", null))
+                      .Append("<div class=\"stats\">").Append(string.Concat(cards.Skip(pg * 3).Take(3))).Append("</div>")
+                      .Append(pg == 0 ? statNote : "").Append(band("Results · statistics")).Append("</section>");
+            }
+            // ---------------- how the job works: one page, continued on as many pages as the sections need (the page
+            // script moves the last sections onto "(continued)" pages until the footer covers nothing)
             sb.Append("<section class=\"slide alt\">").Append(head("How the job works", null));
-            sb.Append("<p>Spreadsheet sections, in execution order. Every tool is a standard Cognex In-Sight function; Vision Suite saved and signed the job (signature ")
+            sb.Append("<p data-flow-first>Spreadsheet sections, in execution order. Every tool is a standard Cognex In-Sight function; Vision Suite saved and signed the job (signature ")
               .Append(a.HasSignature ? "present" : "not present").Append(").</p>");
             sb.Append(Walkthrough(sheet, cells));
             sb.Append(band("How it works · " + jobName)).Append("</section>");
@@ -456,9 +420,11 @@ namespace IsvsMcp
 
         /// <summary>
         /// Runs when the report loads (also in the headless browser that prints the PDF): switches the print rules on,
-        /// measures every page at its printed size (13.333 x 7.5 in) and, where the content is taller than the page,
-        /// stores a shrink factor (--fit, at least 0.55) that the print rules apply. Pages that fit are left as they are,
-        /// so no page ever spills onto a mostly empty next one.
+        /// measures every page at its printed size (13.333 x 7.5 in). A list marked data-flow (the walkthrough of the
+        /// job's sections) keeps its page clear of the footer: its last items move onto a "(continued)" page after it
+        /// (the title from data-flow, without the parts marked data-flow-first), as many pages as it takes. Then, where the
+        /// content is still taller than the page, it stores a shrink factor (--fit, at least 0.55) that the print rules
+        /// apply. Pages that fit are left as they are, so no page ever spills onto a mostly empty next one.
         /// </summary>
         const string FitScript = @"(function () {
   var rules = [];
@@ -467,6 +433,21 @@ namespace IsvsMcp
     for (var j = 0; j < rs.length; j++) if (rs[j].media && /print/.test(rs[j].media.mediaText) && !/screen/.test(rs[j].media.mediaText)) rules.push(rs[j]);
   }
   rules.forEach(function (r) { r.media.appendMedium('screen'); });
+  var over = function (el) { return el.scrollHeight > el.clientHeight + 1; };
+  var lists = document.querySelectorAll('.slide [data-flow]');
+  for (var f = 0; f < lists.length; f++) {
+    var list = lists[f], page = list.closest('.slide');
+    while (page && over(page) && list.children.length > 1) {
+      var next = page.cloneNode(true), rest = next.querySelector('[data-flow]'), lead = next.querySelectorAll('[data-flow-first]'), h = next.querySelector('.title h2');
+      while (rest.firstChild) rest.removeChild(rest.firstChild);
+      for (var d = 0; d < lead.length; d++) lead[d].parentNode.removeChild(lead[d]);
+      if (h && list.getAttribute('data-flow')) h.textContent = list.getAttribute('data-flow');
+      page.parentNode.insertBefore(next, page.nextSibling);
+      while (over(page) && list.children.length > 1) rest.insertBefore(list.lastElementChild, rest.firstChild);
+      rest.setAttribute('start', String(parseInt(list.getAttribute('start') || '1', 10) + list.children.length));
+      page = next; list = rest;
+    }
+  }
   var slides = document.querySelectorAll('.slide');
   for (var s = 0; s < slides.length; s++) {
     var el = slides[s], z = 1;
@@ -515,14 +496,16 @@ namespace IsvsMcp
         /// <summary>Where a note about an image that could not be drawn goes (the connector's log).</summary>
         public static Action<string> Note = s => { };
 
-        /// <summary>A small JPEG copy of an image (a run's screenshot) embedded in the report; empty when it is missing.</summary>
+        /// <summary>A JPEG copy of an image (a run's screenshot) at report size, embedded in the report; empty when it is
+        /// missing. A renderer that hands back the file as it is (PNG) gets the right type.</summary>
         static string Thumb(string path, int maxSize, string alt, string cls)
         {
             if (RenderImage == null || string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
             try
             {
                 var bytes = RenderImage(path, null, maxSize);
-                return "<img" + (string.IsNullOrEmpty(cls) ? "" : " class=\"" + cls + "\"") + " alt=\"" + H(alt) + "\" src=\"data:image/jpeg;base64," + Convert.ToBase64String(bytes) + "\">";
+                var mime = bytes.Length > 4 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 ? "image/png" : "image/jpeg";
+                return "<img" + (string.IsNullOrEmpty(cls) ? "" : " class=\"" + cls + "\"") + " alt=\"" + H(alt) + "\" src=\"data:" + mime + ";base64," + Convert.ToBase64String(bytes) + "\">";
             }
             catch (Exception ex) { Note("Report: could not read " + path + ": " + ex.Message); return ""; }
         }
@@ -542,18 +525,224 @@ namespace IsvsMcp
             catch (Exception ex) { Note("Report: figure " + path + ": " + ex.Message); return null; }
         }
 
-        /// <summary>A file name that wraps only after its underscores (Frame_0016_20261014171520).</summary>
-        static string Breakable(string name)
+        static int SetRank(string set) { return set == "train" ? 0 : set == "test" ? 1 : 2; }
+
+        /// <summary>
+        /// A reviewed verdict: "pass" when the text starts with OK (or PASS, GOOD), "fail" when it starts with NG (or NOK,
+        /// FAIL, BAD), null when it starts with neither. <paramref name="why"/> is the rest ("wrong pick - the taller
+        /// part was not found"). OK and NG mean what the job's own OK and NG mean (a good part or a right pick; a bad
+        /// part, a wrong pick or none), so a verdict that differs from the job's result is a result the job got wrong.
+        /// </summary>
+        public static string ReviewState(string text, out string why)
         {
-            return H(name).Replace("_", "_<wbr>");
+            why = null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var m = Regex.Match(text.Trim(), @"^(OK|PASS|GOOD|NG|NOK|FAIL|BAD)\b[\s:;,.\-–—]*(.*)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!m.Success) return null;
+            why = m.Groups[2].Value.Trim();
+            var v = m.Groups[1].Value.ToUpperInvariant();
+            return v == "OK" || v == "PASS" || v == "GOOD" ? "pass" : "fail";
         }
 
-        /// <summary>Up to <paramref name="n"/> items spread evenly over the list (first and last included).</summary>
-        static List<T> Spread<T>(List<T> items, int n)
+        static string Review(ImageRun r) { string why; return ReviewState(r.Reviewed, out why); }
+
+        /// <summary>The image's OK/NG as the report counts it: the reviewed verdict when a person gave one, else the job's own.</summary>
+        static string Final(ImageRun r) { return Review(r) ?? ResultState(r); }
+
+        /// <summary>What a pass/fail label says the job should decide: "pass" (good, ok, pass), "fail" (bad, ng, nok, fail,
+        /// reject, defect) or null for other labels (an orientation, a class name).</summary>
+        static string LabelExpects(string label)
         {
-            if (n <= 0) return new List<T>();
-            if (items.Count <= n) return items.ToList();
-            return Enumerable.Range(0, n).Select(i => items[(int)Math.Round(i * (items.Count - 1) / (double)Math.Max(1, n - 1))]).Distinct().ToList();
+            var l = (label ?? "").Trim().ToLowerInvariant();
+            if (l == "good" || l == "ok" || l == "pass") return "pass";
+            if (l == "bad" || l == "ng" || l == "nok" || l == "fail" || l == "reject" || l == "defect" || l == "defective") return "fail";
+            return null;
+        }
+
+        static string Chip(string state, string unknown)
+        {
+            return "<span class=\"chip " + (state == "pass" ? "ok" : state == "fail" ? "ng" : "na") + "\">" + (state == "pass" ? "OK" : state == "fail" ? "NG" : unknown) + "</span>";
+        }
+
+        static string Clip(string s, int max)
+        {
+            s = Regex.Replace((s ?? "").Trim(), @"\s+", " ");
+            return s.Length <= max ? s : s.Substring(0, max - 1).TrimEnd() + "…";
+        }
+
+        /// <summary>A text result that is the job's own line on what it found (Result_Details, Result_PickDetails,
+        /// ...Banner, ...Text, ...Message, ...Summary, ...Description; the word capitalised, so Result_Context is not one):
+        /// the image's description when it is recorded.</summary>
+        static bool IsDetailsName(string name)
+        {
+            return Regex.IsMatch(name ?? "", @"^Result_\w*?(Details?|Banner|Text|Message|Summary|Description)$");
+        }
+
+        /// <summary>The results the report summarises (the description line and the statistics): application.key_results
+        /// when given, else every Result_* the runs recorded except Result_Pass and a details line, in sheet order, at most 6.</summary>
+        static List<string> KeyResults(IList<ImageRun> runs, Dictionary<string, int> order, JsonObject app)
+        {
+            var recorded = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var given = (app.Arr("key_results") ?? new List<object>()).Select(Json.AsString)
+                .Select(k => recorded.FirstOrDefault(x => string.Equals(x, k, StringComparison.OrdinalIgnoreCase))).Where(k => k != null).Distinct().ToList();
+            if (given.Count > 0) return given.Take(8).ToList();
+            return recorded.Where(k => k.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) && !k.Equals("Result_Pass", StringComparison.OrdinalIgnoreCase) && !IsDetailsName(k))
+                           .OrderBy(k => order.ContainsKey(k) ? order[k] : int.MaxValue).Take(6).ToList();
+        }
+
+        /// <summary>One line on what the job found on an image: the description given for it, else the job's own details
+        /// line when it was recorded, else its key results with their labels and units in sheet order ("Rings found 24,
+        /// Gaps 0").</summary>
+        static string Describe(ImageRun r, List<string> keys, Func<string, string> label, Func<string, string> unit)
+        {
+            if (!string.IsNullOrWhiteSpace(r.Description)) return Clip(r.Description, 200);
+            foreach (var kv in r.Results)
+            {
+                double d;
+                var v = (kv.Value ?? "").Trim();
+                if (IsDetailsName(kv.Key) && v.Length > 0 && !v.StartsWith("#ERR", StringComparison.OrdinalIgnoreCase) &&
+                    !double.TryParse(v, NumberStyles.Float, Inv, out d)) return Clip(v, 200);
+            }
+            var parts = new List<string>();
+            foreach (var k in keys)
+            {
+                string v;
+                if (!r.Results.TryGetValue(k, out v) || string.IsNullOrWhiteSpace(v)) continue;
+                var u = v.StartsWith("#ERR", StringComparison.OrdinalIgnoreCase) ? "" : unit(k);
+                parts.Add(label(k) + " " + Num(v) + (u.Length > 0 ? " " + u : ""));
+                if (parts.Count == 4) break;
+            }
+            return parts.Count == 0 ? null : Clip(string.Join(", ", parts.ToArray()), 200);
+        }
+
+        /// <summary>One image on a results page: the run's screenshot (the job's own graphics) as large as the page allows,
+        /// its number, OK/NG (as reviewed), file name, time, the line on what the job found and the reviewed verdict.</summary>
+        static string Shot(ImageRun r, int no, int perPage, string description)
+        {
+            string why;
+            var rev = ReviewState(r.Reviewed, out why);
+            var job = ResultState(r);
+            var sb = new StringBuilder("<figure class=\"shot\"><div class=\"pic\">");
+            var img = Thumb(r.ScreenshotPath, perPage == 1 ? 1800 : perPage == 2 ? 1300 : 900, r.Name, "");
+            sb.Append(img.Length > 0 ? img : "<span class=\"noshot\">No screenshot recorded</span>");
+            sb.Append("</div><figcaption><div class=\"cap\"><b class=\"no\">#").Append(no).Append("</b>").Append(Chip(rev ?? job, "Not reported"));
+            if (rev != null) sb.Append("<span class=\"chip rev\">Reviewed</span>");
+            sb.Append("<span class=\"fname\">").Append(H(r.Name)).Append("</span>");
+            if (!string.IsNullOrEmpty(r.Label)) sb.Append("<span class=\"lab\">label ").Append(H(r.Label)).Append("</span>");
+            string ms;
+            if (r.Results.TryGetValue("Speed_TotalMs", out ms) && Ms(ms) != "Not reported") sb.Append("<span class=\"ms\">").Append(H(Ms(ms))).Append("</span>");
+            sb.Append("</div>");
+            if (!string.IsNullOrEmpty(description)) sb.Append("<p class=\"desc\">").Append(H(description)).Append("</p>");
+            if (rev != null)
+                sb.Append("<p class=\"review ").Append(rev == "pass" ? "ok" : "ng").Append("\"><b>Reviewed ").Append(rev == "pass" ? "OK" : "NG").Append(why.Length > 0 ? ":" : "").Append("</b> ")
+                  .Append(H(Clip(why, 160)))
+                  .Append(job == "unknown" ? "" : rev == job ? " (as the job decided)" : " (the job returned " + (job == "pass" ? "OK" : "NG") + ")").Append("</p>");
+            return sb.Append("</figcaption></figure>").ToString();
+        }
+
+        static string Stat(double d)
+        {
+            return Math.Abs(d - Math.Round(d)) < 1e-9 ? d.ToString("0", Inv) : Math.Abs(d) >= 100 ? d.ToString("0.#", Inv) : d.ToString("0.##", Inv);
+        }
+
+        /// <summary>
+        /// The statistics card of one image set: OK / NG as reviewed (and the job's own counts when a review changed one),
+        /// min / mean / max of the key results and the inspection time (a text result: how often each value came), and the
+        /// images that need a look: a result changed on review, a decision against the image's label, NG where no label
+        /// says what to expect, #ERR in a result, no OK/NG reported, over the job's time limit.
+        /// </summary>
+        static string StatCard(string set, List<ImageRun> items, List<string> keys, Func<string, string> label, Func<string, string> unit,
+                               Dictionary<ImageRun, int> number, double limit)
+        {
+            var sb = new StringBuilder("<div class=\"stat\">");
+            sb.Append("<span class=\"eyebrow\">").Append(set == "train" ? "Training set · the job was developed on these" : set == "test" ? "Test set · held back, never used for tuning" : "Images tested").Append("</span>");
+            sb.Append("<h3>").Append(items.Count).Append(set == "train" ? " training image" : set == "test" ? " test image" : " image").Append(items.Count == 1 ? "" : "s").Append("</h3><div class=\"rule\"></div>");
+            int ok = items.Count(r => Final(r) == "pass"), ng = items.Count(r => Final(r) == "fail");
+            sb.Append("<div class=\"counts\"><div><b class=\"ok\">").Append(ok).Append("</b><span>OK</span></div><div><b class=\"ng\">").Append(ng).Append("</b><span>NG</span></div>");
+            if (items.Count - ok - ng > 0) sb.Append("<div><b>").Append(items.Count - ok - ng).Append("</b><span>not reported</span></div>");
+            sb.Append("</div>");
+            var reviewed = items.Where(r => Review(r) != null).ToList();
+            if (reviewed.Count > 0)
+            {
+                int changed = reviewed.Count(r => Review(r) != ResultState(r));
+                sb.Append("<p class=\"small\">Reviewed by a person: ").Append(reviewed.Count).Append(reviewed.Count == 1 ? " image" : " images")
+                  .Append(changed > 0 ? ", " + changed + " changed. The job's own result: " + items.Count(r => ResultState(r) == "pass") + " OK, " + items.Count(r => ResultState(r) == "fail") + " NG."
+                                      : ", all as the job decided.").Append("</p>");
+            }
+
+            var rows = new StringBuilder();
+            foreach (var k in keys)
+            {
+                var raw = items.Select(r => { string v; return r.Results.TryGetValue(k, out v) ? (v ?? "").Trim() : ""; })
+                               .Where(v => v.Length > 0 && !v.StartsWith("#ERR", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (raw.Count == 0) continue;
+                var nums = new List<double>();
+                foreach (var v in raw) { double d; if (double.TryParse(v, NumberStyles.Float, Inv, out d) && !double.IsNaN(d) && !double.IsInfinity(d)) nums.Add(d); }
+                var u = unit(k);
+                var name = H(label(k)) + (u.Length > 0 ? " <span class=\"u\">" + H(u) + "</span>" : "");
+                if (nums.Count > 0)
+                    rows.Append("<tr><td>").Append(name).Append("</td><td class=\"num\">").Append(Stat(nums.Min())).Append("</td><td class=\"num\">").Append(Stat(nums.Average()))
+                        .Append("</td><td class=\"num\">").Append(Stat(nums.Max())).Append("</td></tr>");
+                else
+                {
+                    var counts = raw.GroupBy(v => v, StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Count()).ToList();
+                    if (counts.Count <= 4)
+                        rows.Append("<tr><td>").Append(name).Append("</td><td class=\"txt\" colspan=\"3\">")
+                            .Append(H(string.Join("  ·  ", counts.Select(x => x.Key + " " + x.Count()).ToArray()))).Append("</td></tr>");
+                }
+            }
+            var t = items.Select(r => { string v; return r.Results.TryGetValue("Speed_TotalMs", out v) ? Json.AsDouble(v, double.NaN) : double.NaN; })
+                         .Where(x => !double.IsNaN(x) && !double.IsInfinity(x) && x >= 0).ToList();
+            if (t.Count > 0)
+                rows.Append("<tr class=\"time\"><td>Inspection time <span class=\"u\">ms</span></td><td class=\"num\">").Append(t.Min().ToString("0", Inv)).Append("</td><td class=\"num\">")
+                    .Append(t.Average().ToString("0.#", Inv)).Append("</td><td class=\"num\">").Append(t.Max().ToString("0", Inv)).Append("</td></tr>");
+            if (rows.Length > 0)
+                sb.Append("<div class=\"table-scroll\" role=\"region\" aria-label=\"Statistics\" tabindex=\"0\"><table class=\"data\"><thead><tr><th>Result</th><th>Min</th><th>Mean</th><th>Max</th></tr></thead><tbody>")
+                  .Append(rows).Append("</tbody></table></div>");
+
+            var flags = Flagged(items, number, limit);
+            if (flags.Count > 0)
+            {
+                sb.Append("<div class=\"flags\"><span class=\"eyebrow\">Flagged</span><ul>");
+                foreach (var f in flags.Take(5)) sb.Append("<li>").Append(f).Append("</li>");
+                if (flags.Count > 5) sb.Append("<li class=\"more\">and ").Append(flags.Count - 5).Append(" more (see their pages)</li>");
+                sb.Append("</ul></div>");
+            }
+            else sb.Append("<p class=\"small\">Nothing flagged: ").Append(items.Any(r => LabelExpects(r.Label) != null) ? "every OK and NG as the image's label says" : "no NG")
+                   .Append(", no #ERR in a result").Append(limit > 0 ? ", every image inside the " + limit.ToString("0", Inv) + " ms limit" : "").Append(".</p>");
+            return sb.Append("</div>").ToString();
+        }
+
+        /// <summary>The flagged lines of a statistics card (HTML): one per result changed on review (with the reason), then
+        /// one per kind of problem with the image numbers.</summary>
+        static List<string> Flagged(List<ImageRun> items, Dictionary<ImageRun, int> number, double limit)
+        {
+            var lines = new List<string>();
+            Func<ImageRun, string> no = r => "#" + number[r];
+            foreach (var r in items.Where(x => Review(x) != null && Review(x) != ResultState(x)))
+            {
+                string why;
+                var rev = ReviewState(r.Reviewed, out why);
+                var job = ResultState(r);
+                lines.Add("<b class=\"no\">" + no(r) + "</b> " + (rev == "pass" ? "OK" : "NG") + " on review" +
+                          (job == "unknown" ? "" : " (the job returned " + (job == "pass" ? "OK" : "NG") + ")") + (why.Length > 0 ? ": " + H(Clip(why, 90)) : ""));
+            }
+            var plain = items.Where(x => Review(x) == null).ToList();
+            Action<string, IEnumerable<string>> group = (what, nos) =>
+            {
+                var l = nos.ToList();
+                if (l.Count > 0) lines.Add("<b>" + H(what) + "</b> " + string.Join(", ", (l.Count > 12 ? l.Take(12).Concat(new[] { "+" + (l.Count - 12) }) : l).ToArray()));
+            };
+            group("Against the label:", plain.Where(r => LabelExpects(r.Label) != null && ResultState(r) != "unknown" && ResultState(r) != LabelExpects(r.Label))
+                                            .Select(r => no(r) + " (" + H(r.Label) + ", " + (ResultState(r) == "pass" ? "OK" : "NG") + ")"));
+            group("NG:", plain.Where(r => LabelExpects(r.Label) == null && ResultState(r) == "fail").Select(no));
+            group("#ERR in a result:", items.Where(r => r.Results.Any(kv => kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) &&
+                                                                         (kv.Value ?? "").Trim().StartsWith("#ERR", StringComparison.OrdinalIgnoreCase))).Select(no));
+            group("No OK/NG reported:", plain.Where(r => ResultState(r) == "unknown").Select(no));
+            if (limit > 0)
+                group("Over the " + limit.ToString("0", Inv) + " ms limit:", items.Select(r => { string v; return new { r, ms = r.Results.TryGetValue("Speed_TotalMs", out v) ? Json.AsDouble(v, double.NaN) : double.NaN }; })
+                                                                   .Where(x => !double.IsNaN(x.ms) && x.ms > limit).Select(x => no(x.r) + " (" + x.ms.ToString("0", Inv) + " ms)"));
+            return lines;
         }
 
         static string TableHtml(string aria, string thead, IEnumerable<string> rows)
@@ -636,10 +825,12 @@ namespace IsvsMcp
             {
                 var test = runs.Where(r => r.Set == "test").ToList();
                 var on = test.Count > 0 ? test : runs.ToList();
-                int p = on.Count(r => ResultState(r) == "pass"), f = on.Count(r => ResultState(r) == "fail");
+                int p = on.Count(r => Final(r) == "pass"), f = on.Count(r => Final(r) == "fail");
+                int changed = on.Count(r => Review(r) != null && Review(r) != ResultState(r));
                 list.Add(Json.Obj("title", test.Count > 0 ? "Held-back test images" : "Test images",
                                   "text", on.Count + " image(s) " + (test.Count > 0 ? "the job was never tuned on" : "run through the finished job") + ": " + p + " OK, " + f + " NG" +
-                                          (on.Count - p - f > 0 ? ", " + (on.Count - p - f) + " not reported" : "") + "."));
+                                          (on.Count - p - f > 0 ? ", " + (on.Count - p - f) + " not reported" : "") +
+                                          (changed > 0 ? " (" + changed + " changed when a person reviewed the result)" : "") + "."));
             }
             if (times.Count > 0)
                 list.Add(Json.Obj("title", "Inside " + Math.Ceiling(times.Max() / 10) * 10 + " ms", "text",
@@ -659,10 +850,11 @@ namespace IsvsMcp
             return paren > 0 ? t.Substring(0, paren) : t;
         }
 
-        /// <summary>One entry per coloured section bar, described from what is under it.</summary>
+        /// <summary>One entry per coloured section bar, described from what is under it. The list flows onto "How the job
+        /// works (continued)" pages when it does not fit (data-flow, see FitScript).</summary>
         static string Walkthrough(Sheet sheet, List<Cell> cells)
         {
-            var sb = new StringBuilder("<ol class=\"walk\">");
+            var sb = new StringBuilder("<ol class=\"walk\" data-flow=\"How the job works (continued)\">");
             var sections = cells.Where(IsSection).OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
             Func<Cell, bool> fullWidth = sec => sec.Col < 11 && !sections.Any(x => x.Row == sec.Row && x.Col >= 11) &&
                                                cells.Any(c => c.Row == sec.Row && c.Col >= 11 && (c.Style.Contains("rgba(255,204,0") || c.Style.Contains("rgba(255,242,0")));
@@ -680,8 +872,10 @@ namespace IsvsMcp
                 if (heads.Count > 2)
                 {
                     var dataRows = block.Where(c => c.Row > heads[0].Row && !c.IsText).Select(c => c.Row).Distinct().Count();
+                    // the first columns name the table well enough; a long list of them only pushes the next sections away
+                    var names = heads.Select(c => c.Expression.Substring(1)).ToList();
                     sb.Append("<div class=\"what\">A table with one row per item (" + dataRows + " rows). Columns: ")
-                      .Append(H(string.Join(", ", heads.Select(c => c.Expression.Substring(1)).ToArray()))).Append(".</div>");
+                      .Append(H(string.Join(", ", names.Take(8).ToArray()) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : ""))).Append(".</div>");
                 }
                 else if (controls.Count > 0)
                 {

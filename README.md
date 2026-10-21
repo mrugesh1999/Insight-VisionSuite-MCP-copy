@@ -12,8 +12,8 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder, and trains an
    Edge AI classifier in it from your labelled images when the job uses one.
 4. Runs it on the training images while improving it, then once on held-back test images.
-5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, results, inspection times
-   and evidence images.
+5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, every test image with the
+   job's own graphics and what it found, a statistics card per image set and inspection times.
 
 The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no internet service or telemetry: its only listener is the live dashboard page on `127.0.0.1`, which only this PC can open. Your AI host (the Claude desktop app) controls what conversation and tool content is sent to its model provider.
 
@@ -142,8 +142,10 @@ emulator (a *TEST LOG* block) and saves the job, so the delivered job holds only
 - a cover and the assessment with three findings
 - the system overview and customer requirements, and the proposed system
 - camera, lens, working distance, field of view and resolution (from the Cognex reference data)
-- results per training and test set, the slowest and average time, and where the time goes
-- OK/NG evidence images, how the job works, settings, functions, maintenance and next steps
+- every training and test image, large, with the job's own graphics, OK/NG and a line on what the job found
+- one statistics card per image set: OK/NG (with any result you reviewed by hand), min / mean / max of the key
+  results, inspection time and the images to look at, and where the time goes
+- how the job works, settings, functions, maintenance and next steps
 
 ![Branded job report with image results and inspection times](docs/images/job-report.png)
 

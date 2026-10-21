@@ -709,6 +709,7 @@ namespace IsvsMcp
                 // frames or files that are the whole training set: the training run, as images='train'
                 if (trainRun && entry.Str("covers") == "train") st.Notes.Add("this run holds every training image (by file name): it counts as the training run");
             }
+            if (tool == "document_job" && ev != null && ev["reviews"] != null) RecordReviews(p, ev, st);
             if (tool == "image_sets") NewBaseline(p, entry, st, n);
             var calib = p.O.Obj("calibration");
             if (calib != null && tool == "import_to_vision_suite" && entry.Str("kind") == "dry_run") calib["pending"] = false;
@@ -941,6 +942,60 @@ namespace IsvsMcp
             var result = score + (details.Count > 0 ? "; " + string.Join("; ", details.ToArray()) : "");
             MemAuto(project, "outcome", "test", double.IsNaN(rate) ? null : (object)Math.Round(rate, 4), Clip(result, 200),
                         Json.Obj("job", p.O.Str("job"), "set", "test", "design", entry.Str("design"), "evidence", p.O.Str("plan_id") + "#" + N(entry)));
+        }
+
+        /// <summary>
+        /// A person's reviewed verdicts on held-back test images (document_job reviewed=...): an image whose reviewed OK/NG
+        /// differs from the job's own result was decided wrong, whatever its label says (a returned pick that is the wrong
+        /// part), so the latest test run counts it wrong: right and rate drop, and a rate under the accept rate goes to the
+        /// user as any test result does. The run's own count stays in right_job; each call counts from it again, and a
+        /// review that agrees with the job changes nothing. Each review carries the image's result values, so "counted
+        /// right" is judged on the check's own result cell (Result_Code for an orientation).
+        /// </summary>
+        static void RecordReviews(PlanDoc p, JsonObject ev, Step st)
+        {
+            var t = Objs(p.O["test_runs"]).LastOrDefault(x => x["set_aside"] == null);
+            var reviews = Objs(ev["reviews"]);
+            if (t == null || reviews.Count == 0) return;
+            var lm = Objs(p.Def("evaluate") == null ? null : p.Def("evaluate")["gates"]).FirstOrDefault(g => g.Str("kind") == "labels_match");
+            var result = (lm == null ? null : lm.Str("result")) ?? "Result_Pass";
+            JsonObject alias;
+            var map = LabelMap(p, out alias);
+            var sets = JobFolders.Load(p.Folder);
+            int lost = 0;
+            var changed = new List<string>();
+            foreach (var r in reviews)
+            {
+                if (r["pass"] == null) continue;
+                bool job = r.Bool("pass"), ok = r.Str("reviewed") == "ok";
+                if (job == ok) continue;
+                changed.Add(Path.GetFileNameWithoutExtension(r.Str("name") ?? "?") + " " + (job ? "OK" : "NG") + " → reviewed " + (ok ? "OK" : "NG"));
+                // counted right by its label before: now wrong
+                bool guess;
+                var l = sets == null ? null : sets.LabelOf(r.Str("name"));
+                var key = l == null ? null : ExpectKey(map, alias, l, out guess);
+                var got = Val(r, result);
+                if (key != null && !double.IsNaN(got) && Math.Abs(Json.AsDouble(map[key]) - got) < 1e-6) lost++;
+            }
+            t["reviewed"] = reviews.Count;
+            t["reviewed_changed"] = changed.Count;
+            if (changed.Count == 0) { st.Notes.Add("reviewed " + reviews.Count + " test image(s): all as the job decided"); return; }
+            var note = "reviewed " + reviews.Count + " test image(s), " + changed.Count + " decided wrong (" + string.Join(", ", changed.Take(3).ToArray()) +
+                       (changed.Count > 3 ? " +" + (changed.Count - 3) : "") + ")";
+            if (t["right"] != null && t["labelled"] != null)
+            {
+                if (t["right_job"] == null) t["right_job"] = t["right"];
+                int labelled = Json.AsInt(t["labelled"], 0), right = Math.Max(0, Json.AsInt(t["right_job"], 0) - lost);
+                t["right"] = right;
+                if (labelled > 0)
+                {
+                    double rate = (double)right / labelled;
+                    t["rate"] = Math.Round(rate, 4);
+                    var accept = p.Def("test_run") == null ? 1.0 : p.Def("test_run").Num("accept_rate", 1.0);
+                    note += ": test after review " + right + "/" + labelled + " (" + Pct(rate) + ")" + (rate < accept - 1e-9 ? "; below " + Pct(accept) + ": this goes to the user, never back into refine" : "");
+                }
+            }
+            st.Notes.Add(note);
         }
 
         /// <summary>Test images moved into the training set after the test set showed them: a new baseline. The earlier

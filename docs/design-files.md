@@ -354,7 +354,18 @@ A log for testing can be left out of the delivered job (build it once more witho
 `proposed_system` (`camera`, `lens`, `light`, `filter`, `working_distance_mm`, `fov_mm`, `mounting`, `io`,
 `communication`), `lighting_notes`, `mounting_notes`, `limits` and `next_steps`. Give it to `import_to_vision_suite`
 or later to `document_job`. Use `optics_calculator` and `camera_reference` for the proposed system and ask the user
-for customer facts instead of guessing them.
+for customer facts instead of guessing them. `key_results` (`["Result_PickZ", "Result_Angle"]`) names the results the
+statistics card summarises (default: the job's `Result_*` cells in sheet order, six at most) and `images_per_page`
+(1, 2 or 4) sets how many pictures a results page shows (default 2; 4 for a set of more than 30 images).
+
+The results pages show every recorded image with a line on what the job found: the job's own details line when it is a
+recorded `Result_*Details` (or `...Text`, `...Message`) cell, else its key results with their labels and units.
+`document_job descriptions={"Image_0016": "PICK UP, left plane, 5 on the top layer"}` words it per image instead.
+`document_job reviewed={"Image_0016": "NG: wrong pick - the taller part was not found"}` records a person's verdict after
+looking at the result (OK or NG first, as the job's own OK/NG means it): the report counts it instead of the job's
+Result_Pass (cover, the image's page, statistics) and shows the job's own result beside it, and the application plan
+counts a held-back test image whose verdict differs from the job's as decided wrong. Both are kept in `runs.json`
+while the image runs on the same design.
 
 ### Tables (one row per part)
 

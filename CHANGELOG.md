@@ -183,6 +183,35 @@
   how the help reads; and EdgeAIClassify's result table is ranked (`GetClassLabel(cell,0)` and `GetScore(cell,0)` are
   the predicted class and its score), one classifier cell per region, and a trained classifier copied in Vision Suite
   keeps its samples. The function catalog, the Edge AI card and the design-files guide point to them.
+- **Results as large pictures, then one statistics card.** The report's Results pages were mostly a table of every
+  image's result cells (pick X, Y, angle, height, time), with the pictures small or on later pages. Now every image
+  the job ran on gets a large picture of the run screenshot with the job's own graphics, two per page (four for a set
+  of more than 30 images; `application.images_per_page` sets 1, 2 or 4), set by set: its number, OK/NG, file name,
+  label, time and a line on what the job found. That line is the description given with `document_job
+  descriptions={'Image_0016': 'PICK UP, left plane, 5 on the top layer'}`, else the job's own details line when it is a
+  recorded `Result_*Details` cell, else its key results with labels and units ("Rings found 24, Gaps 0"). After the last
+  image one Statistics page holds a card per set: OK and NG, reviewed verdicts, min / mean / max of the key results (a
+  text result such as UP/DOWN as how often each came; `application.key_results` picks them), inspection time
+  min / avg / max, and the flagged images (a result changed on review, an OK or NG against the image's label, NG where
+  no label says what to expect, #ERR in a result, no OK/NG, over the job's time limit), with where the time goes
+  beside them. The per-image table, the "All test images" thumbnails and the dark "Inspection evidence" pages are gone:
+  every image is already shown large. "How the job measures" now comes before the results. On a printed page the
+  pictures take the height the title and captions leave, and the captions of a row line up.
+- **A reviewed verdict counts.** A robot pick job returned a part on every test image, so the report said "21 OK / 0 NG"
+  although one pick was the wrong part, and there was no way to record that. `document_job reviewed={'Image_0016': 'NG:
+  wrong pick - the taller part was not found'}` records a person's verdict after looking at the result (OK or NG first,
+  as the job's own OK/NG means it, then why; '' removes one). It is kept with the run in `runs.json` while the image runs
+  on the same design, replaces the job's Result_Pass in every count of the report and shows the job's own result beside
+  it: the cover reads "Result after review 20 OK / 1 NG" next to "The job's own result 21 OK / 0 NG", the image's page
+  has a Reviewed chip and the reason, and the set's statistics card lists it. The application plan counts a held-back
+  test image whose verdict differs from the job's result as decided wrong in the latest test run (test after review
+  20/21), and a rate under the accept rate goes to the user as any test result does. An image with no recorded run, or a
+  verdict that starts with neither OK nor NG, is refused before anything is written.
+- **"How the job works" never runs under the footer.** A job with 12 steps and 10 tables listed more sections than fit
+  on the page, and the text ran on under the yellow footer band. The page script now measures the printed page and
+  moves the last sections onto "How the job works (continued)" pages, numbered on, until the footer covers nothing; a
+  table's column list names its first 8 columns and how many more. The presentation checks render a synthetic job with
+  12 steps and 10 tables and fail when anything on a printed page reaches the footer.
 
 ## 1.2.7 – 2026-10-16
 

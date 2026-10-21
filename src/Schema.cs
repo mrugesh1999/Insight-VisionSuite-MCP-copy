@@ -54,5 +54,11 @@ namespace IsvsMcp
         {
             return Json.Obj("type", "object", "description", description, "additionalProperties", true);
         }
+
+        /// <summary>An object of text values under any keys, e.g. {image name: verdict}.</summary>
+        public static JsonObject StrMap(string description)
+        {
+            return Json.Obj("type", "object", "description", description, "additionalProperties", Json.Obj("type", "string"));
+        }
     }
 }

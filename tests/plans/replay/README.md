@@ -26,7 +26,7 @@ characters, 4 lines) and every job_plan brief against 2,200 characters. The scri
 | Script | Covers |
 |---|---|
 | `routing-examples.jsonl` | The router on the design's worked examples, a colour check on a mono camera, an L38, and block suggestions. |
-| `orientation-walk.jsonl` | Study and measure before the plan, the calibration run (not counted), a refine, a build without its dry run, a `none` image with a negative margin passing, a failed test going to the user, a test re-run flagged, the report. |
+| `orientation-walk.jsonl` | Study and measure before the plan, the calibration run (not counted), a refine, a build without its dry run, a `none` image with a negative margin passing, a failed test going to the user, a test re-run flagged, a reviewed test image counted wrong (document_job `reviewed`), the report. |
 | `presence-loop-cap.jsonl` | `many_parts` with the counters block, a design missing a result, failed verify and #ERR runs, the loop cap, raising it, a restart as `fixed_station`, a reversed calibration, back, skip and an added block. |
 | `long-task.jsonl` | A build that outlives the tool call: recorded once, one Plan line, nothing added when `wait_for_task` is called again. |
 | `memory.jsonl` | Project memory through the tool: the `.bad` rename, user words, supersede with the change named, answer, forget, approvals reaching the plan, two chats on one plan, pruning to 300 entries. |

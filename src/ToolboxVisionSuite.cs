@@ -149,18 +149,28 @@ namespace IsvsMcp
                 ReadOnly = false,
                 Description = "Writes (or refreshes) the job package next to a job: the job and application report in the Cognex feasibility-deck style as " +
                               "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
-                              "resolution from the reference data, results per training and test set with inspection times, OK/NG evidence images, how the job " +
-                              "works, settings and functions, maintenance and next steps), a picture of the sheet, the design file and a .zip of everything incl. " +
-                              "the signed .jobx. Builds and runs only record results (runs.json, one screenshot per image); the report is written here, ONCE, " +
+                              "resolution from the reference data, results: every image large with the job's own graphics and a line on what it found, set by set, " +
+                              "then one statistics card per set (OK/NG, reviewed verdicts, min / mean / max of the key results, inspection time, flagged images), how " +
+                              "the job works, settings and functions, maintenance and next steps), a picture of the sheet, the design file and a .zip of everything " +
+                              "incl. the signed .jobx. Builds and runs only record results (runs.json, one screenshot per image); the report is written here, ONCE, " +
                               "when the job is final and every image has been run - not after each build or run. Give it the application content (application: " +
-                              "customer requirements, findings, proposed system, assessment) and the wording. clean_up=true at completion moves what the builds and " +
+                              "customer requirements, findings, proposed system, assessment) and the wording. Look at the run screenshots first: where the job's " +
+                              "OK or NG is wrong (a robot pick on the wrong part, a missed defect, a false reject), give reviewed={'<image>': 'NG: why'} - the " +
+                              "report counts the reviewed verdict and the plan scores the test set with it. clean_up=true at completion moves what the builds and " +
                               "runs left (run and check copies, backups, stale screenshots, old designs, playback folders) to the Recycle Bin. open=true opens the PDF.",
                 InputSchema = S.Object(S.Props(
                     "job", S.Str("The .jobx (absolute or workspace-relative)."),
                     "title", S.Str("Report title (default: the layout title or job name)."),
                     "about", S.Str("Overview in plain English (default: the design's 'about')."),
                     "maintenance", S.Str("How to look after the job; '- ' lines become bullets (default: the design's 'maintenance')."),
-                    "legend", S.Str("What the colours on the image mean."),
+                    "legend", S.Str("What the colours on the image mean (shown on the first results page)."),
+                    "reviewed", S.StrMap("A person's verdict per recorded image, after looking at its result: {'Image_0016': 'NG: wrong pick - the taller part was not found'}. " +
+                                         "Start with OK or NG, in the sense of the job's own OK/NG (a good part or a right pick; a bad part, a wrong pick or none), then why. " +
+                                         "It replaces the job's OK/NG in the report's counts (cover, the image's page, statistics) and shows the job's own result beside it; " +
+                                         "the plan counts a held-back test image whose verdict differs from the job's as decided wrong. Kept in runs.json while the image " +
+                                         "runs on the same design; '' removes one."),
+                    "descriptions", S.StrMap("One line per image on what the job found, shown under its picture: {'Image_0016': 'PICK UP, left plane, 5 on the top layer'}. " +
+                                             "Default: the job's details line when it is a recorded Result_*Details cell, else its key results with labels and units. '' removes one."),
                     "application", S.FreeObject(ApplicationSchemaHelp),
                     "clean_up", S.Bool("At completion (the job and this report are final): move the run and check copies, backups, screenshots no run refers to, " +
                                        "designs of jobs that are gone, a duplicate spec file and the playback folders to the Recycle Bin, and list them (default false)."),
@@ -180,13 +190,16 @@ namespace IsvsMcp
             "figures: [{image: 'C:/.../Frame_0001.bmp', title: 'Gray part: what the job measures', caption: '...', crop: {x,y,w,h}, stretch: false, " +
             "overlays: [{type: 'annulus', x, y, r, r2, color: 'cyan', label: 'glue ring'}, {type: 'circle'|'rect'|'line'|'point', ...}]}] - " +
             "'How the job measures' pages: an image with the job's regions drawn on it (as in view_image), one figure per part type or variation " +
-            "(e.g. a gray and a black part), two per page. " +
+            "(e.g. a gray and a black part), two per page. key_results: ['Result_PickZ', 'Result_Angle'] - the results the statistics card " +
+            "summarises (default: the job's Result_* cells in sheet order, 6 at most); images_per_page: 1, 2 (default) or 4 on the results pages. " +
             "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
 
         private ToolResult DocumentJob(JsonObject args)
         {
             var job = Cfg.Resolve(args.Str("job"));
             if (!job.EndsWith(".jobx", StringComparison.OrdinalIgnoreCase)) throw new ToolException("job must be a .jobx file.");
+            // a person's verdicts and descriptions go with the recorded runs (runs.json), checked before anything is written
+            var reviews = args.Has("reviewed") || args.Has("descriptions") ? JobPackage.Annotate(job, args.Obj("reviewed"), args.Obj("descriptions")) : null;
             if (args.Has("about") || args.Has("maintenance") || args.Has("legend") || args.Has("title") || args.Has("application"))
             {
                 // keep the wording with the design so later refreshes reuse it; application fields merge into what is there
@@ -209,13 +222,17 @@ namespace IsvsMcp
             Session.LastPackage = job;
             Session.Touch();
             var r = new ToolResult().Text("Job package for " + Cfg.Display(job) + " is ready.");
+            if (reviews != null && reviews.Count > 0) r.Text("Recorded with the runs (runs.json):\n- " + string.Join("\n- ", reviews.ToArray()));
             JobPackage.Describe(this, pkg, r, true);
-            // for the application plan: the report has the application pages when the design holds an application block
+            // for the application plan: the report has the application pages when the design holds an application block,
+            // and the reviewed held-back test images count in the test result
             JsonObject saved = null;
             try { if (File.Exists(JobPackage.DesignPath(job))) saved = Json.Parse(File.ReadAllText(JobPackage.DesignPath(job), Encoding.UTF8)) as JsonObject; }
             catch (Exception) { }
             var application = saved == null ? null : saved.Obj("application");
             r.Evidence = Json.Obj("application", application != null && application.Count > 0);
+            var testReviews = JobPackage.TestReviews(job);
+            if (testReviews.Count > 0) r.Evidence["reviews"] = testReviews;
             if (removed != null)
             {
                 r.Text(removed.Count == 0 ? "Clean-up: nothing to remove; the folder holds only the job, its design, the image sets and this report."

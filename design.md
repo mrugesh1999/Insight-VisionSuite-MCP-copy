@@ -79,9 +79,13 @@ pane and the picture stays in view while the stream scrolls.
 16:9 pages (13.333 x 7.5 in), printed to PDF next to the job: cover (black, yellow eyebrow and subtitle, facts row,
 wordmark, yellow strip), Assessment (verdict chip, summary, three findings), System overview and requirements (two
 tables, black "Proposed system" callout), Camera, optics and lighting (sensor, lens, working distance, field of view,
-mm per pixel), Results per image set (metrics strip, black-header table with OK/NG chips, where the time goes),
-Inspection evidence (dark pages, failures first), How the job works, Appendix (settings, named outputs, functions),
-Maintenance and next steps. Every page carries the yellow footer band with its section name and the wordmark. Paper
+mm per pixel), Results per image set (every image large with the job's own graphics, two per page, four for a set of
+more than 30: its number, OK/NG chip, a Reviewed chip and the reviewed verdict, file name, time and a line on what the
+job found), Statistics (one square card per set after the last image: OK/NG counts, min / mean / max of the key results
+and the inspection time in a black-header table, the flagged images; and where the time goes), How the job works
+(continued on as many pages as its sections need), Appendix (settings, named outputs, functions), Maintenance and next
+steps. No page runs under its footer: pictures take the height the captions leave, captions are clamped, and lists
+flow onto "(continued)" pages. Every page carries the yellow footer band with its section name and the wordmark. Paper
 colours are fixed so the report looks the same in a dark chat and on paper.
 
 ## 8. Copy

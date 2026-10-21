@@ -269,8 +269,102 @@ namespace IsvsMcp
             var all = File.Exists(runsPath) ? Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject() : new JsonObject();
             var entry = new JsonObject();
             foreach (var kv in results) entry[kv.Key] = kv.Value;
-            all[image] = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + Path.GetFileName(shot), "set", set, "design", design);
+            var before = all.Obj(image);
+            var run = Json.Obj("at", DateTime.Now.ToString("s"), "results", entry, "screenshot", shot == null ? null : "screenshots/" + Path.GetFileName(shot), "set", set, "design", design);
+            // a person's verdict and a description stay with the image while it runs on the same design; a changed job is
+            // reviewed again
+            if (before != null && before.Str("design") == design)
+                foreach (var k in new[] { "reviewed", "description" }) if (before.Str(k) != null) run[k] = before.Str(k);
+            all[image] = run;
             File.WriteAllText(runsPath, Json.Write(all, true), new UTF8Encoding(false));
+        }
+
+        /// <summary>
+        /// Records what a person said about the recorded runs (document_job reviewed= and descriptions=), by image name
+        /// (with or without its extension; a path is fine): a reviewed verdict ("OK: why" or "NG: why", in the sense of the
+        /// job's own OK/NG) and a one-line description of what the job found. An empty text removes one. Nothing is
+        /// written when an image has no recorded run or a verdict starts with neither OK nor NG. Returns one line per
+        /// change.
+        /// </summary>
+        public static List<string> Annotate(string jobPath, JsonObject reviewed, JsonObject descriptions)
+        {
+            var notes = new List<string>();
+            var runsPath = Path.Combine(Folder(jobPath), "runs.json");
+            var all = File.Exists(runsPath) ? Json.Parse(File.ReadAllText(runsPath, Encoding.UTF8)) as JsonObject : null;
+            if (all == null || all.Count == 0)
+                throw new ToolException("No recorded runs for " + Path.GetFileName(jobPath) + " to review: run the job on its images first (vision_suite_run_images).");
+            Func<string, string> find = name =>
+            {
+                if (string.IsNullOrWhiteSpace(name)) return null;
+                var n = name.Trim();
+                string bare;
+                try { bare = Path.GetFileNameWithoutExtension(n); } catch (ArgumentException) { bare = n; }
+                return all.Select(kv => kv.Key).FirstOrDefault(k => string.Equals(k, n, StringComparison.OrdinalIgnoreCase)) ??
+                       all.Select(kv => kv.Key).FirstOrDefault(k => string.Equals(k, bare, StringComparison.OrdinalIgnoreCase) ||
+                                                                     string.Equals(Path.GetFileNameWithoutExtension(k), bare, StringComparison.OrdinalIgnoreCase));
+            };
+            var changes = new List<KeyValuePair<string, KeyValuePair<string, string>>>();
+            var unknown = new List<string>();
+            foreach (var pair in new[] { new KeyValuePair<string, JsonObject>("reviewed", reviewed), new KeyValuePair<string, JsonObject>("description", descriptions) })
+            {
+                if (pair.Value == null) continue;
+                foreach (var kv in pair.Value)
+                {
+                    var key = find(kv.Key);
+                    if (key == null) { unknown.Add(kv.Key); continue; }
+                    var text = (Json.AsString(kv.Value) ?? "").Trim();
+                    string why;
+                    if (pair.Key == "reviewed" && text.Length > 0 && JobDocument.ReviewState(text, out why) == null)
+                        throw new ToolException("reviewed['" + kv.Key + "'] must start with OK or NG, then why, e.g. 'NG: wrong pick - the taller part was not found' " +
+                                                "(OK and NG as the job's own: a good part or a right pick; a bad part, a wrong pick or none).");
+                    changes.Add(new KeyValuePair<string, KeyValuePair<string, string>>(key, new KeyValuePair<string, string>(pair.Key, text)));
+                }
+            }
+            if (unknown.Count > 0)
+                throw new ToolException("No recorded run for " + string.Join(", ", unknown.Select(u => "'" + u + "'").ToArray()) + ". Recorded images: " +
+                                        string.Join(", ", all.Select(kv => kv.Key).Take(12).ToArray()) + (all.Count > 12 ? " ... (" + all.Count + ")" : "") + ".");
+            foreach (var c in changes)
+            {
+                var run = all.Obj(c.Key);
+                if (run == null) continue;
+                var field = c.Value.Key;
+                var text = c.Value.Value;
+                if (text.Length == 0) { if (run.Has(field)) { run.Remove(field); notes.Add(c.Key + ": " + field + " removed"); } continue; }
+                run[field] = text;
+                if (field == "description") { notes.Add(c.Key + ": description '" + text + "'"); continue; }
+                string why;
+                var state = JobDocument.ReviewState(text, out why);
+                var res = run.Obj("results");
+                var pass = res == null ? null : res.Str("Result_Pass");
+                var job = pass == "1" ? "pass" : pass == "0" ? "fail" : null;
+                notes.Add(c.Key + ": reviewed " + (state == "pass" ? "OK" : "NG") +
+                          (job == null ? " (the job reported no OK/NG)" : job == state ? " (as the job decided)" : " (the job returned " + (job == "pass" ? "OK" : "NG") + ": the report counts it " + (state == "pass" ? "OK" : "NG") + ")"));
+            }
+            File.WriteAllText(runsPath, Json.Write(all, true), new UTF8Encoding(false));
+            return notes;
+        }
+
+        /// <summary>The reviewed held-back test images, for the application plan: {name, pass (the job's own Result_Pass, or
+        /// null), reviewed ("ok" / "ng"), values (the numeric Result_* cells, as a run reports them)}.</summary>
+        public static List<object> TestReviews(string jobPath)
+        {
+            var list = new List<object>();
+            foreach (var r in LoadRuns(jobPath).Where(x => x.Set == "test" && x.Reviewed != null))
+            {
+                string why, pass;
+                var state = JobDocument.ReviewState(r.Reviewed, out why);
+                if (state == null) continue;
+                r.Results.TryGetValue("Result_Pass", out pass);
+                var values = new JsonObject();
+                foreach (var kv in r.Results)
+                {
+                    double v;
+                    if (kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) &&
+                        double.TryParse(kv.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) values[kv.Key] = JsonNumber.From(v);
+                }
+                list.Add(Json.Obj("name", r.Name, "pass", pass == "1" ? (object)true : pass == "0" ? (object)false : null, "reviewed", state == "pass" ? "ok" : "ng", "values", values));
+            }
+            return list;
         }
 
         public static List<JobDocument.ImageRun> LoadRuns(string jobPath)
@@ -285,7 +379,7 @@ namespace IsvsMcp
             {
                 var o = kv.Value as JsonObject;
                 if (o == null) continue;
-                var run = new JobDocument.ImageRun { Name = kv.Key, Set = o.Str("set") };
+                var run = new JobDocument.ImageRun { Name = kv.Key, Set = o.Str("set"), Reviewed = o.Str("reviewed"), Description = o.Str("description") };
                 var res = o.Obj("results");
                 if (res != null) foreach (var r in res) run.Results[r.Key] = Json.AsString(r.Value);
                 var shot = o.Str("screenshot");
@@ -333,6 +427,9 @@ namespace IsvsMcp
 
             if (File.Exists(designPath)) File.Copy(designPath, Path.Combine(dir, name + ".design.json"), true);
             var runs = LoadRuns(jobPath);
+            // the image labels (images.json in the job folder): the report flags an OK or NG against its label
+            var sets = JobFolders.Load(Path.GetDirectoryName(jobPath));
+            if (sets != null) foreach (var r in runs) r.Label = sets.LabelOf(r.Name);
             var html = Path.Combine(dir, name + ".html");
             var app = WithProjectMemory(tb, jobPath, design == null ? null : design.Obj("application"));
             // the camera: as the application names it, else the camera chosen in Quick Start

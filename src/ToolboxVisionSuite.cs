@@ -1892,7 +1892,7 @@ namespace IsvsMcp
             else sb.AppendLine("No " + (expectedErrors.Count > 0 ? "other " : "") + "cell shows #ERR on the image Vision Suite had loaded.");
             var licence = LicenceErrors(savedSheet);
             if (licence.Count > 0)
-                sb.AppendLine("LICENCE: " + licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLost);
+                sb.AppendLine("LICENCE: " + licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLostBuild);
             if (expectedErrors.Count > 0)
                 sb.AppendLine("#ERR expected without a PLC/FTP/TCP partner on the PC (" + expectedErrors.Count + ": communications, Online-only and cells fed by them; " +
                               "check them on the camera): " + ErrorGroups(savedSheet.Cells.Where(c => expectedErrors.Contains(c.Address))));
@@ -1965,7 +1965,7 @@ namespace IsvsMcp
             // "the pattern did not train", input argument errors in every find): name the cause first
             var licence = LicenceErrors(sh);
             if (licence.Count > 0)
-                return licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLost;
+                return licence.Count + " cell(s) show 'Licenses not found' (" + string.Join(", ", licence.Take(12).Select(c => c.Address).ToArray()) + "): " + LicenceLostBuild;
             var a0 = sh.Get("A0");
             var img = a0 != null && a0.Result is JsonObject ? ((JsonObject)a0.Result).Str("name") : null;
             if (string.IsNullOrEmpty(img)) return "could not tell which image Vision Suite had loaded (A0 has no image name).";
@@ -2040,8 +2040,6 @@ namespace IsvsMcp
             return null;
         }
 
-        private static readonly Regex LicenceRx = new Regex(@"licen[cs]e", RegexOptions.IgnoreCase);
-
         /// <summary>The cells whose #ERR says the tool has no licence ("Licenses not found."), in row order. On the emulator the
         /// tool licence (PatMax RedLine, Filter) can be lost after some time or several builds (2026-10-20 and 21): those
         /// tools fail, every cell fed by them shows "Error in input arguments", whatever the design.</summary>
@@ -2051,7 +2049,7 @@ namespace IsvsMcp
         }
 
         /// <summary>The cause and the way out when cells show "Licenses not found".</summary>
-        internal const string LicenceLost =
+        internal const string LicenceLostBuild =
             "the emulator has lost its tool licence (it happens after some time or several builds), so these tools and every cell fed by them fail and the other " +
             "checks say nothing about the design. Restart the emulator (workspace_setup action='switch_emulator'), check that the CodeMeter key is plugged in " +
             "(CodeMeter Control Center lists it), then build again.";

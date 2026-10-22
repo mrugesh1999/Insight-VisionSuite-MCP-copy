@@ -135,8 +135,9 @@ namespace IsvsMcp
                               "or how far it got. Call it again while it is still working.",
                 InputSchema = S.Object(S.Props(
                     "task_id", S.Str("The id returned by the long tool (default: the latest)."),
-                    "wait_seconds", S.Int("How long to wait in this call (default 40).", 1, 600))),
-                Handler = a => Tasks.Wait(a.Str("task_id"), Math.Min(Json.AsInt(a["wait_seconds"] ?? 40, 40) * 1000, Tasks.WaitMs))
+                    "wait_seconds", S.Int("How long to wait in this call (default 40; never so long that the app gives up on the call).", 1, 600))),
+                // answered on a thread of its own (McpServer.OwnThread), so it never queues behind another call
+                Handler = a => Tasks.Wait(a.Str("task_id"), Tasks.WaitLeftMs(Math.Max(1, Json.AsInt(a["wait_seconds"] ?? 40, 40)) * 1000L))
             });
             // the one in-chat panel: Quick Start, then the live dashboard (the same page is the side pane's dashboard, see Dashboard)
             server.Resources.Add(new ResourceDef

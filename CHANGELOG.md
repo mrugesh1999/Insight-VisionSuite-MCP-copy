@@ -12,6 +12,19 @@
   closed". When the work's own Vision Suite call fails first, that error becomes the same stop (an error with Vision
   Suite's window still open is reported as it is, with no wait). `--selftest dashboard` covers both, with a stand-in
   Vision Suite; the dashboard page previews it with `#closed`.
+- **A long build no longer makes the Code tab restart the connector.** Claude's desktop app gives up on a tool call
+  60 s after sending it and then restarts the connector, which lost the running build (`Unknown task_id`) and left
+  Vision Suite mid-build. Claude sent two `wait_for_task` calls together; the connector answered calls one at a time,
+  so the second waited 40 s behind the first and then timed out (three times in a row). Now each `wait_for_task` is
+  answered on a thread of its own, and a second wait for the same task answers with its progress at once. Every call
+  answers within 40 s of its arrival, time queued and the tool's own work included (before, a build answered after
+  45 s of waiting, ~48 s in all). The Code tab (`local-agent-mode-…`) is explicitly one of the 60 s clients;
+  `wait_seconds` above what is left of the 40 s is capped. A call still queued after 45 s answers "Not started" instead
+  of running past the app's limit, and a queued call the app cancelled is not run.
+- `--selftest waits` (also in CI) replays the timeouts with stand-in tasks through the real request loop, without
+  Vision Suite: two waits sent together, a wait behind a slow call, a call queued too long, cancellations, the task's
+  result at the end, and the dashboard's Stop and a closed Vision Suite (a stand-in) reaching Claude through a wait on
+  its own thread, once: the call after it runs.
 - **Edge AI tools are pasted on their own, after the rest.** A blank build of a 4,949-cell design with five
   EdgeAIClassify cells in rows 341-345 lost its last table row (B372:O372) while Vision Suite was still creating the Edge
   AI tools, and with the Edge AI table moved up it lost rows 344-345 and about 56 later cells; the same design with the

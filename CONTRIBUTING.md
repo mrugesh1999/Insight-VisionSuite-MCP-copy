@@ -55,8 +55,9 @@ elsewhere with `.\build.ps1 -OutDir <folder>`.
 
 1. **Self-tests**: `bin\isvs-mcp.exe --selftest` (format regression on your jobs), `--selftest knowledge` (reference
    cards, data, instructions length), `--selftest plans` (application graphs, router, plan replays, project memory,
-   graph versions) and `--selftest dashboard` (the side-pane page, its guards, Stop on stand-in tasks) must each report
-   `0 failed`. CI runs the last three. Each of them first checks the control states and the Edge AI training logic
+   graph versions), `--selftest dashboard` (the side-pane page, its guards, Stop on stand-in tasks) and
+   `--selftest waits` (long tasks and `wait_for_task` answer before the app gives up on a call) must each report
+   `0 failed`. CI runs the last four. Each of them first checks the control states and the Edge AI training logic
    (class rows, the Collect Samples switch, classes from the labels, test log rows). A change to `docs/reference/graphs` needs a
    version bump and its new line in `tests/plans/graph-hashes.txt`.
 2. **One tool**:

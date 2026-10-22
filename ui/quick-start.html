@@ -639,11 +639,15 @@ html.pane .viewport { max-height: 70vh; min-height: 120px; }
   }
 
   // ---- calling the connector ----
-  // a long step is collected in short waits: one wait holds the connector's queue, so Claude's own calls are not kept waiting
+  // a long step is collected in short waits; while another call (Claude's) waits for the same task, a wait answers at
+  // once, so the next one is asked a little later instead of at once
   function callTool(name, args) {
     return request("tools/call", { name: name, arguments: args || {} }, 15 * 60 * 1000).then(function (r) {
       var sc = r && r.structuredContent;
-      if (sc && sc.task && sc.task.running) return callTool("wait_for_task", { task_id: sc.task.id, wait_seconds: 10 });
+      if (sc && sc.task && sc.task.running) {
+        var next = function () { return callTool("wait_for_task", { task_id: sc.task.id, wait_seconds: 10 }); };
+        return sc.task.another_wait ? new Promise(function (ok) { setTimeout(ok, 3000); }).then(next) : next();
+      }
       return r;
     });
   }

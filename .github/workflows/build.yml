@@ -53,6 +53,14 @@ jobs:
           .\bin\isvs-mcp.exe --selftest dashboard
           if ($LASTEXITCODE -ne 0) { throw 'The dashboard self-test failed (see the FAIL lines above).' }
 
+      - name: Wait self-test (long tasks and wait_for_task answer before the app gives up on a call)
+        shell: powershell
+        env:
+          ISVS_MCP_CONFIG: ${{ runner.temp }}\isvs-mcp-config.json
+        run: |
+          .\bin\isvs-mcp.exe --selftest waits
+          if ($LASTEXITCODE -ne 0) { throw 'The wait self-test failed (see the FAIL lines above).' }
+
       - name: Check the demo design (layout template + In-Sight rules)
         shell: powershell
         env:

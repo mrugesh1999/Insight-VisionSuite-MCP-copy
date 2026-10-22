@@ -142,7 +142,8 @@ namespace IsvsMcp
         public readonly List<PromptDef> Prompts = new List<PromptDef>();
         public readonly List<ResourceDef> Resources = new List<ResourceDef>();
 
-        /// <summary>The connected app, from initialize (e.g. "claude-ai" for Claude Desktop, "claude-code").</summary>
+        /// <summary>The connected app, from initialize (e.g. "claude-ai" for Claude Desktop's chats,
+        /// "local-agent-mode-insight-vision-suite" for its Code tab, "claude-code").</summary>
         public static string ClientName = "";
         /// <summary>Negotiated protocol version; resource_link content needs 2025-06-18 or later.</summary>
         public static string Protocol = "";
@@ -153,33 +154,56 @@ namespace IsvsMcp
         private static McpServer _current;
         /// <summary>The arguments of the tool call running on this thread (a long task keeps them for the plan).</summary>
         [ThreadStatic] public static JsonObject CurrentArgs;
-        private object _progressToken;
-        private double _progress;
+        // the tool call handled on this thread: its progress token, when it arrived and its cancellation (calls run on
+        // several threads at once: the queue, the panels' thread and each wait_for_task)
+        [ThreadStatic] private static object _progressToken;
+        [ThreadStatic] private static double _progress;
+        [ThreadStatic] private static long _arrived;
+        [ThreadStatic] private static System.Threading.WaitHandle _cancelled;
 
         private TextWriter _out;
 
         /// <summary>
-        /// Sends notifications/progress for the tool call being handled, if the client asked for progress
+        /// Sends notifications/progress for the tool call being handled on this thread, if the client asked for progress
         /// (params._meta.progressToken). Long Vision Suite operations call this every few seconds so the user
         /// sees what is happening and clients that reset their timeout on progress keep waiting.
         /// </summary>
         public static void Progress(string message)
         {
             var s = _current;
-            if (s == null || s._progressToken == null || s._out == null) return;
-            s._progress += 1;
-            var p = Json.Obj("progressToken", s._progressToken, "progress", s._progress);
+            if (s == null || _progressToken == null || s._out == null) return;
+            _progress += 1;
+            var p = Json.Obj("progressToken", _progressToken, "progress", _progress);
             if (!string.IsNullOrEmpty(message)) p["message"] = message;
             s.Send(Json.Obj("jsonrpc", "2.0", "method", "notifications/progress", "params", p));
         }
 
-        // the request the worker is handling, and the signal a notifications/cancelled for it sets
-        private volatile string _handlingId;
-        private readonly System.Threading.ManualResetEvent _cancel = new System.Threading.ManualResetEvent(false);
+        /// <summary>Milliseconds since the tool call on this thread arrived, time spent queued included (0 outside a call).</summary>
+        public static long CallAgeMs { get { return _arrived == 0 ? 0 : MsSince(_arrived); } }
 
-        /// <summary>Set when the client cancelled the tool call being handled (e.g. its own timeout ran out): a wait for
-        /// a long task returns at once, so the calls queued behind it are not held up.</summary>
-        public static System.Threading.WaitHandle Cancelled { get { var s = _current; return s == null ? null : s._cancel; } }
+        private static long MsSince(long timestamp)
+        {
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - timestamp) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        /// <summary>Set when the client cancelled the tool call on this thread (e.g. its own timeout ran out): a wait for
+        /// a long task returns at once.</summary>
+        public static System.Threading.WaitHandle Cancelled { get { return _cancelled; } }
+
+        // the request the queue's worker is handling (null between requests)
+        private volatile string _handlingId;
+        // requests not answered yet, by id: a notifications/cancelled sets the request's event
+        private readonly Dictionary<string, System.Threading.ManualResetEvent> _open = new Dictionary<string, System.Threading.ManualResetEvent>();
+
+        /// <summary>A request as it was read: when it arrived and the event its cancellation sets.</summary>
+        private sealed class Incoming
+        {
+            public object Msg;
+            public JsonObject Req;
+            public string Id;
+            public long At;
+            public System.Threading.ManualResetEvent Cancel;
+        }
 
         /// <summary>The panels' own small calls: answered on a second thread, so a panel stays live while a tool call waits
         /// for Vision Suite (otherwise its polls queue behind that wait and time out, and the dashboard never moves).
@@ -197,47 +221,58 @@ namespace IsvsMcp
             return p != null && FastTools.Contains(p.Str("name") ?? "");
         }
 
+        /// <summary>wait_for_task only waits on its task's signal: each call is answered on a thread of its own, so it never
+        /// queues behind another call. Queued behind a long call, it outlasted the desktop app's 60 s (counted from when the
+        /// app sent it), and the app restarted the connector, losing the running task.</summary>
+        public static bool OwnThread(JsonObject req)
+        {
+            if (req == null || req.Str("method") != "tools/call") return false;
+            var p = req.Obj("params");
+            return p != null && p.Str("name") == "wait_for_task";
+        }
+
+        public void Run()
+        {
+            Run(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)),
+                new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" });
+        }
+
         /// <summary>
         /// Reads requests on this thread and handles them in order on one worker thread. A ping is answered here at once,
         /// even while a tool call waits for Vision Suite: a host that pings a busy server and gets no answer restarts it,
-        /// which lost the running task (a run with a long wait_for_task). A notifications/cancelled for the call being
-        /// handled ends its wait. The panels' small calls (<see cref="IsFast"/>) go to a second worker.
+        /// which lost the running task (a run with a long wait_for_task). A notifications/cancelled ends the wait of the
+        /// call it names, or keeps a queued call from starting. The panels' small calls (<see cref="IsFast"/>) go to a
+        /// second worker, and each wait_for_task to a thread of its own (<see cref="OwnThread"/>). A queued call that
+        /// waited longer than <see cref="Tasks.TooLateMs"/> is not started. (The wait self-test drives this loop with its
+        /// own reader and writer.)
         /// </summary>
-        public void Run()
+        public void Run(TextReader stdin, TextWriter output)
         {
-            var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-            _out = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-            var queue = new System.Collections.Concurrent.BlockingCollection<object>();
+            _out = output;
+            var queue = new System.Collections.Concurrent.BlockingCollection<Incoming>();
             var worker = new System.Threading.Thread(() =>
             {
-                foreach (var msg in queue.GetConsumingEnumerable())
+                foreach (var c in queue.GetConsumingEnumerable())
                 {
-                    var batch = msg as List<object>;
+                    var batch = c.Msg as List<object>;
                     if (batch != null)
                     {
                         var responses = batch.Select(m => Handle(m as JsonObject)).Where(r => r != null).Cast<object>().ToList();
                         if (responses.Count > 0) Send(responses);
                         continue;
                     }
-                    var req = msg as JsonObject;
-                    _handlingId = req != null && req.Has("id") ? Json.Write(req["id"]) : null;
-                    _cancel.Reset();
-                    var resp = Handle(req);
+                    _handlingId = c.Id;
+                    Answer(c, false, true);
                     _handlingId = null;
-                    if (resp != null) Send(resp);
                 }
             });
             worker.IsBackground = true;
             worker.Name = "mcp-requests";
             worker.Start();
-            var fast = new System.Collections.Concurrent.BlockingCollection<JsonObject>();
+            var fast = new System.Collections.Concurrent.BlockingCollection<Incoming>();
             var fastWorker = new System.Threading.Thread(() =>
             {
-                foreach (var req in fast.GetConsumingEnumerable())
-                {
-                    var resp = Handle(req, true);
-                    if (resp != null) Send(resp);
-                }
+                foreach (var c in fast.GetConsumingEnumerable()) Answer(c, true, false);
             });
             fastWorker.IsBackground = true;
             fastWorker.Name = "mcp-panel-requests";
@@ -264,20 +299,85 @@ namespace IsvsMcp
                 if (method == "notifications/cancelled")
                 {
                     var p = one.Obj("params");
-                    var rid = p == null ? null : p["requestId"];
-                    if (rid != null && _handlingId != null && Json.Write(rid) == _handlingId)
+                    var rid = p == null || p["requestId"] == null ? null : Json.Write(p["requestId"]);
+                    System.Threading.ManualResetEvent ev = null;
+                    if (rid != null) lock (_open) _open.TryGetValue(rid, out ev);
+                    if (ev != null)
                     {
-                        Log.Write("the client cancelled request " + _handlingId + (p.Str("reason") != null ? " (" + p.Str("reason") + ")" : ""));
-                        _cancel.Set();
+                        Log.Write("the client cancelled request " + rid + (p.Str("reason") != null ? " (" + p.Str("reason") + ")" : ""));
+                        ev.Set();
                     }
                     continue;
                 }
-                if (one != null && IsFast(one)) { fast.Add(one); continue; }
-                queue.Add(msg);
+                var c = new Incoming { Msg = msg, Req = one, At = System.Diagnostics.Stopwatch.GetTimestamp() };
+                if (one != null && one.Has("id"))
+                {
+                    c.Id = Json.Write(one["id"]);
+                    c.Cancel = new System.Threading.ManualResetEvent(false);
+                    lock (_open) _open[c.Id] = c.Cancel;
+                }
+                if (one != null && IsFast(one)) { fast.Add(c); continue; }
+                if (OwnThread(one))
+                {
+                    var th = new System.Threading.Thread(() => Answer(c, false, false));
+                    th.IsBackground = true;
+                    th.Name = "mcp-wait " + c.Id;
+                    th.Start();
+                    continue;
+                }
+                queue.Add(c);
             }
             queue.CompleteAdding();
             fast.CompleteAdding();
             worker.Join(5000);
+        }
+
+        /// <summary>Handles one request read by <see cref="Run(TextReader, TextWriter)"/> on the current thread and sends
+        /// the answer. <paramref name="queued"/>: it waited its turn behind other calls.</summary>
+        private void Answer(Incoming c, bool fast, bool queued)
+        {
+            try
+            {
+                if (c.Cancel != null && c.Cancel.WaitOne(0))
+                {
+                    Log.Write("request " + c.Id + " not started: the client cancelled it while it was queued");
+                    return;
+                }
+                var waited = MsSince(c.At);
+                JsonObject resp;
+                if (queued && c.Req != null && c.Req.Str("method") == "tools/call" && waited > Tasks.TooLateMs) resp = NotStarted(c, waited);
+                else
+                {
+                    _arrived = c.At;
+                    _cancelled = c.Cancel;
+                    try { resp = Handle(c.Req, fast); }
+                    finally { _arrived = 0; _cancelled = null; }
+                }
+                if (resp != null) Send(resp);
+            }
+            finally
+            {
+                if (c.Id != null)
+                    lock (_open)
+                    {
+                        System.Threading.ManualResetEvent ev;
+                        if (_open.TryGetValue(c.Id, out ev) && ev == c.Cancel) _open.Remove(c.Id);
+                    }
+            }
+        }
+
+        /// <summary>The answer to a call that waited too long behind others: starting it now would end after the client
+        /// gave up on it (and restarted the connector), so it is not run.</summary>
+        private static JsonObject NotStarted(Incoming c, long waited)
+        {
+            var p = c.Req.Obj("params");
+            var name = (p == null ? null : p.Str("name")) ?? "the tool";
+            Log.Write("tool " + name + " not started: it waited " + waited / 1000 + " s behind other calls");
+            var o = new JsonObject();
+            o["content"] = new ToolResult().Text("Not started: " + name + " waited " + waited / 1000 + " s behind the connector's other calls, " +
+                                                  "and the app gives up on a call after about a minute. Nothing was done; call " + name + " again.").Content;
+            o["isError"] = true;
+            return Json.Obj("jsonrpc", "2.0", "id", c.Req["id"], "result", o);
         }
 
         private void Send(object payload)
@@ -386,6 +486,9 @@ namespace IsvsMcp
                     _progress = 0;
                 }
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                // a call handed straight to Handle (command line, self-tests, plan replay) arrives now
+                bool arrivesNow = _arrived == 0;
+                if (arrivesNow) _arrived = System.Diagnostics.Stopwatch.GetTimestamp();
                 // a row in the panel's live stream (panel polling and browsing are left out)
                 var item = Session.CurrentItem = Session.ToolStarted(name, args);
                 CurrentArgs = args;
@@ -396,7 +499,7 @@ namespace IsvsMcp
                     Log.Write("Tool " + name + " failed: " + ex);
                     r = ToolResult.Error(name + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 }
-                finally { if (!fast) _progressToken = null; Session.CurrentItem = 0; CurrentArgs = null; }
+                finally { if (!fast) _progressToken = null; Session.CurrentItem = 0; CurrentArgs = null; if (arrivesNow) _arrived = 0; }
                 // the application plan records what the tool did and adds its Plan: line; a plan problem never fails the tool
                 if (!r.PlanObserved && !fast)
                 {

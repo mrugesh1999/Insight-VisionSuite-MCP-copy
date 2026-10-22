@@ -107,10 +107,21 @@ hiding the grid for a moment in the overlay view.
 
 ## Long operations
 
-Claude Desktop gives up on a tool call after about a minute. `Tasks.Run` starts the work on a background thread and
-waits up to 45 s (9 minutes for Claude Code). If the work is still running it returns a task id, and the model or a
-panel calls `wait_for_task`. `notifications/progress` is sent while waiting. Only one Vision Suite operation runs at a
-time.
+Claude Desktop (its chats, `claude-ai`, and its Code tab, `local-agent-mode-<connector>`) gives up on a tool call 60 s
+after sending it and then restarts the connector, which loses the running task. `Tasks.Run` starts the work on a
+background thread and answers within 40 s of the call's arrival, time queued and the tool's own work before the wait
+included (9 minutes for Claude Code in a terminal). If the work is still running it returns a task id, and the model or
+a panel calls `wait_for_task`, which waits at most what is left of those 40 s. `notifications/progress` is sent while
+waiting. Only one Vision Suite operation runs at a time.
+
+`McpServer.Run` handles requests in order on one worker thread, except: a ping is answered by the reader at once, the
+panels' small calls have a thread of their own, and each `wait_for_task` gets a new thread (it only waits on the task's
+signal), so a wait never queues behind another call. One call waits for a task at a time: a second wait for it answers
+with the progress at once (a task the user stopped gives every wait its STOPPED). A queued call that has waited more
+than 45 s is answered "Not started" instead of being run, and a `notifications/cancelled` ends the wait it names or
+keeps a queued call from starting. `--selftest waits` replays these cases through the real request loop with the times
+scaled down (3 s for 40 s, 4.5 s for 60 s), and checks that the dashboard's Stop and a closed Vision Suite reach Claude
+through a wait on its own thread, once (the wait takes the STOPPED notice, so Claude's next call runs).
 
 ## The in-chat panel and the side-pane dashboard
 

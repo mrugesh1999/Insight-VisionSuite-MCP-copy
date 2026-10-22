@@ -27,6 +27,8 @@ namespace IsvsMcp
         public DateTime StoppedAt;
         /// <summary>Vision Suite was open while the task ran: if it is gone afterwards, the user closed it (their stop).</summary>
         public volatile bool SawVisionSuite;
+        /// <summary>Calls waiting for this task now (the call that started it, wait_for_task): a second one answers at once.</summary>
+        public int Waiting;
         public double Seconds { get { return (DateTime.Now - Started).TotalSeconds; } }
         public bool Finished { get { return Done.WaitOne(0); } }
         /// <summary>Still driving Vision Suite: running, or stopped but not yet let go (for at most 30 s: a work thread
@@ -42,10 +44,11 @@ namespace IsvsMcp
 
     /// <summary>
     /// Runs long Vision Suite work off the request thread. Some MCP clients give up on a tool call after about a
-    /// minute (Claude Desktop does), while building or testing a job can take several. A long tool therefore waits
-    /// up to <see cref="WaitMs"/> for its work; if the work is still going it returns a task id, and the model calls
-    /// wait_for_task to collect the result. Progress notifications are sent while waiting. Only one Vision Suite
-    /// operation runs at a time, because they all drive the same window.
+    /// minute (Claude Desktop does, and then restarts the connector, which loses the running task), while building or
+    /// testing a job can take several. A long tool therefore answers within <see cref="WaitMs"/> of the call's arrival;
+    /// if the work is still going it returns a task id, and the model calls wait_for_task to collect the result.
+    /// Progress notifications are sent while waiting. Only one Vision Suite operation runs at a time, because they all
+    /// drive the same window.
     /// </summary>
     public static class Tasks
     {
@@ -54,8 +57,9 @@ namespace IsvsMcp
         private static LongTask _running;
         private static int _next;
 
-        /// <summary>How long one tool call waits before handing back a task id. ISVS_MCP_TOOL_WAIT_SECONDS overrides;
-        /// the command line (--call) waits until the work is done.</summary>
+        /// <summary>How long one tool call may take before handing back a task id, counted from when the call arrived
+        /// (time spent queued behind other calls included). ISVS_MCP_TOOL_WAIT_SECONDS overrides; the command line
+        /// (--call) waits until the work is done.</summary>
         public static int WaitMs
         {
             get
@@ -64,14 +68,42 @@ namespace IsvsMcp
                 int s;
                 var env = Environment.GetEnvironmentVariable("ISVS_MCP_TOOL_WAIT_SECONDS");
                 if (env != null && int.TryParse(env, out s) && s > 0) return s * 1000;
-                // Claude Code waits for long tools; Claude Desktop and most other clients stop at ~60 s.
-                return McpServer.ClientName.IndexOf("claude-code", StringComparison.OrdinalIgnoreCase) >= 0 ? 540000 : 45000;
+                // 40 s: answered well before the 60 s even after a little queueing and the tool's own work before its wait
+                return ClientWaitsLong ? 540000 : 40000;
             }
         }
+
+        /// <summary>Claude Code in a terminal ("claude-code") waits for long tools. Claude's desktop app does not: its chats
+        /// ("claude-ai") and its Code tab (which connects as "local-agent-mode-&lt;connector&gt;") give up on a call 60 s
+        /// after sending it and restart the connector; most other clients also stop at about a minute.</summary>
+        public static bool ClientWaitsLong
+        {
+            get
+            {
+                var c = McpServer.ClientName ?? "";
+                if (c.StartsWith("local-agent-mode", StringComparison.OrdinalIgnoreCase)) return false;
+                return c.IndexOf("claude-code", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+        }
+
+        /// <summary>How long the call on this thread may still wait: <paramref name="wantMs"/>, but never past
+        /// <see cref="WaitMs"/> counted from when the call arrived.</summary>
+        public static int WaitLeftMs(long wantMs)
+        {
+            long left = (long)WaitMs - McpServer.CallAgeMs;
+            return (int)Math.Max(1L, Math.Min(Math.Min(wantMs, left), int.MaxValue));
+        }
+
+        /// <summary>A call still queued behind others after this long is not started: it would end after the client gave
+        /// up. 45 s for the desktop app, so a call queued behind one long call (answered at 40 s) still runs.</summary>
+        public static long TooLateMs { get { return (long)WaitMs + WaitMs / 8; } }
+
         private static int? _waitOverride;
         public static void WaitForever() { _waitOverride = int.MaxValue; }
         /// <summary>Plan replay: a short wait, so a long task hands back its task id first.</summary>
         public static void WaitAtMost(int ms) { _waitOverride = Math.Max(1, ms); }
+        /// <summary>Back to what the connected client allows (self-tests).</summary>
+        public static void WaitAsClientAllows() { _waitOverride = null; }
 
         public static LongTask Current { get { lock (Gate) return _running != null && !_running.Finished ? _running : null; } }
 
@@ -142,7 +174,7 @@ namespace IsvsMcp
             t.Worker = th;
             th.Start();
             if (exclusive) WatchVisionSuite(t);
-            return Wait(t, WaitMs);
+            return Wait(t, WaitLeftMs(int.MaxValue));
         }
 
         // ---------------------------------------------------------------- the user closing Vision Suite
@@ -330,33 +362,48 @@ namespace IsvsMcp
 
         private static ToolResult Wait(LongTask t, int waitMs)
         {
-            var sw = Stopwatch.StartNew();
-            string last = null;
-            // the client may give up on this call (its own timeout): then stop waiting, the task keeps running
-            var cancelled = McpServer.Cancelled;
-            var handles = cancelled == null ? new WaitHandle[] { t.Done } : new WaitHandle[] { t.Done, cancelled };
-            while (true)
+            // one call waits at a time: a second one (two wait_for_task calls sent together, or one sent while the call
+            // that started the task still waits) answers with the progress at once instead of piling up; a task the user
+            // stopped (Stop, Vision Suite closed) is ending, so every wait for it takes its STOPPED result
+            if (Interlocked.Increment(ref t.Waiting) > 1 && !t.Finished && !t.StopRequested)
             {
-                int hit = WaitHandle.WaitAny(handles, (int)Math.Min(1500L, Math.Max(1L, (long)waitMs - sw.ElapsedMilliseconds)));
-                if (hit == 0) break;
-                if (hit == 1) return StillWorking(t);
-                var step = t.Step;
-                if (step != last) { McpServer.Progress(step); last = step; }
-                else McpServer.Progress(null);
-                if (sw.ElapsedMilliseconds >= waitMs)
-                    return StillWorking(t);
+                Interlocked.Decrement(ref t.Waiting);
+                return StillWorking(t, true);
             }
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                string last = null;
+                // the client may give up on this call (its own timeout): then stop waiting, the task keeps running
+                var cancelled = McpServer.Cancelled;
+                var handles = cancelled == null ? new WaitHandle[] { t.Done } : new WaitHandle[] { t.Done, cancelled };
+                while (true)
+                {
+                    int hit = WaitHandle.WaitAny(handles, (int)Math.Min(1500L, Math.Max(1L, (long)waitMs - sw.ElapsedMilliseconds)));
+                    if (hit == 0) break;
+                    if (hit == 1) return StillWorking(t, false);
+                    var step = t.Step;
+                    if (step != last) { McpServer.Progress(step); last = step; }
+                    else McpServer.Progress(null);
+                    if (sw.ElapsedMilliseconds >= waitMs)
+                        return StillWorking(t, false);
+                }
+            }
+            finally { Interlocked.Decrement(ref t.Waiting); }
             // the stop reached Claude through this wait: its next call goes ahead
             if (t.StopRequested) TakeStopNotice();
             return t.Result;
         }
 
-        private static ToolResult StillWorking(LongTask t)
+        private static ToolResult StillWorking(LongTask t, bool anotherWait)
         {
             var r = new ToolResult().Text("Still working on " + t.Tool + " (" + (int)t.Seconds + " s so far). Current step: " + t.Step + "\n" +
-                                          "Call wait_for_task with task_id \"" + t.Id + "\" to get the result. Do not start the same work again; " +
-                                          "tell the user Vision Suite is busy and not to touch it until it finishes.");
-            r.Structured = Json.Obj("task", Json.Obj("id", t.Id, "tool", t.Tool, "running", true, "step", t.Step, "seconds", (int)t.Seconds));
+                                          (anotherWait ? "Another call is already waiting for this task, so this one answered at once. " : "") +
+                                          "Call wait_for_task with task_id \"" + t.Id + "\" to get the result" + (anotherWait ? ", one call at a time" : "") +
+                                          ". Do not start the same work again; tell the user Vision Suite is busy and not to touch it until it finishes.");
+            var task = Json.Obj("id", t.Id, "tool", t.Tool, "running", true, "step", t.Step, "seconds", (int)t.Seconds);
+            if (anotherWait) task["another_wait"] = true;
+            r.Structured = Json.Obj("task", task);
             r.PlanObserved = true;   // not a result yet: the task's thread records the real one
             return r;
         }

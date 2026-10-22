@@ -149,9 +149,11 @@ namespace IsvsMcp
                 ReadOnly = false,
                 Description = "Writes (or refreshes) the job package next to a job: the job and application report in the Cognex feasibility-deck style as " +
                               "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
-                              "resolution from the reference data, results: every image large with the job's own graphics and a line on what it found, set by set, " +
-                              "then one statistics card per set (OK/NG, reviewed verdicts, min / mean / max of the key results, inspection time, flagged images), how " +
-                              "the job works, settings and functions, maintenance and next steps), a picture of the sheet, the design file and a .zip of everything " +
+                              "resolution from the reference data; results as pictures - the figures, then the held-back test images large with the job's own graphics " +
+                              "and a line on what each found, the training images worth a look - then ONE overall test results page (OK/NG per set after review, the " +
+                              "time, application.results cards, a statistics card per set, where the time goes), never a table per image; how the job works as one " +
+                              "card per step, the working tables continuing it; maintenance and next steps; the settings appendix always last. No spreadsheet " +
+                              "pictures: the .jobx is the sheet), the design file and a .zip of everything " +
                               "incl. the signed .jobx. Builds and runs only record results (runs.json, one screenshot per image); the report is written here, ONCE, " +
                               "when the job is final and every image has been run - not after each build or run. Give it the application content (application: " +
                               "customer requirements, findings, proposed system, assessment) and the wording. Look at the run screenshots first: where the job's " +
@@ -192,6 +194,9 @@ namespace IsvsMcp
             "'How the job measures' pages: an image with the job's regions drawn on it (as in view_image), one figure per part type or variation " +
             "(e.g. a gray and a black part), two per page. key_results: ['Result_PickZ', 'Result_Angle'] - the results the statistics card " +
             "summarises (default: the job's Result_* cells in sheet order, 6 at most); images_per_page: 1, 2 (default) or 4 on the results pages. " +
+            "Give a figure section: 'Test results' to show the test images with the job's own measured marks drawn on them, a caption saying " +
+            "what the job found and picked. results: [{eyebrow, title, text}] (3 at most) - the first cards of the Overall test results page: " +
+            "what the test set was, how the job did against the labels, anything honest to say (re-runs, limits). " +
             "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
 
         private ToolResult DocumentJob(JsonObject args)

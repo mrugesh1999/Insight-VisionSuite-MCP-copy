@@ -12,9 +12,10 @@ namespace IsvsMcp
     /// <summary>
     /// Writes the job and application report: a self-contained HTML document in the Cognex deck style (16:9 pages,
     /// printed to PDF next to it) that an application engineer can hand to a customer as a feasibility or demo
-    /// summary. Cover, assessment and findings, system and requirements, camera / optics / lighting, results (every
-    /// image large with the job's own graphics and a line on what it found, set by set, then one statistics card per
-    /// set), how the job works, appendix (settings, named outputs, functions) and maintenance. Everything comes from
+    /// summary. Cover, assessment and findings, system and requirements, camera / optics / lighting, results (the
+    /// figures, the held-back test images large with the job's own graphics and a line on what it found, the training
+    /// images worth a look, then ONE overall test results page with the statistics cards), how the job works (one card
+    /// per step, the working tables continuing it), maintenance, and the appendix (settings) last. Everything comes from
     /// the saved (signed) job, its recorded test runs (with any reviewed verdicts), the reference data for the camera
     /// and the text Claude supplies (the design's "application" block).
     /// </summary>
@@ -247,49 +248,83 @@ namespace IsvsMcp
                       .Append(band("Results · " + sectionTitle.ToLowerInvariant())).Append("</section>");
             }
 
-            // ---------------- results: every image large, with the job's own graphics and a line on what it found, set by
-            // set (two per page), then one statistics card per set. No per-image tables: the numbers are summarised once.
+            // ---------------- results: the held-back test images large, as Vision Suite showed them with the job's own graphics,
+            // each with its line on what the job found and a person's verdict where one was given; then the training images
+            // worth a look (changed on review, against their label, NG without a label, #ERR, no OK/NG, over the time limit).
+            // Without a test set every image, set by set. No per-image tables: the numbers are summarised once, after them.
+            var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in named) if (!order.ContainsKey(c.Name)) order[c.Name] = c.Row * 100 + c.Col;
+            var keys = KeyResults(runs, order, app);
+            Func<string, string> labelOf = k => Label(sheet, named, k);
+            Func<string, string> unit = k =>
+            {
+                var c = named.FirstOrDefault(x => x.Name.Equals(k, StringComparison.OrdinalIgnoreCase));
+                return c == null ? "" : Unit(sheet, c);
+            };
+            var bySet = runs.GroupBy(r => r.Set ?? "").OrderBy(g => SetRank(g.Key)).ToList();
+            var limit = runs.Select(r => Json.AsDouble(val(r, "Speed_LimitMs"), double.NaN)).FirstOrDefault(t => !double.IsNaN(t) && t > 0);
+            var shown = new List<KeyValuePair<string, List<ImageRun>>>();
+            if (runs.Any(r => r.Set == "test"))
+            {
+                shown.Add(new KeyValuePair<string, List<ImageRun>>("Test images in Vision Suite", runs.Where(r => r.Set == "test").ToList()));
+                var look = runs.Where(r => r.Set != "test" && NeedsLook(r, limit)).ToList();
+                if (look.Count > 0) shown.Add(new KeyValuePair<string, List<ImageRun>>("Training images to look at", look));
+            }
+            else
+                foreach (var g in bySet)
+                    shown.Add(new KeyValuePair<string, List<ImageRun>>(g.Key == "train" ? "Training images in Vision Suite" : bySet.Count > 1 ? "Other images in Vision Suite" : "Images in Vision Suite", g.ToList()));
+            // one number per image shown, in page order; the statistics name an image that is not shown by its file name
+            number.Clear();
+            foreach (var sg in shown) foreach (var r in sg.Value) number[r] = number.Count + 1;
+            // application.images_per_page: 1 (largest), 2 (default) or 4 (a set of more than 30 images gets 4)
+            int wanted = (int)app.Num("images_per_page", 0);
+            bool firstPage = true;
+            foreach (var sg in shown)
+            {
+                var items = sg.Value;
+                int per = wanted == 1 || wanted == 2 || wanted == 4 ? wanted : items.Count > 30 ? 4 : 2;
+                for (int pg = 0; pg * per < items.Count; pg++)
+                {
+                    var slice = items.Skip(pg * per).Take(per).ToList();
+                    var pager = "<span class=\"pager\">#" + number[slice[0]] + (slice.Count > 1 ? "–#" + number[slice[slice.Count - 1]] : "") + " of " + number.Count + "</span>";
+                    sb.Append("<section class=\"slide shots-page\">").Append(head(pg == 0 ? sg.Key : sg.Key + " (continued)", pager));
+                    if (firstPage && !string.IsNullOrEmpty(legend)) sb.Append("<p class=\"legend\">").Append(H(Clip(legend, 220))).Append("</p>");
+                    firstPage = false;
+                    sb.Append("<div class=\"shots n").Append(per).Append("\">");
+                    foreach (var r in slice) sb.Append(Shot(r, number[r], per, Describe(r, keys, labelOf, unit)));
+                    sb.Append("</div>").Append(band("Results · " + sg.Key.ToLowerInvariant())).Append("</section>");
+                }
+            }
+
+            // ---------------- ONE overall test results page, after the pictures: OK / NG of each image set (as reviewed) and
+            // the time, then the cards - Claude's reading of the results (application.results), the statistics of each
+            // set (min / mean / max of the key results and the time, flagged images) and where the time goes. Cards that do
+            // not fit flow onto "Overall test results (continued)" (data-flow, see FitScript).
+            sb.Append("<section class=\"slide alt\">").Append(head("Overall test results", null));
             if (runs.Count == 0)
-                sb.Append("<section class=\"slide\">").Append(head("Results", null))
-                  .Append("<div class=\"callout y\"><b>No test runs recorded.</b> Run the job on the training images while developing and once on the held-back test images to fill this page.</div>")
-                  .Append(band("Results · " + appTitle)).Append("</section>");
+                sb.Append("<div class=\"callout y\"><b>No test runs recorded.</b> Run the job on the training images while developing and once on the held-back test images to fill this page.</div>");
             else
             {
-                var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in named) if (!order.ContainsKey(c.Name)) order[c.Name] = c.Row * 100 + c.Col;
-                var keys = KeyResults(runs, order, app);
-                Func<string, string> label = k => Label(sheet, named, k);
-                Func<string, string> unit = k =>
+                sb.Append("<div class=\"metrics\" data-flow-first>");
+                foreach (var g in bySet.OrderBy(g => g.Key == "test" ? 0 : g.Key == "train" ? 1 : 2))
                 {
-                    var c = named.FirstOrDefault(x => x.Name.Equals(k, StringComparison.OrdinalIgnoreCase));
-                    return c == null ? "" : Unit(sheet, c);
-                };
-                var bySet = runs.GroupBy(r => r.Set ?? "").OrderBy(g => SetRank(g.Key)).ToList();
-                // application.images_per_page: 1 (largest), 2 (default) or 4 (a set of more than 30 images gets 4)
-                int wanted = (int)app.Num("images_per_page", 0);
-                bool firstPage = true;
-                foreach (var g in bySet)
-                {
-                    var items = g.ToList();
-                    int per = wanted == 1 || wanted == 2 || wanted == 4 ? wanted : items.Count > 30 ? 4 : 2;
-                    var setTitle = g.Key == "train" ? "Results: training images" : g.Key == "test" ? "Results: test images (held back)" : bySet.Count > 1 ? "Results: other images" : "Results";
-                    var bandText = "Results · " + (g.Key == "train" ? "training images" : g.Key == "test" ? "test images" : appTitle);
-                    for (int pg = 0; pg * per < items.Count; pg++)
-                    {
-                        var slice = items.Skip(pg * per).Take(per).ToList();
-                        var pager = "<span class=\"pager\">#" + number[slice[0]] + (slice.Count > 1 ? "–#" + number[slice[slice.Count - 1]] : "") + " of " + runs.Count + "</span>";
-                        sb.Append("<section class=\"slide shots-page\">").Append(head(pg == 0 ? setTitle : setTitle + " (continued)", pager));
-                        if (firstPage && !string.IsNullOrEmpty(legend)) sb.Append("<p class=\"legend\">").Append(H(Clip(legend, 220))).Append("</p>");
-                        firstPage = false;
-                        sb.Append("<div class=\"shots n").Append(per).Append("\">");
-                        foreach (var r in slice) sb.Append(Shot(r, number[r], per, Describe(r, keys, label, unit)));
-                        sb.Append("</div>").Append(band(bandText)).Append("</section>");
-                    }
+                    int ok = g.Count(r => Final(r) == "pass"), ng = g.Count(r => Final(r) == "fail"), un = g.Count() - ok - ng;
+                    sb.Append("<div class=\"metric\"><b>").Append(ok).Append(" / ").Append(g.Count()).Append("</b><span>")
+                      .Append(H(g.Key == "test" ? "Test images (held back) OK" : g.Key == "train" ? "Training images OK" : "Images OK"))
+                      .Append(ng > 0 ? ", " + ng + " NG" : "").Append(un > 0 ? ", " + un + " not reported" : "")
+                      .Append(g.Any(r => Review(r) != null) ? " (after review)" : "").Append("</span></div>");
                 }
-
-                // the statistics: one card per set after the last image, and where the time goes
-                var limit = runs.Select(r => Json.AsDouble(val(r, "Speed_LimitMs"), double.NaN)).FirstOrDefault(t => !double.IsNaN(t) && t > 0);
-                var cards = bySet.Select(g => StatCard(g.Key, g.ToList(), keys, label, unit, number, limit)).ToList();
+                if (times.Count > 0)
+                {
+                    sb.Append("<div class=\"metric\"><b>").Append(times.Average().ToString("0", Inv)).Append(" ms</b><span>Average inspection time</span></div>");
+                    sb.Append("<div class=\"metric\"><b>").Append(times.Max().ToString("0", Inv)).Append(" ms</b><span>Slowest inspection time</span></div>");
+                }
+                sb.Append("</div>");
+                var cards = new List<string>();
+                foreach (var f in (app.Arr("results") ?? new List<object>()).OfType<JsonObject>().Take(3))
+                    cards.Add("<div class=\"stat note\">" + (string.IsNullOrEmpty(f.Str("eyebrow")) ? "" : "<span class=\"eyebrow\">" + H(f.Str("eyebrow")) + "</span>") +
+                              "<h3>" + H(f.Str("title")) + "</h3><div class=\"rule\"></div>" + Prose(f.Str("text")) + "</div>");
+                cards.AddRange(bySet.Select(g => StatCard(g.Key, g.ToList(), keys, labelOf, unit, number, limit)));
                 var parts = runs.SelectMany(r => r.Results.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Where(k => k.StartsWith("Speed_", StringComparison.OrdinalIgnoreCase) && k.EndsWith("Ms", StringComparison.OrdinalIgnoreCase) &&
                                 !k.Equals("Speed_TotalMs", StringComparison.OrdinalIgnoreCase) && !k.Equals("Speed_LimitMs", StringComparison.OrdinalIgnoreCase) &&
@@ -299,7 +334,8 @@ namespace IsvsMcp
                 {
                     var total = times.Average();
                     var tc = new StringBuilder("<div class=\"stat\"><span class=\"eyebrow\">Where the time goes</span><h3>Inspection time</h3><div class=\"rule\"></div>");
-                    tc.Append("<div class=\"counts\"><div><b>").Append(total.ToString("0", Inv)).Append("</b><span>ms average</span></div><div><b>")
+                    tc.Append("<div class=\"counts\"><div><b>").Append(times.Min().ToString("0", Inv)).Append("</b><span>ms fastest</span></div><div><b>")
+                      .Append(total.ToString("0", Inv)).Append("</b><span>ms average</span></div><div><b>")
                       .Append(times.Max().ToString("0", Inv)).Append("</b><span>ms slowest</span></div></div>");
                     tc.Append("<p class=\"small\">Measured in Vision Suite on ").Append(times.Count).Append(times.Count == 1 ? " image" : " images")
                       .Append(limit > 0 ? "; the job's time limit is " + limit.ToString("0", Inv) + " ms" : "").Append(".</p>");
@@ -309,7 +345,7 @@ namespace IsvsMcp
                         var vals = runs.Select(r => Json.AsDouble(val(r, k), double.NaN)).Where(t => !double.IsNaN(t) && !double.IsInfinity(t) && t >= 0).ToList();
                         if (vals.Count == 0) continue;
                         var avg = vals.Average();
-                        trows.Append("<tr><td>").Append(H(label(k))).Append("</td><td class=\"num\">").Append(avg.ToString("0.0", Inv)).Append(" ms</td><td class=\"num\">")
+                        trows.Append("<tr><td>").Append(H(labelOf(k))).Append("</td><td class=\"num\">").Append(avg.ToString("0.0", Inv)).Append(" ms</td><td class=\"num\">")
                              .Append(total > 0 ? (100 * avg / total).ToString("0", Inv) + " %" : "").Append("</td></tr>");
                     }
                     if (trows.Length > 0)
@@ -317,80 +353,37 @@ namespace IsvsMcp
                           .Append(trows).Append("</tbody></table></div>");
                     cards.Add(tc.Append("</div>").ToString());
                 }
-                const string statNote = "<p class=\"small\">OK and NG are the job's own Result_Pass values, replaced by the reviewed verdict where a person reviewed the image. " +
-                                        "A run on test images is evidence for this image set, not a production qualification.</p>";
-                // three cards side by side at most; the rest go on a page of their own
-                for (int pg = 0; pg * 3 < cards.Count; pg++)
-                    sb.Append("<section class=\"slide alt\">").Append(head(pg == 0 ? "Statistics" : "Statistics (continued)", null))
-                      .Append("<div class=\"stats\">").Append(string.Concat(cards.Skip(pg * 3).Take(3))).Append("</div>")
-                      .Append(pg == 0 ? statNote : "").Append(band("Results · statistics")).Append("</section>");
+                sb.Append("<div class=\"stats\" data-flow=\"Overall test results (continued)\">").Append(string.Concat(cards)).Append("</div>");
+                sb.Append("<p class=\"small\" data-flow-first>OK and NG are the job's own Result_Pass values, replaced by the reviewed verdict where a person reviewed the image. " +
+                          "A run on test images is evidence for this image set, not a production qualification.</p>");
             }
-            // ---------------- how the job works: one page, continued on as many pages as the sections need (the page
-            // script moves the last sections onto "(continued)" pages until the footer covers nothing)
-            sb.Append("<section class=\"slide alt\">").Append(head("How the job works", null));
-            sb.Append("<p data-flow-first>Spreadsheet sections, in execution order. Every tool is a standard Cognex In-Sight function; Vision Suite saved and signed the job (signature ")
-              .Append(a.HasSignature ? "present" : "not present").Append(").</p>");
-            sb.Append(Walkthrough(sheet, cells));
-            sb.Append(band("How it works · " + jobName)).Append("</section>");
-            // the spreadsheet picture gets a page of its own: under the walkthrough it never fits
-            if (sheetPng != null && File.Exists(sheetPng))
-                sb.Append("<section class=\"slide alt\">").Append(head("How the job works: the spreadsheet", null))
-                  .Append("<img class=\"sheetpic\" alt=\"Spreadsheet layout\" src=\"data:image/png;base64,").Append(Convert.ToBase64String(File.ReadAllBytes(sheetPng))).Append("\">")
-                  .Append("<p class=\"small\">The top of the spreadsheet as laid out in Vision Suite (formulas show the function they call).</p>")
-                  .Append(band("How it works · " + jobName)).Append("</section>");
+            sb.Append(band("Results · overall")).Append("</section>");
 
-            // ---------------- appendix: settings, named outputs, functions
-            // what an operator changes: the Setting_ controls and the regions they drag; a build switch (…OnBuild) is the
-            // connector's own and stays out
-            var settings = named.Where(c => (c.Name.StartsWith("Setting", StringComparison.OrdinalIgnoreCase) && !c.Name.EndsWith("OnBuild", StringComparison.OrdinalIgnoreCase)) ||
-                                            (c.Name.StartsWith("Region_", StringComparison.OrdinalIgnoreCase) && IsRegionControl(c)))
-                                .OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
-            var settingRows = new List<string>();
-            foreach (var c in settings)
+            // ---------------- how the job works: one card per step in execution order (its number, name, Cognex tool and what
+            // it does), six to a page; then, as "How the job works (continued)", the working tables, one small card each,
+            // twelve to a page. Both flow onto a continued page should a page still overflow (data-flow). No spreadsheet
+            // picture, named-output or function lists: the .jobx is the sheet (user, 2026-10-21).
+            var walk = Walkthrough(sheet, cells);
+            var stepCards = walk.Where(w => !w.IsTable && !w.IsSettings && !w.IsSpeed).Select(StepCard).ToList();
+            for (int pg = 0; pg * 6 < stepCards.Count; pg++)
             {
-                var st = c.State as JsonObject;
-                var kind = Regex.Match(c.Expression, @"^\s*(\w+)\(").Groups[1].Value;
-                var value = st != null && st.Has("value") ? Json.AsString(st["value"]) : IsRegionControl(c) ? "drag in Vision Suite" : c.ResultSummary(20);
-                settingRows.Add("<tr><td>" + H(SettingLabel(sheet, c)) + "</td><td><code>" + H(c.Name) + "</code></td><td>" + c.Address + "</td><td class=\"num\">" +
-                                H(value) + " " + H(Unit(sheet, c)) + "</td><td>" + H(st != null && st.Has("min") ? Json.AsString(st["min"]) + " to " + Json.AsString(st["max"]) : kind) + "</td></tr>");
+                sb.Append("<section class=\"slide alt\">").Append(head(pg == 0 ? "How the job works" : "How the job works (continued)", null));
+                if (pg == 0)
+                    sb.Append("<p data-flow-first>The steps of the job in the order it runs them. Every tool is a standard Cognex In-Sight function; Vision Suite saved and signed the job (signature ")
+                      .Append(a.HasSignature ? "present" : "not present").Append("). The settings in the appendix are the only cells to change, in Vision Suite.</p>");
+                sb.Append("<div class=\"steps\" data-flow=\"How the job works (continued)\">").Append(string.Concat(stepCards.Skip(pg * 6).Take(6))).Append("</div>");
+                sb.Append(band("How it works · " + jobName)).Append("</section>");
             }
-            var outputs = named.Where(c => c.Name.StartsWith("Result", StringComparison.OrdinalIgnoreCase) || c.Name.StartsWith("Speed", StringComparison.OrdinalIgnoreCase) || c.Name.StartsWith("Model", StringComparison.OrdinalIgnoreCase)).OrderBy(c => c.Row).ToList();
-            var outputRows = outputs.Select(c => "<tr><td>" + H(TextLeftOf(sheet, c)) + "</td><td><code>" + H(c.Name) + "</code></td><td>" + c.Address + "</td><td class=\"num\">" + H(c.ResultSummary(24)) + "</td></tr>").ToList();
-            const string settingHead = "<thead><tr><th>Setting</th><th>Name</th><th>Cell</th><th>Value</th><th>Allowed</th></tr></thead>";
-            const string outputHead = "<thead><tr><th>Named output (PLC / HMI)</th><th>Name</th><th>Cell</th><th>Value on the saved image</th></tr></thead>";
-            if (settingRows.Count + outputRows.Count <= 13)
+            var tables = walk.Where(w => w.IsTable).ToList();
+            for (int pg = 0; pg * 12 < tables.Count; pg++)
             {
-                sb.Append("<section class=\"slide\">").Append(head("Appendix: settings and outputs", null));
-                if (settingRows.Count > 0) sb.Append(TableHtml("Settings", settingHead, settingRows));
-                if (outputRows.Count > 0) sb.Append(TableHtml("Named outputs", outputHead, outputRows));
-                sb.Append(band("Appendix · " + jobName)).Append("</section>");
-            }
-            else
-            {
-                if (settingRows.Count > 0) sb.Append(PagedTable(head, band, "", "Appendix: settings", null, settingHead, settingRows, 13, 13, "Appendix · " + jobName, null, 0, "Settings"));
-                if (outputRows.Count > 0) sb.Append(PagedTable(head, band, "", "Appendix: named outputs", null, outputHead, outputRows, 13, 13, "Appendix · " + jobName, null, 0, "Named outputs"));
-            }
-
-            var uses = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in cells)
-                foreach (var f in c.Functions())
-                {
-                    List<string> l;
-                    if (!uses.TryGetValue(f, out l)) uses[f] = l = new List<string>();
-                    l.Add(c.Address);
-                }
-            if (uses.Count > 0)
-            {
-                var funcRows = new List<string>();
-                foreach (var kv in uses.OrderByDescending(k => IsVisionTool(k.Key)).ThenBy(k => k.Key))
-                {
-                    var first = sheet.Get(kv.Value[0]);
-                    var lab = first == null ? "" : TextLeftOf(sheet, first);
-                    funcRows.Add("<tr><td><code>" + H(kv.Key) + "</code></td><td>" + (kv.Value.Count == 1 ? kv.Value[0] : kv.Value.Count + " cells (" + kv.Value[0] + " ...)") + "</td><td>" +
-                                 H(functionSummary == null ? "" : functionSummary(kv.Key)) + (lab.Length > 0 && kv.Value.Count <= 4 ? "<br><span class=\"small\">In this job: " + H(lab) + "</span>" : "") + "</td></tr>");
-                }
-                sb.Append(PagedTable(head, band, "", "Appendix: Cognex functions used", null,
-                                     "<thead><tr><th>Function</th><th>Cells</th><th>What it does (In-Sight help)</th></tr></thead>", funcRows, 11, 11, "Appendix · functions", null, 0, "Functions"));
+                sb.Append("<section class=\"slide alt\">").Append(head("How the job works (continued)", null));
+                if (pg == 0) sb.Append("<p data-flow-first>The working tables behind the steps, one row per item, in the order they appear in the sheet (no need to edit them).</p>");
+                sb.Append("<div class=\"steps tables\" data-flow=\"How the job works (continued)\">");
+                foreach (var w in tables.Skip(pg * 12).Take(12))
+                    sb.Append("<div class=\"step mini\"><span class=\"n\">").Append(w.Number != null ? "Step " + H(w.Number) : "Table").Append(w.Rows > 0 ? " &#183; " + w.Rows + " rows" : "")
+                      .Append("</span><h3>").Append(H(w.Name)).Append("</h3>").Append(string.IsNullOrEmpty(w.Tool) ? "" : "<div class=\"tool\">" + H(w.Tool) + "</div>").Append("</div>");
+                sb.Append("</div>").Append(band("How it works · " + jobName)).Append("</section>");
             }
 
             // ---------------- maintenance and next steps
@@ -410,6 +403,22 @@ namespace IsvsMcp
             sb.Append("<p class=\"legal\">Generated ").Append(H(DateTime.Now.ToString("yyyy-MM-dd HH:mm zzz", Inv))).Append(" by the In-Sight Vision Suite connector for Claude. ")
               .Append(cells.Count).Append(" cells. Cognex and In-Sight are trademarks of Cognex Corporation.</p>");
             sb.Append(band("Maintenance · next steps")).Append("</section>");
+            // ---------------- appendix, always the last pages: the settings (what an operator may change: the Setting_ controls
+            // and the regions they drag; a build switch, ...OnBuild, is the connector's own and stays out)
+            var settings = named.Where(c => (c.Name.StartsWith("Setting", StringComparison.OrdinalIgnoreCase) && !c.Name.EndsWith("OnBuild", StringComparison.OrdinalIgnoreCase)) ||
+                                            (c.Name.StartsWith("Region_", StringComparison.OrdinalIgnoreCase) && IsRegionControl(c)))
+                                .OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
+            var settingRows = new List<string>();
+            foreach (var c in settings)
+            {
+                var st = c.State as JsonObject;
+                var kind = Regex.Match(c.Expression, @"^\s*(\w+)\(").Groups[1].Value;
+                var value = st != null && st.Has("value") ? Json.AsString(st["value"]) : IsRegionControl(c) ? "drag in Vision Suite" : c.ResultSummary(20);
+                settingRows.Add("<tr><td>" + H(SettingLabel(sheet, c)) + "</td><td><code>" + H(c.Name) + "</code></td><td>" + c.Address + "</td><td class=\"num\">" +
+                                H(value) + " " + H(Unit(sheet, c)) + "</td><td>" + H(st != null && st.Has("min") ? Json.AsString(st["min"]) + " to " + Json.AsString(st["max"]) : kind) + "</td></tr>");
+            }
+            const string settingHead = "<thead><tr><th>Setting</th><th>Name</th><th>Cell</th><th>Value</th><th>Allowed</th></tr></thead>";
+            if (settingRows.Count > 0) sb.Append(PagedTable(head, band, "", "Appendix: settings", null, settingHead, settingRows, 13, 13, "Appendix · " + jobName, null, 0, "Settings"));
             sb.Append("<script>").Append(FitScript).Append("</script>");
             sb.Append("</body></html>");
 
@@ -564,10 +573,16 @@ namespace IsvsMcp
             return "<span class=\"chip " + (state == "pass" ? "ok" : state == "fail" ? "ng" : "na") + "\">" + (state == "pass" ? "OK" : state == "fail" ? "NG" : unknown) + "</span>";
         }
 
+        /// <summary>Text on one line, cut before <paramref name="max"/> characters with an ellipsis: at the end of a clause
+        /// when there is one in the second half, else at a word.</summary>
         static string Clip(string s, int max)
         {
             s = Regex.Replace((s ?? "").Trim(), @"\s+", " ");
-            return s.Length <= max ? s : s.Substring(0, max - 1).TrimEnd() + "…";
+            if (s.Length <= max) return s;
+            var clause = new[] { "; ", ", ", ") " }.Select(sep => s.LastIndexOf(sep, max - 2, StringComparison.Ordinal)).Max();
+            if (clause > max / 2) return s.Substring(0, s[clause] == ')' ? clause + 1 : clause) + "…";
+            var cut = s.LastIndexOf(' ', max - 1);
+            return s.Substring(0, cut > max / 2 ? cut : max - 1).TrimEnd(',', ';', ':', ' ', '-') + "…";
         }
 
         /// <summary>A text result that is the job's own line on what it found (Result_Details, Result_PickDetails,
@@ -713,12 +728,27 @@ namespace IsvsMcp
             return sb.Append("</div>").ToString();
         }
 
+        /// <summary>A training image worth showing next to the test images: its result changed on review, an OK or NG
+        /// against its label, NG where no label says what to expect, #ERR in a result, no OK/NG, or over the time limit
+        /// (the reasons a statistics card flags an image).</summary>
+        static bool NeedsLook(ImageRun r, double limit)
+        {
+            if (Review(r) != null) return Review(r) != ResultState(r);
+            var expects = LabelExpects(r.Label);
+            if (expects != null && ResultState(r) != "unknown" && ResultState(r) != expects) return true;
+            if (expects == null && ResultState(r) == "fail") return true;
+            if (ResultState(r) == "unknown") return true;
+            if (r.Results.Any(kv => kv.Key.StartsWith("Result_", StringComparison.OrdinalIgnoreCase) && (kv.Value ?? "").Trim().StartsWith("#ERR", StringComparison.OrdinalIgnoreCase))) return true;
+            string v;
+            return limit > 0 && r.Results.TryGetValue("Speed_TotalMs", out v) && Json.AsDouble(v, double.NaN) > limit;
+        }
+
         /// <summary>The flagged lines of a statistics card (HTML): one per result changed on review (with the reason), then
         /// one per kind of problem with the image numbers.</summary>
         static List<string> Flagged(List<ImageRun> items, Dictionary<ImageRun, int> number, double limit)
         {
             var lines = new List<string>();
-            Func<ImageRun, string> no = r => "#" + number[r];
+            Func<ImageRun, string> no = r => number.ContainsKey(r) ? "#" + number[r] : H(r.Name);
             foreach (var r in items.Where(x => Review(x) != null && Review(x) != ResultState(x)))
             {
                 string why;
@@ -850,11 +880,20 @@ namespace IsvsMcp
             return paren > 0 ? t.Substring(0, paren) : t;
         }
 
-        /// <summary>One entry per coloured section bar, described from what is under it. The list flows onto "How the job
-        /// works (continued)" pages when it does not fit (data-flow, see FitScript).</summary>
-        static string Walkthrough(Sheet sheet, List<Cell> cells)
+        /// <summary>One section of the sheet, as a step card shows it: STEP number, name, the Cognex tool (the bar's
+        /// bracket), and up to a few lines (label + what it does).</summary>
+        sealed class WalkStep
         {
-            var sb = new StringBuilder("<ol class=\"walk\" data-flow=\"How the job works (continued)\">");
+            public string Number, Name, Tool, What;
+            public bool IsTable, IsSettings, IsSpeed, IsResults;
+            public int Rows;
+            public List<string[]> Lines = new List<string[]>();
+        }
+
+        /// <summary>One entry per coloured section bar, described from what is under it.</summary>
+        static List<WalkStep> Walkthrough(Sheet sheet, List<Cell> cells)
+        {
+            var list = new List<WalkStep>();
             var sections = cells.Where(IsSection).OrderBy(c => c.Row).ThenBy(c => c.Col).ToList();
             Func<Cell, bool> fullWidth = sec => sec.Col < 11 && !sections.Any(x => x.Row == sec.Row && x.Col >= 11) &&
                                                cells.Any(c => c.Row == sec.Row && c.Col >= 11 && (c.Style.Contains("rgba(255,204,0") || c.Style.Contains("rgba(255,242,0")));
@@ -863,7 +902,13 @@ namespace IsvsMcp
                 bool right = sec.Col >= 11, full = fullWidth(sec);
                 var nextRow = sections.Where(x => x.Row > sec.Row && (full || fullWidth(x) || (x.Col >= 11) == right)).Select(x => x.Row).DefaultIfEmpty(CellAddr.MaxRows).Min();
                 var block = cells.Where(c => c.Row > sec.Row && c.Row < nextRow && (full || (right ? c.Col >= 11 : c.Col < 11))).ToList();
-                sb.Append("<li><b>").Append(H(sec.Expression.Substring(1))).Append("</b>");
+                var w = new WalkStep();
+                var text = Regex.Replace(sec.Expression.Substring(1), @"\s+", " ").Trim();
+                var m = Regex.Match(text, @"^STEP\s+(\d+)\s*-\s*(.*)$", RegexOptions.IgnoreCase);
+                if (m.Success) { w.Number = m.Groups[1].Value; text = m.Groups[2].Value.Trim(); }
+                var br = Regex.Match(text, @"^(.*?)\s*\(([^()]*)\)\s*$");
+                if (br.Success && br.Groups[1].Value.Length > 0) { w.Name = Sentence(br.Groups[1].Value); w.Tool = br.Groups[2].Value.Trim(); }
+                else w.Name = Sentence(text);
                 var heads = block.Where(c => c.IsText && c.Style.Contains("rgba(64,64,64")).OrderBy(c => c.Col).ToList();
                 // the controls an operator uses (a build switch, ...OnBuild, is the connector's own)
                 var controls = block.Where(c => Regex.IsMatch(c.Expression, @"^\s*(Edit\w*|CheckBox|Button|ListBox)\s*\(", RegexOptions.IgnoreCase) &&
@@ -871,52 +916,82 @@ namespace IsvsMcp
                 var namedHere = block.Where(c => c.Name.Length > 0 && !c.Name.StartsWith("Setting", StringComparison.OrdinalIgnoreCase)).ToList();
                 if (heads.Count > 2)
                 {
-                    var dataRows = block.Where(c => c.Row > heads[0].Row && !c.IsText).Select(c => c.Row).Distinct().Count();
-                    // the first columns name the table well enough; a long list of them only pushes the next sections away
-                    var names = heads.Select(c => c.Expression.Substring(1)).ToList();
-                    sb.Append("<div class=\"what\">A table with one row per item (" + dataRows + " rows). Columns: ")
-                      .Append(H(string.Join(", ", names.Take(8).ToArray()) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : ""))).Append(".</div>");
+                    w.IsTable = true;
+                    w.Rows = block.Where(c => c.Row > heads[0].Row && !c.IsText).Select(c => c.Row).Distinct().Count();
                 }
-                else if (controls.Count > 0)
+                else if (controls.Count > 0 && Regex.IsMatch(text, @"SETTING", RegexOptions.IgnoreCase))
                 {
-                    sb.Append("<div class=\"what\">").Append(controls.Count).Append(controls.Count == 1 ? " control" : " controls")
-                      .Append(" a person can change in Vision Suite (numbers, checkboxes, buttons and regions you drag on the image).</div><ul>");
-                    foreach (var control in controls.Take(10)) sb.Append("<li>").Append(H(SettingLabel(sheet, control))).Append("</li>");
-                    sb.Append("</ul>");
+                    w.IsSettings = true;
+                    w.What = controls.Count + (controls.Count == 1 ? " control" : " controls") + " a person can change in Vision Suite.";
                 }
                 else if (namedHere.Count > 0 && block.All(c => c.IsText || c.Name.Length > 0 || c.Col >= 11))
                 {
-                    sb.Append("<ul>");
-                    foreach (var output in namedHere.Take(10)) sb.Append("<li>").Append(H(TextLeftOf(sheet, output).Length > 0 ? TextLeftOf(sheet, output) : output.Name)).Append("</li>");
-                    sb.Append("</ul>");
+                    w.IsSpeed = Regex.IsMatch(text, @"^SPEED", RegexOptions.IgnoreCase) || namedHere.All(c => c.Name.StartsWith("Speed", StringComparison.OrdinalIgnoreCase));
+                    w.IsResults = !w.IsSpeed;
+                    foreach (var output in namedHere.Where(c => !c.Name.StartsWith("Speed", StringComparison.OrdinalIgnoreCase)).Take(8))
+                        w.Lines.Add(new[] { TextLeftOf(sheet, output).Length > 0 ? TextLeftOf(sheet, output) : output.Name, null });
                 }
                 else
                 {
-                    var labels = block.Where(c => c.Col == 1 && c.IsText && c.Style.Contains("bold")).OrderBy(c => c.Row).ToList();
-                    if (labels.Count > 0)
+                    // the tool rows: the label in column B (bold) and the note written next to the formula
+                    foreach (var lab in block.Where(c => c.Col == 1 && c.IsText && c.Style.Contains("bold")).OrderBy(c => c.Row))
                     {
-                        sb.Append("<ul>");
-                        foreach (var lab in labels.Take(14))
-                        {
-                            var rowCells = cells.Where(c => c.Row == lab.Row && c.Col > 2 && c.Col < 11).OrderBy(c => c.Col).ToList();
-                            var funcs = rowCells.Where(c => !c.IsText).SelectMany(c => c.Functions()).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
-                            var note = rowCells.Where(c => c.IsText && c.Expression.Length > 1).Select(c => c.Expression.Substring(1)).FirstOrDefault();
-                            sb.Append("<li>").Append(H(lab.Expression.Substring(1)));
-                            if (funcs.Count > 0) sb.Append(" <code>").Append(string.Join("</code> <code>", funcs.Select(H).ToArray())).Append("</code>");
-                            if (!string.IsNullOrEmpty(note)) sb.Append("<br><span class=\"note2\">").Append(H(note)).Append("</span>");
-                            sb.Append("</li>");
-                        }
-                        sb.Append("</ul>");
+                        var label = lab.Expression.Substring(1).Trim();
+                        // the "trained? (1 = yes)" checks and the region's own Show box say nothing about the step
+                        if (label.Length == 0 || Regex.IsMatch(label, @"\?\s*(\(.*\))?$") || label.StartsWith("Show on the image", StringComparison.OrdinalIgnoreCase)) continue;
+                        var note = cells.Where(c => c.Row == lab.Row && c.Col > 2 && c.Col < 11 && c.IsText && c.Expression.Length > 1).Select(c => c.Expression.Substring(1)).FirstOrDefault();
+                        w.Lines.Add(new[] { label, string.IsNullOrEmpty(note) ? null : Clip(FirstSentence(note), 150) });
                     }
-                    else
+                    if (w.Lines.Count == 0)
                     {
                         var n = block.Count(c => !c.IsText && c.Expression.Length > 0);
-                        if (n > 0) sb.Append("<div class=\"what\">").Append(n).Append(" working cells (no need to edit).</div>");
+                        if (n > 0) w.What = n + " working cells (no need to edit).";
                     }
                 }
-                sb.Append("</li>");
+                list.Add(w);
             }
-            return sb.Append("</ol>").ToString();
+            return list;
+        }
+
+        /// <summary>A step as a card: "STEP 3", its name, the Cognex tool, and up to three lines - the ones with a note
+        /// first (they say what the tool does), the rest as plain labels.</summary>
+        static string StepCard(WalkStep w)
+        {
+            var sb = new StringBuilder("<div class=\"step\"><span class=\"n\">")
+                .Append(w.Number != null ? "Step " + H(w.Number) : w.IsResults ? "Result" : "Section").Append("</span><h3>").Append(H(w.Name)).Append("</h3>");
+            if (!string.IsNullOrEmpty(w.Tool)) sb.Append("<div class=\"tool\">").Append(H(w.Tool)).Append("</div>");
+            // the lines that do the work first (a tool row with its note), the training boxes and patterns after them
+            Func<string[], bool> teaching = l => l[0].StartsWith("Training box", StringComparison.OrdinalIgnoreCase) ||
+                                                 (l[1] != null && l[1].StartsWith("Taught", StringComparison.OrdinalIgnoreCase));
+            var lines = w.IsResults ? w.Lines.Take(6).ToList()
+                      : w.Lines.Where(l => l[1] != null && !teaching(l)).Concat(w.Lines.Where(l => l[1] != null && teaching(l)))
+                               .Concat(w.Lines.Where(l => l[1] == null)).Take(3).ToList();
+            if (lines.Count > 0)
+            {
+                sb.Append(w.IsResults ? "<ul class=\"plain\">" : "<ul>");
+                foreach (var l in lines)
+                    sb.Append("<li>").Append(l[1] == null ? H(l[0]) : "<b>" + H(l[0]) + "</b> " + H(l[1])).Append("</li>");
+                sb.Append("</ul>");
+            }
+            else if (!string.IsNullOrEmpty(w.What)) sb.Append("<p>").Append(H(w.What)).Append("</p>");
+            return sb.Append("</div>").ToString();
+        }
+
+        /// <summary>A section bar's capitals as a sentence ("FIND THE TOP PARTS" -> "Find the top parts"), keeping the
+        /// words that are capitals on purpose (UP, DOWN, PICK, AI, X / Y, TIP_L, names with digits) and mixed-case names.</summary>
+        static string Sentence(string caps)
+        {
+            var keep = new HashSet<string>(new[] { "UP", "DOWN", "PICK", "AI", "PLC", "HMI", "CSV", "FTP", "TCP", "ID", "OCR", "LED", "OK", "NG",
+                                                   "PASS", "FAIL", "X", "Y", "ROI", "IO", "RGB", "UV", "QR" }, StringComparer.Ordinal);
+            var words = Regex.Replace(caps ?? "", @"\s+", " ").Trim().Split(' ');
+            for (int i = 0; i < words.Length; i++)
+            {
+                var core = words[i].Trim(',', ':', ';', '.', '(', ')', '/', '"', '\'');
+                if (core.Length == 0 || keep.Contains(core) || Regex.IsMatch(core, @"\d|_") || core != core.ToUpperInvariant() || core == core.ToLowerInvariant()) continue;
+                words[i] = words[i].ToLowerInvariant();
+            }
+            var s = string.Join(" ", words);
+            return s.Length > 0 ? char.ToUpperInvariant(s[0]) + s.Substring(1) : s;
         }
 
         // Display semantics only: absent or non-binary results are not failed inspections.

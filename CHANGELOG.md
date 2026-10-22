@@ -196,20 +196,24 @@
   how the help reads; and EdgeAIClassify's result table is ranked (`GetClassLabel(cell,0)` and `GetScore(cell,0)` are
   the predicted class and its score), one classifier cell per region, and a trained classifier copied in Vision Suite
   keeps its samples. The function catalog, the Edge AI card and the design-files guide point to them.
-- **Results as large pictures, then one statistics card.** The report's Results pages were mostly a table of every
-  image's result cells (pick X, Y, angle, height, time), with the pictures small or on later pages. Now every image
-  the job ran on gets a large picture of the run screenshot with the job's own graphics, two per page (four for a set
-  of more than 30 images; `application.images_per_page` sets 1, 2 or 4), set by set: its number, OK/NG, file name,
-  label, time and a line on what the job found. That line is the description given with `document_job
+- **Results as large pictures, then one overall results page.** The report's Results pages were mostly a table of every
+  image's result cells (pick X, Y, angle, height, time), with the pictures small or on later pages. Now the results are
+  pictures: the figures (`application.figures`, the job's own measured marks drawn on full-resolution test images,
+  `section: "Test results"`, a caption each), then every held-back test image as Vision Suite showed it, large, two per
+  page (four for more than 30; `application.images_per_page` sets 1, 2 or 4): its number, OK/NG, file name, label, time
+  and a line on what the job found. That line is the description given with `document_job
   descriptions={'Image_0016': 'PICK UP, left plane, 5 on the top layer'}`, else the job's own details line when it is a
-  recorded `Result_*Details` cell, else its key results with labels and units ("Rings found 24, Gaps 0"). After the last
-  image one Statistics page holds a card per set: OK and NG, reviewed verdicts, min / mean / max of the key results (a
-  text result such as UP/DOWN as how often each came; `application.key_results` picks them), inspection time
-  min / avg / max, and the flagged images (a result changed on review, an OK or NG against the image's label, NG where
-  no label says what to expect, #ERR in a result, no OK/NG, over the job's time limit), with where the time goes
-  beside them. The per-image table, the "All test images" thumbnails and the dark "Inspection evidence" pages are gone:
-  every image is already shown large. "How the job measures" now comes before the results. On a printed page the
-  pictures take the height the title and captions leave, and the captions of a row line up.
+  recorded `Result_*Details` cell, else its key results with labels and units ("Rings found 24, Gaps 0"). The training
+  images follow only when they are worth a look (a result changed on review, an OK or NG against the image's label, NG
+  where no label says what to expect, #ERR in a result, no OK/NG, over the job's time limit); without a test set every
+  image is shown. Then ONE Overall test results page: a tile per image set (OK of total after review, NG, not reported)
+  and the average and slowest time, then the cards - up to three from `application.results` (`[{eyebrow, title, text}]`,
+  Claude's reading of the results: what the test set was, how the job did against the labels, re-runs and limits), a
+  statistics card per set (OK and NG, reviewed verdicts, min / mean / max of the key results - a text result such as
+  UP/DOWN as how often each came; `application.key_results` picks them - inspection time min / avg / max, and the
+  flagged images) and where the time goes; cards that do not fit flow onto "Overall test results (continued)". The
+  per-image table, the "All test images" thumbnails and the dark "Inspection evidence" pages are gone. On a printed
+  page the pictures take the height the title and captions leave, and the captions of a row line up.
 - **A reviewed verdict counts.** A robot pick job returned a part on every test image, so the report said "21 OK / 0 NG"
   although one pick was the wrong part, and there was no way to record that. `document_job reviewed={'Image_0016': 'NG:
   wrong pick - the taller part was not found'}` records a person's verdict after looking at the result (OK or NG first,
@@ -220,11 +224,16 @@
   test image whose verdict differs from the job's result as decided wrong in the latest test run (test after review
   20/21), and a rate under the accept rate goes to the user as any test result does. An image with no recorded run, or a
   verdict that starts with neither OK nor NG, is refused before anything is written.
-- **"How the job works" never runs under the footer.** A job with 12 steps and 10 tables listed more sections than fit
-  on the page, and the text ran on under the yellow footer band. The page script now measures the printed page and
-  moves the last sections onto "How the job works (continued)" pages, numbered on, until the footer covers nothing; a
-  table's column list names its first 8 columns and how many more. The presentation checks render a synthetic job with
-  12 steps and 10 tables and fail when anything on a printed page reaches the footer.
+- **"How the job works" is one card per step, and nothing runs under the footer.** A job with 12 steps and 10 tables
+  listed more sections than fit on the page, and the text ran on under the yellow footer band; a 20-section robot pick
+  job put 22 entries on one page. Each step is now a card: STEP number, its name in sentence case, the Cognex tool on a
+  black chip, and two or three lines (the tool rows that do the work first, a long note cut at a clause), six to a
+  page; the working tables follow as small cards, twelve to a page, as "How the job works (continued)". The page script
+  still measures every printed page and moves the last cards (or statistics cards) onto a "(continued)" page until the
+  footer covers nothing. Then maintenance and next steps, and the appendix (the settings) always last. The spreadsheet
+  picture and the named-outputs and functions appendix pages are left out: the `.jobx` is the sheet. The presentation
+  checks render a synthetic job with 12 steps, 10 tables and 44 images and fail when anything on a printed page reaches
+  the footer.
 - **Claude researches the approach, and you agree it before the build.** Claude kept reaching for PatMax and a
   histogram probe for every sub-problem, where edge tools and calipers, blobs, an image filter or geometry fitted
   better, and the plan went from the measurements straight to a layout. The plan's strategy step is now *Research and

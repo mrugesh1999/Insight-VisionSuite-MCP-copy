@@ -150,17 +150,23 @@ public static class ReportHarness
         Require(!html.Contains("https://"), "Report must not load anything from the network");
         Require(html.Contains("48 ms") && html.Contains("45 ms"), "Timing summary incorrect");
         Require(html.Contains("<thead>") && html.Contains("class=\"slide cover\"") && html.Contains("Assessment"), "Report structure missing");
-        // results: one large picture per image with its description, then one statistics card per set; no per-image table
-        Require(Count(html, "<figure class=\"shot\">") == 4 && Count(html, "data:image/png;base64,") >= 4, "Every image needs its own large picture");
-        Require(html.Contains("Results: training images") && html.Contains("Results: test images (held back)"), "Results pages per set missing");
+        // results: the held-back test images large with their description (the training images here are all as their labels
+        // say, so none is shown), then ONE overall test results page with a statistics card per set; no per-image table
+        Require(Count(html, "<figure class=\"shot\">") == 2 && Count(html, "data:image/png;base64,") >= 2, "Every test image needs its own large picture");
+        Require(html.Contains("Test images in Vision Suite") && !html.Contains("Training images to look at"), "Test image pages missing");
         Require(!html.Contains("Results per image") && !html.Contains("All test images") && !html.Contains("Inspection evidence"), "The per-image table and the old picture pages are gone");
         Require(html.Contains("Rings found 24, Gaps 0") && html.Contains("Two rings with a gap, one ring missing"), "Descriptions from the results and from Claude");
-        Require(html.Contains(">Statistics<") && Count(html, "<div class=\"stat\">") == 3, "One statistics card per set plus the timing card");
+        Require(html.Contains(">Overall test results<") && Count(html, "<div class=\"stat\">") == 3, "One statistics card per set plus the timing card, on the overall page");
+        Require(html.IndexOf("Test images in Vision Suite") < html.IndexOf(">Overall test results<") && html.IndexOf(">Overall test results<") < html.IndexOf(">How the job works<"), "Results, then the overall page, then the steps");
         Require(html.Contains("Green circle: a complete ring"), "Legend missing");
         // a reviewed verdict replaces the job's own OK in every count and says so
         Require(html.Contains("Result after review") && html.Contains("1 OK / 3 NG") && html.Contains("The job&#39;s own result") && html.Contains("2 OK / 2 NG"), "Cover counts after review");
         Require(html.Contains("Reviewed NG:") && html.Contains("(the job returned OK)") && html.Contains("NG on review (the job returned OK)"), "Reviewed verdict on the image and the card");
         Require(html.Contains("data-flow=\"How the job works (continued)\""), "Walkthrough must flow onto continued pages");
+        // the job's steps as cards, the appendix (settings) the last pages; no spreadsheet picture, named outputs or functions
+        Require(html.Contains("<div class=\"step\">") && html.Contains("Locate and inspect") && html.IndexOf(">How the job works<") < html.IndexOf(">Maintenance and next steps<") &&
+                html.IndexOf(">Maintenance and next steps<") < html.IndexOf(">Appendix: settings<"), "Steps as cards, the appendix the last pages");
+        Require(!html.Contains("Appendix: Cognex functions") && !html.Contains("Appendix: named outputs") && !html.Contains("class=\"sheetpic\""), "Spreadsheet detail pages must be left out");
 
         var incomplete = new List<JobDocument.ImageRun> { Run("<img src=x onerror=alert(1)>", null, null, "", ""), Run("known", "1", "42", "24", "0") };
         var edge = Path.Combine(dest, "edge-report.html");
@@ -169,7 +175,7 @@ public static class ReportHarness
         Require(html.Contains("Not reported"), "Unknown result displayed as a failure");
         Require(html.Contains("No screenshot recorded"), "A run without a screenshot still gets its place");
         Require(!html.Contains("<script>bad</script>") && !html.Contains("<img src=x"), "Unescaped user content");
-        Require(html.Contains("&lt;unsafe&gt;") && html.Contains("A &amp; B"), "Escaping regression");
+        Require(html.Contains("&lt;script&gt;bad&lt;/script&gt;") && html.Contains("A &amp; B"), "Escaping regression");
         var empty = Path.Combine(dest, "empty-report.html");
         JobDocument.Write(fixture, "demo", empty, "Untested job", "", "", null, null, null, null, null);
         Require(File.ReadAllText(empty).Contains("No test runs recorded"), "Missing empty state");
@@ -202,12 +208,12 @@ public static class ReportHarness
                           "", pick, f => "Standard In-Sight spreadsheet function.", null, null, "Green: the part to pick. Blue: the parts on the top layer.",
                           (JsonObject)Json.Parse("{\"title\":\"Tray pick demo\",\"assessment\":\"feasible_with_conditions\",\"prepared_for\":\"Synthetic demo (no customer data)\"}"), null);
         html = File.ReadAllText(big);
-        Require(html.Contains("<ol class=\"walk\" data-flow=") && Count(html, "<li><b>STEP ") == 12 && Count(html, "<li><b>TABLE ") == 10, "12 steps and 10 tables in the walkthrough");
-        Require(html.Contains("and 4 more"), "A long column list is shortened");
-        Require(Count(html, "<section class=\"slide shots-page\">") == 8 + 6 && Count(html, "<div class=\"shots n4\">") == 8, "32 training images four per page, 12 test images two per page");
+        Require(Count(html, "<div class=\"step\">") == 12 && Count(html, "<div class=\"step mini\">") == 10, "12 step cards and 10 table cards");
+        // 12 test images two per page; of the 32 training images the 10 worth a look (#ERR in a result, over the time limit)
+        Require(Count(html, "<section class=\"slide shots-page\">") == 6 + 5 && html.Contains("Training images to look at"), "12 test images and 10 training images to look at, two per page");
         Require(html.Contains("PICK UP, left plane, 5 on the top layer") && html.Contains("Pick side UP, Pick X ") && html.Contains("UP 8") && html.Contains("DOWN 4"), "Descriptions and text results in the statistics");
         Require(html.Contains("#ERR in a result:") && html.Contains("Over the 85 ms limit:") && html.Contains("Against the label:"), "Flagged images");
-        Console.WriteLine("Report renderer: embedded branding, results pictures with descriptions, reviewed verdicts, statistics cards, walkthrough flow, unknown/empty states and escaping passed.");
+        Console.WriteLine("Report renderer: embedded branding, test pictures with descriptions, reviewed verdicts, the overall results page, step cards, the appendix last, unknown/empty states and escaping passed.");
         return 0;
     }
 }

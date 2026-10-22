@@ -79,12 +79,15 @@ pane and the picture stays in view while the stream scrolls.
 16:9 pages (13.333 x 7.5 in), printed to PDF next to the job: cover (black, yellow eyebrow and subtitle, facts row,
 wordmark, yellow strip), Assessment (verdict chip, summary, three findings), System overview and requirements (two
 tables, black "Proposed system" callout), Camera, optics and lighting (sensor, lens, working distance, field of view,
-mm per pixel), Results per image set (every image large with the job's own graphics, two per page, four for a set of
-more than 30: its number, OK/NG chip, a Reviewed chip and the reviewed verdict, file name, time and a line on what the
-job found), Statistics (one square card per set after the last image: OK/NG counts, min / mean / max of the key results
-and the inspection time in a black-header table, the flagged images; and where the time goes), How the job works
-(continued on as many pages as its sections need), Appendix (settings, named outputs, functions), Maintenance and next
-steps. No page runs under its footer: pictures take the height the captions leave, captions are clamped, and lists
+mm per pixel), the figures (the job's measured marks drawn on full-resolution images, a caption each), the test images
+in Vision Suite (every held-back test image large with the job's own graphics, two per page, four for more than 30: its
+number, OK/NG chip, a Reviewed chip and the reviewed verdict, file name, time and a line on what the job found; then the
+training images worth a look; every image when there is no test set), ONE Overall test results page (a tile per image
+set with OK/NG after review, the time; then the cards: Claude's reading of the results, one statistics card per set with
+min / mean / max of the key results and the inspection time and the flagged images, and where the time goes; never a
+table per image), How the job works (one card per step: number, name, the Cognex tool on a black chip, two or three
+short lines; the working tables as small cards on "How the job works (continued)"), Maintenance and next steps, and
+the Appendix (settings) always last. No spreadsheet pictures, named-output or function lists: the .jobx is the sheet. No page runs under its footer: pictures take the height the captions leave, captions are clamped, and lists
 flow onto "(continued)" pages. Every page carries the yellow footer band with its section name and the wordmark. Paper
 colours are fixed so the report looks the same in a dark chat and on paper.
 

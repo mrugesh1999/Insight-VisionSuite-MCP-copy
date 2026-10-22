@@ -271,8 +271,8 @@ const server = http.createServer((req, res) => {
     // the report prints as 16:9 pages
     await page.goto(origin + '/artifacts/presentation/demo-report.html');
     await page.pdf({ path: path.join(artifacts, 'report-print.pdf'), preferCSSPageSize: true, printBackground: true });
-    // nothing runs under the yellow footer of a printed page: the results pictures, the statistics cards, and a
-    // walkthrough of 12 steps and 10 tables that continues on more pages
+    // nothing runs under the yellow footer of a printed page: the results pictures, the overall results page and its
+    // statistics cards, and the job's 12 steps and 10 tables as cards on "How the job works (continued)" pages
     for (const file of ['demo-report.html', 'big-report.html']) {
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(origin + '/artifacts/presentation/' + file);
@@ -287,8 +287,14 @@ const server = http.createServer((req, res) => {
       assert.deepEqual(under, [], 'Content under the footer in ' + file);
       if (file === 'big-report.html') {
         const walk = await page.evaluate(() => ({ pages: Array.from(document.querySelectorAll('h2')).filter(h => h.textContent === 'How the job works (continued)').length,
-          items: document.querySelectorAll('ol.walk > li').length, numbers: Array.from(document.querySelectorAll('ol.walk')).map(o => o.start) }));
-        assert.ok(walk.pages >= 1 && walk.items === 22, 'The walkthrough continues on more pages with all 22 sections: ' + JSON.stringify(walk));
+          steps: document.querySelectorAll('.steps > .step:not(.mini)').length, tables: document.querySelectorAll('.steps > .step.mini').length,
+          last: Array.from(document.querySelectorAll('h2')).map(h => h.textContent).pop() }));
+        // this job has no settings, so no appendix: maintenance is its last page (the demo's appendix comes last, below)
+        assert.ok(walk.pages >= 1 && walk.steps === 12 && walk.tables === 10 && walk.last === 'Maintenance and next steps',
+          'The 12 steps and 10 tables as cards, continued on more pages: ' + JSON.stringify(walk));
+      } else {
+        const last = await page.evaluate(() => Array.from(document.querySelectorAll('h2')).map(h => h.textContent).pop());
+        assert.match(last, /^Appendix: settings/, 'The appendix is the last page');
       }
       await page.emulateMedia({ media: null });
     }

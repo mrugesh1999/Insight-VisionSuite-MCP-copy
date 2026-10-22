@@ -120,8 +120,10 @@
 .shot .review b { color: var(--ink); }
 .chip.rev { background: var(--k); color: #fff; }
 
-/* statistics: one card per image set after the last image */
-.stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+/* the overall test results: Claude's reading of the results, a statistics card per image set, where the time goes -
+   three to a row; the page script flows what does not fit onto a continued page */
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.stat.note p { font-size: 13.5px; }
 .stat { border: 1px solid var(--line2); background: var(--paper); padding: 16px 18px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .stat h3 { font-size: 20px; line-height: 1.1; }
 .stat .rule { width: 36px; height: 4px; background: var(--y); }
@@ -140,6 +142,23 @@
 .stat .flags li { overflow-wrap: anywhere; }
 .stat .flags li + li { margin-top: 3px; }
 .stat .flags li.more { color: var(--mute); }
+
+/* how the job works: one card per step (number, name, the Cognex tool, what it does) */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.step { background: var(--paper); border: 1px solid var(--line2); border-top: 5px solid var(--y); padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.step .n { font: 700 11px/1 Arial, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+.step h3 { font-size: 18px; line-height: 1.15; }
+.step .tool { align-self: flex-start; background: var(--k); color: var(--y); font: 700 10.5px/1.3 Arial, sans-serif; letter-spacing: .06em; text-transform: uppercase; padding: 4px 8px; }
+.step ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.step li { font-size: 13px; line-height: 1.4; color: var(--body); padding-left: 10px; border-left: 3px solid var(--line); }
+.step li + li { margin-top: 0; }
+.step li b { color: var(--ink); }
+.step ul.plain li { border-left: 0; padding-left: 0; }
+.step p { font-size: 13px; }
+.steps.tables { gap: 12px; }
+.step.mini { padding: 12px 14px; gap: 6px; border-top-width: 4px; }
+.step.mini h3 { font-size: 15px; }
+.step.mini .tool { background: none; color: var(--mute); padding: 0; text-transform: none; letter-spacing: 0; font: 400 12px/1.35 Arial, sans-serif; }
 
 /* how the job measures: images with the job's regions drawn on them */
 .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
@@ -164,7 +183,7 @@ ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
   .cover .brand { right: 22px; } .cover .conf { left: 22px; display: none; }
   .twocol { grid-template-columns: minmax(0, 1fr); }
   .shots { grid-template-columns: minmax(0, 1fr); }
-  .stats { grid-auto-flow: row; }
+  .stats, .steps { grid-template-columns: minmax(0, 1fr); }
   .figures { grid-template-columns: minmax(0, 1fr); }
   .slide .title { flex-direction: column; }
   .slide .title h2 { font-size: 26px; }
@@ -185,7 +204,7 @@ ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
   .data { min-width: 0; }
   .data td { padding: 6px 12px; }
   .stat .data td { padding: 4px 10px; }
-  .data tr, figure, .finding, .metric, .stat { break-inside: avoid; }
+  .data tr, figure, .finding, .metric, .stat, .step { break-inside: avoid; }
   thead { display: table-header-group; }
   h2, h3 { break-after: avoid; }
   /* a results page: the pictures take all the height the title and captions leave, so nothing reaches the footer;

@@ -358,7 +358,17 @@ for customer facts instead of guessing them. `key_results` (`["Result_PickZ", "R
 statistics card summarises (default: the job's `Result_*` cells in sheet order, six at most) and `images_per_page`
 (1, 2 or 4) sets how many pictures a results page shows (default 2; 4 for a set of more than 30 images).
 
-The results pages show every recorded image with a line on what the job found: the job's own details line when it is a
+The report reads like a deck: the figures (`[{image, title, caption, section, crop, overlays}]`: the job's own measured
+marks drawn on full-resolution test images, `section: "Test results"`, a caption saying what the job found and picked),
+the held-back test images as Vision Suite showed them (then the training images worth a look: changed on review,
+against their label, #ERR, over the time limit; every image when there is no test set), then ONE *Overall test results*
+page: a tile per image set, the time, and the cards - up to three `results` cards (`[{eyebrow, title, text}]`: what the
+test set was, how the job did against the labels, re-runs and limits), a statistics card per set and where the time
+goes. After the results: *How the job works* as one card per step, the working tables as *How the job works
+(continued)*, maintenance and next steps, and the appendix (the settings) always last. The report has no spreadsheet
+pictures, named-output or function lists: the `.jobx` is the sheet.
+
+The picture pages show each image with a line on what the job found: the job's own details line when it is a
 recorded `Result_*Details` (or `...Text`, `...Message`) cell, else its key results with their labels and units.
 `document_job descriptions={"Image_0016": "PICK UP, left plane, 5 on the top layer"}` words it per image instead.
 `document_job reviewed={"Image_0016": "NG: wrong pick - the taller part was not found"}` records a person's verdict after

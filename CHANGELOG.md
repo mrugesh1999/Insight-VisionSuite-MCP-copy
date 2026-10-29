@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+- **Runs load the images' own folder into the filmstrip.** `vision_suite_run_images` loaded a copy of the images
+  (hard links in `%LOCALAPPDATA%\ISVS-MCP\playback`) and failed five times on 2026-10-22 and 2026-10-29 with "The
+  Record/Playback folder dialog did not take ..." or Vision Suite's "Path does not exist". The cause: with the Microsoft
+  Store build of Claude the connector runs in the app's container, and Windows keeps what it writes under
+  `%LOCALAPPDATA%` in the app's own copy (`Packages\Claude_...\LocalCache`), which a Vision Suite started from the Start
+  menu never sees (one the connector started could, which is why it worked some days). Now a run loads the folder the
+  images lie in, as the user does with the filmstrip's Select directory button, and steps First/Next through the frames
+  of the images it runs (the training set of a project folder: its frames are matched to all of the folder's files, so
+  two files numbered 0008 are still told apart). A filmstrip that already holds that folder is used as it is. Only images
+  from several folders, or more than Vision Suite takes into the filmstrip, get a folder of their own, now in
+  `%TEMP%\ISVS-MCP\playback`, which Vision Suite sees either way (so do `edge_ai_train`'s class folders);
+  `image_sets action='filmstrip'` loads the real folder for 'all' or a whole folder. The old folders are removed when
+  the connector starts.
+- **A message from the folder dialog is answered, not left open.** Windows shows "Path does not exist" as a window
+  under the folder dialog, where the connector never looked: the user had to press OK. The run now reads it, answers
+  it, cancels the dialog and says what it said.
+- **Edits paste blocks, not cell by cell.** `start_from='open'` without `range` pasted every listed cell on its own
+  (about 3 s each; a 466-cell retune took some 25 minutes and the user stopped it). The listed cells are now grouped:
+  cells up to three columns and two rows apart share a rectangle, the job's own cells between them are pasted as they
+  are, and each rectangle is one paste (in row bands when large). Cells holding trained data, controls the user sets
+  (a threshold, a ticked box, a dragged region: the open job may hold a newer value than the file), A0 and cells only a
+  `then` step sets are never inside a rectangle unless listed. The dry run lists the blocks.
+- **`then.press` works in an edit.** In a design without a layout the press was dropped without a word ("press Train
+  part ... (0 cell(s))"): the image was shown with the build switch at 0 and a retrained PatMax pattern stayed untrained
+  (#ERR, the trained cell 0). The button's switch (`Setting_<Name>OnBuild`) is now found by name in `base_job` and
+  pressed as in a layout build; a job without one is refused with what to do (press the button in Vision Suite, then
+  save the open job).
+- **Runs that read the grid keep one view.** A run without the job's CSV log hides the grid for each screenshot; from the
+  side-by-side view that also cost three Change Split presses per image. The grid now goes over the image once for the
+  whole run, each screenshot only turns Show Grid off and on, and the user's split comes back once at the end. A job
+  that logs its results (layout `outputs.data`, storage 'local') still runs with no view change at all.
+
 ## 1.2.9 – 2026-10-29
 
 - **Every report page fills its page.** The report's page script now lays out each printed page instead of only

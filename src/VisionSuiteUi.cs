@@ -1022,6 +1022,25 @@ namespace IsvsMcp
             return new Restore(main, grid, splits);
         }
 
+        /// <summary>
+        /// The grid over the image (the one view where Show Grid works) for a whole run, and the user's split put back once
+        /// at the end. A run that reads each image's results from the grid hides it for each screenshot: from side by side
+        /// that cost three Change Split presses per image (two there, one back), now none - only Show Grid off and on.
+        /// </summary>
+        public static IDisposable OverlaySplit()
+        {
+            int splits = 0;
+            var main = MainWindow();
+            try
+            {
+                var gb = Locate(main, "SpreadsheetEditor_ShowGridToolBarToggleButton", required: false);
+                while (gb != null && !gb.Current.IsEnabled && splits < 2 && SplitterShown(main)) { NextSplit(main); splits++; }
+            }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            return new Restore(main, null, splits);
+        }
+
         /// <summary>The image/sheet splitter is on the screen: side by side or one above the other (0 wide over the image).</summary>
         private static bool SplitterShown(AutomationElement main)
         {

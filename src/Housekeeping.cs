@@ -17,7 +17,19 @@ namespace IsvsMcp
         /// <summary>Days a playback folder is kept after it was last made or used.</summary>
         public const int PlaybackDays = 14;
 
+        /// <summary>
+        /// %TEMP%\ISVS-MCP\playback: a folder Vision Suite sees as the connector does. Started by the Microsoft Store build
+        /// of Claude, the connector runs in the app's container, where what it writes under %LOCALAPPDATA% goes to the
+        /// app's private copy (Packages\Claude_...\LocalCache): a Vision Suite the user started from the Start menu found
+        /// no such folder ("Path does not exist", or the folder dialog never took it). %TEMP% is shared.
+        /// </summary>
         public static string PlaybackRoot
+        {
+            get { return Path.Combine(Path.GetTempPath(), "ISVS-MCP", "playback"); }
+        }
+
+        /// <summary>Where playback folders were made before 1.2.10 (private to the app's container under the Store build).</summary>
+        public static string OldPlaybackRoot
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ISVS-MCP", "playback"); }
         }
@@ -33,7 +45,8 @@ namespace IsvsMcp
                     var here = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
                     foreach (var dir in new[] { here, Installer.TargetDir }.Distinct(StringComparer.OrdinalIgnoreCase)) copies += PruneOldCopies(dir);
                     int temp = PruneTemp();
-                    int playback = PrunePlayback(PlaybackDays);
+                    // the old root's folders are never used again: they all go (hard links, the images stay)
+                    int playback = PrunePlayback(PlaybackDays) + PrunePlayback(0, null, OldPlaybackRoot);
                     if (copies + temp + playback > 0)
                         Log.Write("Housekeeping: removed " + copies + " old program copy(ies), " + temp + " test temp folder(s), " + playback + " playback folder(s) unused for " + PlaybackDays + " days");
                 }
@@ -108,7 +121,7 @@ namespace IsvsMcp
         }
 
         /// <summary>
-        /// Playback folders (%LOCALAPPDATA%\ISVS-MCP\playback\&lt;job&gt;-&lt;set&gt;) not made or used for
+        /// Playback folders (%TEMP%\ISVS-MCP\playback\&lt;job&gt;-&lt;set&gt;) not made or used for
         /// <paramref name="days"/> days. They hold hard links (second names of the images), so the images themselves stay.
         /// <paramref name="except"/>: a folder in use now; <paramref name="root"/>: another playback root (tests). Returns the
         /// number removed.

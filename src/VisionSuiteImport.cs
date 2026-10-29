@@ -309,6 +309,60 @@ namespace IsvsMcp
         /// <summary>Splits a block (all cells inside c0..c1 × r0..r1) into row bands of at most <see cref="ChunkBytesFor"/>
         /// each (a row is never split). Edge AI tool cells are left out (their addresses are cleared with the band): they
         /// are pasted on their own afterwards (<see cref="HoldOut"/>, <see cref="SinglesOf"/>).</summary>
+        /// <summary>
+        /// The rectangles an edit of the open job pastes its listed cells in (start_from 'open' without 'range'), as
+        /// {c0, r0, c1, r1}, largest first. Listed cells up to <paramref name="gapCols"/> columns and
+        /// <paramref name="gapRows"/> rows apart share a rectangle; the job's own cells between them go into the paste as
+        /// they are (a paste clears what it does not hold), so each rectangle is one paste. Pasted cell by cell, an edit took
+        /// about 3 s a cell (466 cells, some 25 minutes, and the user stopped it). A rectangle never takes in a cell of
+        /// <paramref name="keepOut"/> (A0, cells holding trained data a paste cannot carry): a cluster that would is cut into
+        /// bands of rows around it, and a row with one into runs of listed cells beside it. A lone cell is a 1x1 rectangle.
+        /// </summary>
+        public static List<int[]> EditBlocks(IEnumerable<string> listed, IEnumerable<string> keepOut, int gapCols = 3, int gapRows = 2)
+        {
+            Func<string, int[]> parse = a => { int c, r; return CellAddr.TryParse((a ?? "").Replace("$", ""), out c, out r) ? new[] { c, r } : null; };
+            var pts = listed.Select(parse).Where(p => p != null).GroupBy(p => p[0] + "," + p[1]).Select(g => g.First()).ToList();
+            var keep = keepOut.Select(parse).Where(p => p != null).ToList();
+            Func<int[], bool> clear = b => !keep.Any(k => k[0] >= b[0] && k[0] <= b[2] && k[1] >= b[1] && k[1] <= b[3]);
+            Func<IEnumerable<int[]>, int[]> box = ps => new[] { ps.Min(p => p[0]), ps.Min(p => p[1]), ps.Max(p => p[0]), ps.Max(p => p[1]) };
+            // clusters: cells near each other (union-find over the cells in row order)
+            int n = pts.Count;
+            var parent = Enumerable.Range(0, n).ToArray();
+            Func<int, int> find = null;
+            find = i => parent[i] == i ? i : (parent[i] = find(parent[i]));
+            var order = Enumerable.Range(0, n).OrderBy(i => pts[i][1]).ThenBy(i => pts[i][0]).ToList();
+            for (int a = 0; a < n; a++)
+                for (int b = a + 1; b < n && pts[order[b]][1] - pts[order[a]][1] <= gapRows; b++)
+                    if (Math.Abs(pts[order[b]][0] - pts[order[a]][0]) <= gapCols) parent[find(order[a])] = find(order[b]);
+            var rects = new List<int[]>();
+            foreach (var g in Enumerable.Range(0, n).GroupBy(i => find(i)))
+            {
+                var cluster = g.Select(i => pts[i]).ToList();
+                var whole = box(cluster);
+                if (clear(whole)) { rects.Add(whole); continue; }
+                var band = new List<int[]>();
+                int lastRow = int.MinValue;
+                foreach (var row in cluster.GroupBy(p => p[1]).OrderBy(r => r.Key))
+                {
+                    if (band.Count > 0 && row.Key - lastRow <= gapRows && clear(box(band.Concat(row)))) { band.AddRange(row); lastRow = row.Key; continue; }
+                    if (band.Count > 0) { rects.Add(box(band)); band.Clear(); }
+                    if (clear(box(row))) { band.AddRange(row); lastRow = row.Key; continue; }
+                    // runs of listed cells in the row that do not reach over a kept cell
+                    var cols = row.Select(p => p[0]).OrderBy(c => c).ToList();
+                    int s = cols[0], e = cols[0];
+                    foreach (var c in cols.Skip(1))
+                    {
+                        if (c - e <= gapCols && clear(new[] { s, row.Key, c, row.Key })) { e = c; continue; }
+                        rects.Add(new[] { s, row.Key, e, row.Key });
+                        s = e = c;
+                    }
+                    rects.Add(new[] { s, row.Key, e, row.Key });
+                }
+                if (band.Count > 0) rects.Add(box(band));
+            }
+            return rects.OrderByDescending(r => (r[2] - r[0] + 1) * (r[3] - r[1] + 1)).ThenBy(r => r[1]).ThenBy(r => r[0]).ToList();
+        }
+
         public static List<KeyValuePair<string, JsonObject>> SplitIntoChunks(IList<Cell> block, int c0, int r0, int c1, int r1)
         {
             int maxBytes = ChunkBytesFor(block);
@@ -1343,6 +1397,13 @@ namespace IsvsMcp
         private static readonly System.Text.RegularExpressions.Regex ControlRx =
             new System.Text.RegularExpressions.Regex(@"^\s*(Edit\w*|CheckBox|ListBox|Button)\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+        /// <summary>A control the user sets in Vision Suite (a box, a list, a dragged region): its value may be newer in the
+        /// open job than in the saved file.</summary>
+        public static bool IsControl(Cell c)
+        {
+            return c != null && ControlRx.IsMatch(c.Expression ?? "");
+        }
+
         // functions whose structured state only holds running statistics of the images seen so far
         private static readonly System.Text.RegularExpressions.Regex OutputStateRx =
             new System.Text.RegularExpressions.Regex(@"^\s*ComputeStats\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -1617,6 +1678,9 @@ namespace IsvsMcp
             if (handle != 0 && !Handles().Contains(handle)) return true;
             bool windows = false;
             try { windows = d.Current.ClassName == "#32770"; } catch (Exception) { }
+            // a message the dialog shows over itself ("Path does not exist") blocks its Cancel: answered first
+            var message = ChildMessage(d);
+            if (message != null) { try { PressSafest(message); Thread.Sleep(300); } catch (Exception) { } }
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 try
@@ -1633,6 +1697,24 @@ namespace IsvsMcp
             }
             Log.Write("A file dialog the connector opened did not close (window " + handle + ").");
             return false;
+        }
+
+        /// <summary>
+        /// A message a dialog shows over itself, e.g. the folder dialog's "... Path does not exist. Check the path and try
+        /// again.": UI Automation puts a window under its owner, so it is not among <see cref="VisionSuiteUi.Dialogs"/>
+        /// and was left for the user to answer. Only the dialog's own child windows of the message box class are looked at
+        /// (never a walk of a file dialog's tree). Null when there is none.
+        /// </summary>
+        private static AutomationElement ChildMessage(AutomationElement dialog)
+        {
+            try
+            {
+                foreach (AutomationElement w in dialog.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)))
+                    if (w.Current.ClassName == "#32770" && !IsProgress(w)) return w;
+            }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            return null;
         }
 
         /// <summary>Dismisses an unexpected dialog with the least destructive button available.</summary>
@@ -1803,6 +1885,17 @@ namespace IsvsMcp
                 VisionSuiteUi.ForgetElements();
                 // the picker itself is not a message: it is still closing (or never took the folder - see below)
                 pickerOpen = dlgHandle != 0 && Handles().Contains(dlgHandle);
+                // the picker's own answer, e.g. "Path does not exist": said as it is, and nothing is left open
+                var said = pickerOpen ? ChildMessage(dlg) : null;
+                if (said != null)
+                {
+                    string text;
+                    try { text = (said.Current.Name ?? "") + ": " + VisionSuiteUi.DialogText(said); } catch (ElementNotAvailableException) { continue; }
+                    bool closed = CloseDialog(dlg);
+                    throw new ToolException("The Record/Playback folder dialog said: " + text.Trim() + " (" + folder + "). " +
+                                            (closed ? "It was answered and cancelled; nothing changed." : "It is still open in Vision Suite (press OK, then Cancel in it).") +
+                                            " Load the folder by hand (Record/Playback > open folder).");
+                }
                 var d = VisionSuiteUi.Dialogs().FirstOrDefault(x => { try { int h = x.Current.NativeWindowHandle; return !before.Contains(h) && h != dlgHandle && !IsProgress(x); } catch (ElementNotAvailableException) { return false; } });
                 if (d != null)
                 {
@@ -1987,6 +2080,38 @@ namespace IsvsMcp
                 for (int j = 0; j < sameLabel.Count; j++) positions[sameLabel[j]] = "#" + (frames[j] + 1);
             }
             return positions.ToList();
+        }
+
+        /// <summary>
+        /// Each of <paramref name="files"/>' frame as a position ("#3"), when the filmstrip shows their whole folder
+        /// (<paramref name="folderFiles"/>, its images in name order) - the real folder the user loads, of which a run may
+        /// play only some images (the training set). The frames are matched to the folder's files, so two files of the
+        /// folder that share a counter ("0008") are told apart even when only one of them is to run. Null when the
+        /// filmstrip is not that folder or one of the files has no frame (Vision Suite took only part of the folder).
+        /// </summary>
+        public static List<string> PositionsInFolder(List<string> labels, List<string> folderFiles, List<string> files)
+        {
+            if (labels == null || folderFiles == null || files == null || files.Count == 0) return null;
+            // a filmstrip of exactly the folder's frames (all of them, or the first ones Vision Suite took)
+            if (FramesShowingFiles(labels, folderFiles) < labels.Count) return null;
+            var all = PositionsOfFiles(labels, folderFiles);
+            if (all == null)
+            {
+                // Vision Suite took only the first frames of the folder: match those to the first files
+                if (labels.Count >= folderFiles.Count) return null;
+                all = PositionsOfFiles(labels, folderFiles.Take(labels.Count).ToList());
+                if (all == null) return null;
+            }
+            var at = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < all.Count; i++) at[Path.GetFullPath(folderFiles[i])] = all[i];
+            var positions = new List<string>();
+            foreach (var f in files)
+            {
+                string p;
+                if (!at.TryGetValue(Path.GetFullPath(f), out p)) return null;
+                positions.Add(p);
+            }
+            return positions;
         }
 
         /// <summary>Whether a Record/Playback button can be pressed (First and Previous are disabled on the first frame,

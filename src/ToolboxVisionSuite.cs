@@ -62,12 +62,14 @@ namespace IsvsMcp
                                            "and cells fed by them are reported separately and not counted; files on local storage (Storage 0) and 'input argument' errors count), " +
                                            "trained_cell:'D22' (must be 1), expect:{'Result_PartsFound':[10,200], 'Model_Trained':1}}. Ring-shaped parts can also be compared with " +
                                            "locally detected rings: {x_cells:'D29:D208', y_cells:'E29:E208', ring_radius:87, region:[l,t,r,b], band:280, max_offset:20, min_precision:0.9, min_recall:0.8}."),
-                    "range", S.Str("Paste block, e.g. 'B0:X385'. Every cell in it is replaced: listed cells are written, the rest cleared. Default: bounding box of 'cells'. Must not include A0."),
+                    "range", S.Str("Paste block, e.g. 'B0:X385'. Every cell in it is replaced: listed cells are written, the rest cleared. Default: bounding box of 'cells'; " +
+                                   "start_from 'open': the listed cells in blocks, one paste each, the job's unchanged cells between them kept as they are. Must not include A0."),
                     "cells", S.Array(cellItem, "Cells to write."),
                     "then", S.Array(S.Object(S.Props(
                         "note", S.Str("What this step does, e.g. 'stop training'."),
                         "cells", S.Array(cellItem, "Cells to paste in this step."),
-                        "press", S.Str("Layout designs: a button setting with build_trigger (e.g. 'TrainHinge') to press with this step's frame or image shown, so each pattern trains on its own image; the first paste leaves it unpressed."),
+                        "press", S.Str("A button setting with build_trigger (e.g. 'TrainHinge') to press with this step's frame or image shown, so each pattern trains on its own image; the first paste leaves it unpressed. " +
+                                       "Works in layout designs and in edits of a job a layout built (start_from='open' / base_job: its switch Setting_<Name>OnBuild is found by name), e.g. to retrain a pattern."),
                         "frame", S.Str("Filmstrip frame to show after this step's cells (the job runs on it): a label, e.g. '0041', or a position, e.g. '#41'."),
                         "image", S.Str("Or an image file to open after this step's cells."),
                         "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
@@ -108,8 +110,9 @@ namespace IsvsMcp
                 Description = "Runs the job that is open in Vision Suite on test images and reports, per image, every named result cell " +
                               "(Claude-built jobs name them Result_* and Speed_*; Speed_TotalMs is the total inspection time in ms), the #ERR count and screenshots. " +
                               "images='train' while developing (fast), images='test' once at the end to measure the job on images it was never tuned on " +
-                              "(the image sets come from image_sets). playback=true loads the images into Vision Suite's Record/Playback filmstrip (its open-folder " +
-                              "button, the engineer's own way to play images back) and steps through the frames; the filmstrip stays loaded for the user to press Play. " +
+                              "(the image sets come from image_sets). playback=true loads the images' own folder into Vision Suite's Record/Playback filmstrip (its " +
+                              "Select directory button, the engineer's own way to play images back) and steps First/Next through the frames of these images; the " +
+                              "filmstrip stays loaded for the user to press Play. " +
                               "Fastest with a job that logs a CSV line per image on the camera's storage (layout outputs.data with storage 'local'): on the emulator " +
                               "each image's line is read as it runs, nothing is saved and the job stays open as it is. Otherwise each image's results are read from " +
                               "the job's named result cells in the spreadsheet as it runs (read='grid', the default): again nothing is saved and no dialog opens. " +
@@ -328,6 +331,57 @@ namespace IsvsMcp
             return copy;
         }
 
+        /// <summary>
+        /// then.press in a design without a layout, e.g. an edit of a job a layout built that retrains its pattern: the
+        /// button's build switch (Setting_&lt;Name&gt;OnBuild) is found by name in base_job and pressed the layout's way -
+        /// 0 in the first paste, 1 with the step's image shown, then back to 0. Such a press used to be dropped without a
+        /// word ("press Train part ... (0 cell(s))"): the image was shown with the switch at 0 and the retrained pattern
+        /// stayed untrained (#ERR, the trained cell 0). A job whose button has no build switch is refused with what to do.
+        /// </summary>
+        private JsonObject PressByName(JsonObject args)
+        {
+            var steps = (args.Arr("then") ?? new List<object>()).OfType<JsonObject>().ToList();
+            if (args.Has("layout") || !steps.Any(st => st.Has("press"))) return args;
+            if (!args.Has("base_job"))
+                throw new ToolException("then.press needs the layout that made the button, or base_job: the job whose button setting has a build switch (Setting_<Name>OnBuild).");
+            var baseJob = Cfg.Resolve(args.Str("base_job"));
+            var archive = JobArchive.Load(baseJob);
+            Sheet sh;
+            if (!archive.Sheets.TryGetValue(args.Str("sheet") ?? "Inspection", out sh)) sh = archive.Sheets.Values.First();
+            var cells = (args.Arr("cells") ?? new List<object>()).OfType<JsonObject>().ToList();
+            var then = new List<object>();
+            foreach (var st in steps)
+            {
+                var press = st.Str("press");
+                if (press == null) { then.Add(st); continue; }
+                if (press.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase)) press = press.Substring(8);
+                var sw = sh.Cells.FirstOrDefault(c => string.Equals(c.Name, "Setting_" + press + "OnBuild", StringComparison.OrdinalIgnoreCase));
+                if (sw == null)
+                    throw new ToolException("then.press '" + press + "': " + Path.GetFileName(baseJob) + " has no build switch Setting_" + press + "OnBuild (a layout button setting " +
+                                            "with \"build_trigger\": true makes one), so nothing can press that button in a build. Ask the user to press it in Vision Suite " +
+                                            "with the training image shown, then save the open job (start_from='open' with save_as and no cells).");
+                if (!st.Has("frame") && !st.Has("image"))
+                    throw new ToolException("then.press '" + press + "' needs the image to train on: \"frame\" (a Record/Playback frame) or \"image\" (an image file).");
+                Func<long, JsonObject> at = val => Json.Obj("cell", sw.Address, "formula", sw.Expression, "name", sw.Name, "style", sw.Style,
+                                                            "state", Json.Obj("max", JsonNumber.From(1L), "min", JsonNumber.From(0L), "value", JsonNumber.From(val)));
+                // the first paste leaves the switch at 0 (one listed at 1 would train on whatever image is shown then)
+                var listed = cells.FirstOrDefault(c => string.Equals(CellAddr.Normalize(c.Str("cell")), sw.Address, StringComparison.OrdinalIgnoreCase));
+                if (listed != null) listed["state"] = at(0).Obj("state");
+                var st2 = new JsonObject();
+                foreach (var kv in st) if (kv.Key != "press") st2[kv.Key] = kv.Value;
+                var stc = (st.Arr("cells") ?? new List<object>()).Where(c => !(c is JsonObject) || !string.Equals(CellAddr.Normalize(((JsonObject)c).Str("cell")), sw.Address, StringComparison.OrdinalIgnoreCase)).ToList();
+                stc.Add(at(1));
+                st2["cells"] = stc;
+                if (!st2.Has("note")) st2["note"] = "press " + press + " on " + (st.Str("frame") != null ? "frame " + st.Str("frame") : Path.GetFileName(st.Str("image")));
+                then.Add(st2);
+                then.Add(Json.Obj("note", "release " + press, "cells", new List<object> { at(0) }, "wait_ms", 300));
+            }
+            var copy = new JsonObject();
+            foreach (var kv in args) copy[kv.Key] = kv.Value;
+            copy["then"] = then;
+            return copy;
+        }
+
         /// <summary>A path given by the user: absolute, relative to the project folder chosen in quick_start, or
         /// relative to a workspace folder.</summary>
         public string ResolveInProject(string p, bool mustExist = true)
@@ -428,20 +482,19 @@ namespace IsvsMcp
             // the filmstrip the user loaded may already hold these images (frame "0096" = Image_0096_...bmp): then the run
             // steps through it with the Record/Playback buttons, as a person would, instead of opening every file
             // a filmstrip that already holds the images is used as it is (loading it again opens the folder dialog for nothing);
-            // its frames are taken by position, as labels repeat (two files numbered 0008)
+            // its frames are taken by position, as labels repeat (two files numbered 0008). The images' own folder - the
+            // one the user loads with Select directory - may hold more images than the run plays (the training set of a
+            // project folder): its frames are matched to all of its files
+            List<string> folderFiles;
+            var realFolder = JobFolders.RealFolder(images, out folderFiles);
             List<string> filmFiles = null, filmFrames = null;
             if (images.Count > 0)
             {
                 try
                 {
-                    var positions = VisionSuiteImport.PositionsOfFiles(VisionSuiteImport.FrameNames(main), images);
-                    if (positions != null)
-                    {
-                        // in filmstrip order, so the run moves through it one way
-                        var order = Enumerable.Range(0, images.Count).OrderBy(i => int.Parse(positions[i].Substring(1))).ToList();
-                        filmFrames = order.Select(i => positions[i]).ToList();
-                        filmFiles = order.Select(i => images[i]).ToList();
-                    }
+                    var labels = VisionSuiteImport.FrameNames(main);
+                    var positions = (realFolder != null ? VisionSuiteImport.PositionsInFolder(labels, folderFiles, images) : null) ?? VisionSuiteImport.PositionsOfFiles(labels, images);
+                    if (positions != null) InFilmOrder(images, positions, out filmFiles, out filmFrames);
                 }
                 catch (Exception ex) { Log.Write("Could not match the filmstrip to the images: " + ex.Message); }
             }
@@ -468,11 +521,33 @@ namespace IsvsMcp
                 if (filmFrames != null) { list = filmFrames; byFile = false; playedFiles = filmFiles; say("Using the " + filmFrames.Count + " matching frames of the Record/Playback filmstrip"); }
                 else if (playback)
                 {
-                    var folder = JobFolders.PlaybackFolder(Path.GetFileNameWithoutExtension(jobFile) + "-" + (setName ?? "images"), images);
-                    var labels = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
-                    // each image's own frame, found by its file name: the filmstrip's order need not be the images' order
-                    var positions = VisionSuiteImport.PositionsOfFiles(labels, images);
-                    if (positions != null) { list = positions; byFile = false; }
+                    // the engineer's way: the images' own folder into the filmstrip (Select directory), then First/Next
+                    // through the frames of these images. A folder of the images alone (hard links in %TEMP%) only when
+                    // they lie in several folders, or Vision Suite took too few of the folder's frames to hold them all
+                    List<string> labels = null, positions = null;
+                    if (realFolder != null)
+                    {
+                        labels = VisionSuiteImport.LoadFilmstripFolder(main, realFolder, say);
+                        positions = VisionSuiteImport.PositionsInFolder(labels, folderFiles, images);
+                        if (positions == null)
+                            say("The filmstrip took " + labels.Count + " of the " + folderFiles.Count + " images in " + Path.GetFileName(realFolder) +
+                                ", not all " + images.Count + " to run: loading a folder of those images only");
+                        else if (folderFiles.Count > images.Count)
+                            say("Stepping " + images.Count + " of the folder's " + folderFiles.Count + " frames (" + (setName ?? "these images") + "); the job runs on the frames in between as the filmstrip passes them");
+                    }
+                    if (positions == null)
+                    {
+                        var folder = JobFolders.PlaybackFolder(Path.GetFileNameWithoutExtension(jobFile) + "-" + (setName ?? "images"), images);
+                        labels = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);
+                        // each image's own frame, found by its file name: the filmstrip's order need not be the images' order
+                        positions = VisionSuiteImport.PositionsOfFiles(labels, images);
+                    }
+                    if (positions != null)
+                    {
+                        // in filmstrip order, so the run moves through it one way
+                        InFilmOrder(images, positions, out playedFiles, out list);
+                        byFile = false;
+                    }
                     else say("The filmstrip shows " + labels.Count + " frame(s) that do not match the " + images.Count + " image file(s) by name; opening the images one by one instead");
                 }
                 // frames named by the user: each frame's image file where its label is one image of the job's sets, so a run
@@ -508,6 +583,15 @@ namespace IsvsMcp
                 if (done != null && done.Evidence != null) done.Evidence["emulator"] = emulator;
                 return done;
             });
+        }
+
+        /// <summary>The images and their frame positions ("#7"), sorted by position: the run moves through the filmstrip one
+        /// way, one Next per frame.</summary>
+        internal static void InFilmOrder(List<string> images, List<string> positions, out List<string> files, out List<string> frames)
+        {
+            var order = Enumerable.Range(0, images.Count).OrderBy(i => int.Parse(positions[i].Substring(1))).ToList();
+            files = order.Select(i => images[i]).ToList();
+            frames = order.Select(i => positions[i]).ToList();
         }
 
         /// <summary>True when the job open in Vision Suite runs on the emulator of this PC ("Job@&lt;this PC's name&gt;"), not on a
@@ -1320,8 +1404,10 @@ namespace IsvsMcp
             var tools = ImageToolCells(js);
             foreach (var kv in EmptyNeighbours(js, tools)) if (!scrollVia.ContainsKey(kv.Key)) scrollVia[kv.Key] = kv.Value;
             int probes = 0;
-            // the whole image in the pane, with the image toolbar's Zoom to Fit
+            // the whole image in the pane, with the image toolbar's Zoom to Fit; the grid over the image for the whole run,
+            // so each screenshot only hides the grid (no Change Split per image) and the split is put back once at the end
             VisionSuiteUi.ZoomToFit(main);
+            using (VisionSuiteUi.OverlaySplit())
             foreach (var f in frames)
             {
                 var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
@@ -1373,7 +1459,8 @@ namespace IsvsMcp
                 if (idx == 1 && blank != null) VisionSuiteUi.ClickBlankCell(main, blank);
                 // one screenshot per image, always: the report shows every image full size, so the grid is hidden for the
                 // shot (cutting the image pane out of the split or overlay view gave a small picture or a sliver of the
-                // sheet) and shown again, because the next image's results are read from it
+                // sheet) and shown again, because the next image's results are read from it (Zoom to Fit is only pressed
+                // when it is off)
                 byte[] png = null;
                 using (VisionSuiteUi.ImageOnlyView())
                 {
@@ -1593,7 +1680,7 @@ namespace IsvsMcp
             args = WithSpecFile(args);
             var designArgs = args;   // what is saved to Claude-Designs (layout kept as written)
             var layoutNotes = new List<string>();
-            args = ExpandDesign(args, layoutNotes);
+            args = PressByName(ExpandDesign(args, layoutNotes));
             bool patchOpen = args.Str("start_from") == "open";   // edit the job already open in Vision Suite (base_job = its file)
             var cells = args.Arr("cells");
             bool noSave = patchOpen && args.Has("save") && !args.Bool("save");
@@ -1603,9 +1690,12 @@ namespace IsvsMcp
                 return SaveOpenJob(args);
             if (patchOpen && !args.Has("base_job"))
                 throw new ToolException("start_from 'open' needs base_job = the .jobx that is open in Vision Suite (used to validate the edit). To only save the open job, give save_as and no cells.");
-            if (patchOpen && !args.Has("range"))
+            // only the listed cells change: they are pasted in rectangles (EditBlocks) with the job's own cells between them
+            // as they are, never a cleared block. The range stays the first cell for the checks below; the rectangles
+            // replace it once the job's cells are known
+            bool autoBlocks = patchOpen && !args.Has("range");
+            if (autoBlocks)
             {
-                // only the listed cells change: paste them one by one, never clear a block
                 var firstCell = (args.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))).FirstOrDefault();
                 if (firstCell != null) args["range"] = firstCell + ":" + firstCell;
             }
@@ -1710,6 +1800,34 @@ namespace IsvsMcp
             var firstPass = blank ? JobBuilder.BuildBlank(Json.Obj("cells", cells), null, null).Sheet : sheet;
             var block = firstPass.Cells.Where(c => CellAddr.InRange(c.Address, range)).ToList();
             var extras = extraAddrs.Select(a => firstPass.Get(a)).Where(c => c != null).ToList();
+            // an edit of the open job: the listed cells in rectangles, each one paste (the largest is the block, the others
+            // follow it), the job's unchanged cells inside pasted as they are; cells holding trained data and A0 stay out
+            var editBlocks = new List<int[]>();
+            int unchanged = 0;
+            if (autoBlocks && !blank)
+            {
+                var listed = cells.OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))).ToList();
+                var listedSet = new HashSet<string>(listed, StringComparer.OrdinalIgnoreCase);
+                // a cell only a 'then' step sets (a training switch) is set there, with its image, never earlier by a block;
+                // a control the user sets (a threshold, a ticked box, a dragged region) is never pasted back from the file,
+                // where its value may be older than in the open job
+                var thenOnly = thenSteps.SelectMany(st => (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>())
+                                        .Select(c => CellAddr.Normalize(c.Str("cell"))).Where(a => !listedSet.Contains(a));
+                var keepOut = baseSheet.Cells.Where(c => !listedSet.Contains(c.Address) && (JobBuilder.HoldsTrainedData(c) || VisionSuiteImport.IsControl(c)))
+                                       .Select(c => c.Address).Concat(thenOnly).Concat(new[] { "A0" }).ToList();
+                editBlocks = VisionSuiteImport.EditBlocks(listed, keepOut);
+                if (editBlocks.Count > 0)
+                {
+                    var m = editBlocks[0];
+                    c0 = m[0]; r0 = m[1]; c1 = m[2]; r1 = m[3];
+                    range = CellAddr.Format(c0, r0) + ":" + CellAddr.Format(c1, r1);
+                    block = firstPass.Cells.Where(c => CellAddr.InRange(c.Address, range)).ToList();
+                    extras = editBlocks.Skip(1).SelectMany(b => firstPass.Cells.Where(c => c.Col >= b[0] && c.Col <= b[2] && c.Row >= b[1] && c.Row <= b[3]))
+                                       .GroupBy(c => c.Address).Select(g => g.First()).ToList();
+                    extraAddrs = extras.Select(c => c.Address).ToList();
+                    unchanged = block.Concat(extras).Count(c => !listedSet.Contains(c.Address));
+                }
+            }
             var badState = block.Concat(extras).Where(JobBuilder.HoldsTrainedData).Select(c => c.Address).ToList();
             if (badState.Count > 0) throw new ToolException("These cells would be pasted with trained or labelled data in their state, which a paste cannot carry (patterns, samples, labels, models): " +
                                                             string.Join(", ", badState.ToArray()) + ". Leave them out of the design, or give them no 'state' so they are trained in Vision Suite.");
@@ -1725,12 +1843,19 @@ namespace IsvsMcp
             if (args.Has("frame")) sb.AppendLine("Image: filmstrip frame " + args.Str("frame") + " is shown before pasting (training image).");
             foreach (var st in thenSteps) sb.AppendLine("Then: " + (st.Str("note") ?? "step") + " (" + (st.Arr("cells") ?? new List<object>()).Count + " cell(s)" +
                                                         (st.Has("image") ? ", then image " + Path.GetFileName(st.Str("image")) : st.Has("frame") ? ", then frame " + st.Str("frame") : "") + ")");
-            sb.AppendLine("Paste block: " + range + " on sheet \"" + sheetName + "\" — " + block.Count + " cells written, the rest of the block cleared (" +
-                          baseSheet.Cells.Count(c => CellAddr.InRange(c.Address, range)) + " base cells in the block replaced)" +
-                          (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
+            if (editBlocks.Count > 0)
+                sb.AppendLine("Paste: the " + cells.Count + " listed cell(s) in " + editBlocks.Count + " block(s), one paste each: " +
+                              string.Join(", ", editBlocks.Take(12).Select(b => CellAddr.Format(b[0], b[1]) + ":" + CellAddr.Format(b[2], b[3])).ToArray()) +
+                              (editBlocks.Count > 12 ? " ..." : "") + " on sheet \"" + sheetName + "\"" +
+                              (unchanged > 0 ? "; " + unchanged + " unchanged cell(s) of the job between them are pasted as they are" : "") + ".");
+            else
+                sb.AppendLine("Paste block: " + range + " on sheet \"" + sheetName + "\" — " + block.Count + " cells written, the rest of the block cleared (" +
+                              baseSheet.Cells.Count(c => CellAddr.InRange(c.Address, range)) + " base cells in the block replaced)" +
+                              (extras.Count > 0 ? "; plus single cells " + string.Join(", ", extras.Select(c => c.Address).ToArray()) : "") + ".");
             var bandReason = VisionSuiteImport.BandReason(block);
             sb.AppendLine("Pasted in " + chunks.Count + " part(s) of at most " + (VisionSuiteImport.ChunkBytesFor(block) / 1000) + " KB each (" +
                           (chunks.Sum(k => (long)Json.Write(k.Value).Length) / 1024) + " KB in total" + (bandReason.Length > 0 ? "; " + bandReason : "") + ")" +
+                          (editBlocks.Count > 1 ? ", then the other " + (editBlocks.Count - 1) + " block(s), one paste each" : "") +
                           (singles.Count > 0 ? ", then the Edge AI tool cell(s) " + string.Join(", ", singles.Select(s => s.Key).ToArray()) + " one by one, " +
                                                (VisionSuiteImport.SingleWaitMs / 1000) + " s apart" : "") + ".");
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
@@ -1769,7 +1894,10 @@ namespace IsvsMcp
             var editorDir = VisionSuiteBridge.ResolveEditorDir(Install, out how);
             if (editorDir == null) throw new ToolException("No In-Sight spreadsheet editor is installed.");
             // the paste is seen to land by a cell that shows text or a number (an image cell in B2 never seemed to land)
-            var probe = VisionSuiteImport.LandProbe(block) ?? VisionSuiteImport.LandProbe(extras);
+            // (an edit's blocks also hold unchanged cells, which show their text before the paste: a listed cell is looked at)
+            var changed = new HashSet<string>(cells.OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
+            var probe = editBlocks.Count > 0 ? VisionSuiteImport.LandProbe(block.Concat(extras).Where(c => changed.Contains(c.Address)))
+                                             : VisionSuiteImport.LandProbe(block) ?? VisionSuiteImport.LandProbe(extras);
             var plan = new VisionSuiteImport.Plan
             {
                 BaseJob = patchOpen ? null : baseJob,
@@ -1782,8 +1910,16 @@ namespace IsvsMcp
                 BlockCells = block.Concat(extras).ToList()
             };
             plan.Chunks.AddRange(chunks);
-            foreach (var x in extras.Where(c => !VisionSuiteImport.HoldOut(c)))
-                plan.Extras.Add(new KeyValuePair<string, JsonObject>(x.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { x }, x.Address)));
+            if (editBlocks.Count > 0)
+            {
+                // the edit's other rectangles, one paste each (in row bands when large), after the largest
+                foreach (var b in editBlocks.Skip(1))
+                    plan.Extras.AddRange(VisionSuiteImport.SplitIntoChunks(firstPass.Cells.Where(c => c.Col >= b[0] && c.Col <= b[2] && c.Row >= b[1] && c.Row <= b[3]).ToList(),
+                                                                           b[0], b[1], b[2], b[3]));
+            }
+            else
+                foreach (var x in extras.Where(c => !VisionSuiteImport.HoldOut(c)))
+                    plan.Extras.Add(new KeyValuePair<string, JsonObject>(x.Address, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { x }, x.Address)));
             plan.Singles.AddRange(singles);
             // the saved file is checked for every cell of the design before the build's checks: missing ones are pasted again
             var finalCells = FinalCells(sheet, range, extraAddrs, thenSteps);

@@ -196,6 +196,32 @@ namespace IsvsMcp
             check(!VisionSuiteImport.FrameIsFile("demo", @"C:\q\demo_01_good.png") && !VisionSuiteImport.FrameIsFile("8", @"C:\p\Image_0008_20260101120200.bmp") &&
                   VisionSuiteImport.FrameIsFile("Image_0008_20260101120200.bmp", @"C:\p\Image_0008_20260101120200.bmp"),
                   "a frame is a file's by its name or its whole counter only");
+            // the real folder in the filmstrip, of which a run plays only some images (one set): matched to all of its files
+            at = VisionSuiteImport.PositionsInFolder(strip, twice, new List<string> { twice[2], twice[3] });
+            check(at != null && string.Join(",", at.ToArray()) == "#3,#4",
+                  "the whole folder in the filmstrip: one of two files numbered 0008 gets its own frame (" + (at == null ? "no match" : string.Join(",", at.ToArray())) + ")");
+            at = VisionSuiteImport.PositionsInFolder(new List<string> { "0006", "0008", "0008" }, twice, new List<string> { twice[1], twice[0] });
+            check(at != null && string.Join(",", at.ToArray()) == "#2,#1", "Vision Suite took the first frames of the folder: the images among them are found");
+            check(VisionSuiteImport.PositionsInFolder(new List<string> { "0006", "0008", "0008" }, twice, new List<string> { twice[1], twice[4] }) == null,
+                  "an image beyond the frames Vision Suite took: no match (a folder of the images alone is loaded)");
+            check(VisionSuiteImport.PositionsInFolder(new List<string> { "0012", "0013" }, twice, new List<string> { twice[1] }) == null,
+                  "a filmstrip of another folder is not the images' folder");
+            // an edit of the open job pastes its listed cells in rectangles, never one by one, and never over trained data
+            Func<List<int[]>, string> rectText = rs => string.Join(" ", rs.Select(b => CellAddr.Format(b[0], b[1]) + ":" + CellAddr.Format(b[2], b[3])).ToArray());
+            var edit = new List<string> { "C41", "D41", "F41", "C42", "E43", "Z81", "H29", "J29", "H30" };
+            var rects = VisionSuiteImport.EditBlocks(edit, new[] { "A0" });
+            check(rectText(rects) == "C41:F43 H29:J30 Z81:Z81", "edit cells close together share one paste each (" + rectText(rects) + ")");
+            rects = VisionSuiteImport.EditBlocks(new List<string> { "D20", "F20", "D22", "F22" }, new[] { "E20", "A0" });
+            check(rects.Count == 3 && rects.All(b => !(b[0] <= 4 && b[2] >= 4 && b[1] <= 20 && b[3] >= 20)),
+                  "a cell holding trained data (E20) is never inside an edit's paste (" + rectText(rects) + ")");
+            check(VisionSuiteImport.EditBlocks(Enumerable.Range(0, 466).Select(i => CellAddr.Format(2 + i % 24, 41 + i / 24)), new[] { "A0" }).Count == 1,
+                  "466 changed cells in one area are one paste, not 466");
+            // the folders Vision Suite is pointed at must be outside %LOCALAPPDATA%: under the Store build of Claude the
+            // connector's writes there go to the app's private copy, which a Vision Suite started from the Start menu never sees
+            var lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData).TrimEnd('\\') + "\\";
+            var tmp = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\') + "\\";
+            check(!Housekeeping.PlaybackRoot.StartsWith(lad, StringComparison.OrdinalIgnoreCase) || Housekeeping.PlaybackRoot.StartsWith(tmp, StringComparison.OrdinalIgnoreCase),
+                  "playback folders live in %TEMP%, not in the connector's %LOCALAPPDATA% folder (" + Housekeeping.PlaybackRoot + ")");
             // outputs: a discrete line and a log on the camera, no master switch asked for
             var layout = (JsonObject)Json.Parse(@"{""title"":""T"",""settings"":[{""name"":""MinScore"",""value"":50}],
                 ""steps"":[{""title"":""S"",""rows"":[{""name"":""Code"",""formula"":""1"",""decimals"":0}]}],

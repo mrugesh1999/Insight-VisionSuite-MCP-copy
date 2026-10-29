@@ -324,12 +324,6 @@ namespace IsvsMcp
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateHardLink(string newFile, string existingFile, IntPtr security);
 
-        /// <summary>
-        /// A folder holding exactly <paramref name="files"/>, for Vision Suite's Record/Playback open-folder button
-        /// (which plays a whole folder). It lives in %LOCALAPPDATA%\ISVS-MCP\playback, outside OneDrive, and is made of
-        /// hard links: second names for the same files, so it takes no disk space (a copy only if a link is impossible,
-        /// e.g. across drives).
-        /// </summary>
         /// <summary>Six hex characters of SHA-1: a short, stable name part for a list of files.</summary>
         public static string ShortHash(string s)
         {
@@ -337,6 +331,13 @@ namespace IsvsMcp
                 return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""))).Replace("-", "").Substring(0, 6).ToLowerInvariant();
         }
 
+        /// <summary>
+        /// A folder holding exactly <paramref name="files"/>, for Vision Suite's Record/Playback open-folder button
+        /// (which plays a whole folder), when the images' own folder will not do (<see cref="RealFolder"/>). It lives in
+        /// %TEMP%\ISVS-MCP\playback (<see cref="Housekeeping.PlaybackRoot"/>), outside OneDrive, and is made of hard
+        /// links: second names for the same files, so it takes no disk space (a copy only if a link is impossible, e.g.
+        /// across drives).
+        /// </summary>
         public static string PlaybackFolder(string name, List<string> files)
         {
             var dir = Path.Combine(Housekeeping.PlaybackRoot, Slug(name));
@@ -353,6 +354,21 @@ namespace IsvsMcp
             // folders of other jobs not used for two weeks go (the server's start prunes them too)
             Housekeeping.PrunePlayback(Housekeeping.PlaybackDays, dir);
             return dir;
+        }
+
+        /// <summary>
+        /// The images' own folder, when every one of <paramref name="files"/> lies in the same folder: the folder the user
+        /// loads into the Record/Playback filmstrip (its Select directory button) to play them back. Null when they lie in
+        /// several folders. <paramref name="all"/>: the folder's images in name order (the order Vision Suite loads them in),
+        /// other images of the folder included.
+        /// </summary>
+        public static string RealFolder(List<string> files, out List<string> all)
+        {
+            all = null;
+            var dirs = (files ?? new List<string>()).Select(f => Path.GetDirectoryName(Path.GetFullPath(f))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (dirs.Count != 1 || !Directory.Exists(dirs[0])) return null;
+            all = Directory.GetFiles(dirs[0]).Where(ImageTools.IsImage).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+            return dirs[0];
         }
 
         // ------------------------------------------------------------------ housekeeping

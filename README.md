@@ -148,10 +148,15 @@ emulator (a *TEST LOG* block) and saves the job, so the delivered job holds only
 - a cover and the assessment with three findings
 - the system overview and customer requirements, and the proposed system
 - camera, lens, working distance, field of view and resolution (from the Cognex reference data)
-- every training and test image, large, with the job's own graphics, OK/NG and a line on what the job found
+- every test image (and the training images worth a look), large, with the job's own graphics, OK/NG and a line on
+  what the job found
 - one statistics card per image set: OK/NG (with any result you reviewed by hand), min / mean / max of the key
   results, inspection time and the images to look at, and where the time goes
-- how the job works, settings, functions, maintenance and next steps
+- how the job works as a few steps in plain English, maintenance and next steps, and the settings
+
+Every page is laid out to fill it: cards are packed into columns, pictures are as large as the page allows (a lone
+picture gets its caption beside it), and the text is sized to the space. A page that runs on is titled by what is on
+it, such as *Test images #3–#4* or *Image set statistics · Inspection time*.
 
 ![Branded job report with image results and inspection times](docs/images/job-report.png)
 

@@ -66,6 +66,13 @@
 
 /* requirement tables */
 .twocol { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; }
+/* text that flows down columns (the page script picks how many: data-cols); a list or table breaks between its items,
+   never inside one */
+.cols { columns: var(--cols, 2); column-gap: 44px; }
+.cols .group { margin-bottom: 20px; }
+.cols li, .cols tr { break-inside: avoid; }
+.cols .group > .eyebrow { margin-bottom: 8px; break-after: avoid; }
+.cols .kv td:first-child { width: 30%; }
 .kv { width: 100%; border-collapse: collapse; border: 1px solid var(--line2); background: var(--paper); font-size: 13.5px; }
 .kv td { padding: 9px 14px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .kv tr:first-child td { border-top: 0; }
@@ -121,8 +128,11 @@
 .chip.rev { background: var(--k); color: #fff; }
 
 /* the overall test results: Claude's reading of the results, a statistics card per image set, where the time goes -
-   three to a row; the page script flows what does not fit onto a continued page */
+   three to a row; the page script packs them into columns (.packed > .pcol) and puts what does not fit on a page of
+   its own */
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+[data-pack].packed { display: flex; align-items: flex-start; gap: 18px; }
+[data-pack] > .pcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
 .stat.note p { font-size: 13.5px; }
 .stat { border: 1px solid var(--line2); background: var(--paper); padding: 16px 18px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .stat h3 { font-size: 20px; line-height: 1.1; }
@@ -132,8 +142,8 @@
 .stat .counts b { font: 400 26px/1 "Arial Black", "Archivo Black", Arial, sans-serif; font-variant-numeric: tabular-nums; }
 .stat .counts b.ok { color: var(--okc); } .stat .counts b.ng { color: var(--ngc); }
 .stat .counts span { font-size: 12px; color: var(--mute); }
-.stat .data th { padding: 6px 10px; }
-.stat .data td { padding: 4px 10px; }
+.stat .data th { padding: 6px 8px; }
+.stat .data td { padding: 4px 8px; overflow-wrap: break-word; }
 .stat .data td.txt { font-size: 12px; }
 .stat .data tr.time td { border-top: 1px solid var(--line2); }
 .stat .u { color: var(--mute); font-size: 11px; }
@@ -143,36 +153,26 @@
 .stat .flags li + li { margin-top: 3px; }
 .stat .flags li.more { color: var(--mute); }
 
-/* how the job works: one card per step (number, name, the Cognex tool, what it does) */
-.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.step { background: var(--paper); border: 1px solid var(--line2); border-top: 5px solid var(--y); padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.step .n { font: 700 11px/1 Arial, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
-.step h3 { font-size: 18px; line-height: 1.15; }
-.step .tool { align-self: flex-start; background: var(--k); color: var(--y); font: 700 10.5px/1.3 Arial, sans-serif; letter-spacing: .06em; text-transform: uppercase; padding: 4px 8px; }
-.step ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-.step li { font-size: 13px; line-height: 1.4; color: var(--body); padding-left: 10px; border-left: 3px solid var(--line); }
-.step li + li { margin-top: 0; }
-.step li b { color: var(--ink); }
-.step ul.plain li { border-left: 0; padding-left: 0; }
-.step p { font-size: 13px; }
-.steps.tables { gap: 12px; }
-.step.mini { padding: 12px 14px; gap: 6px; border-top-width: 4px; }
-.step.mini h3 { font-size: 15px; }
-.step.mini .tool { background: none; color: var(--mute); padding: 0; text-transform: none; letter-spacing: 0; font: 400 12px/1.35 Arial, sans-serif; }
+/* how the job works: the steps in plain English, a yellow number each, down two or three columns */
+.intro { font-size: 15px; color: var(--mute); }
+.howto { list-style: none; margin: 0; padding: 0; }
+.howto li { counter-increment: step; display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; align-items: start; margin: 0 0 18px; font-size: 16px; line-height: 1.45; color: var(--body); }
+.howto li + li { margin-top: 0; }
+.howto li::before { content: counter(step); grid-row: 1 / span 2; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; background: var(--y); color: var(--k); font: 400 18px/1 "Arial Black", "Archivo Black", Arial, sans-serif; }
+.howto li b { font: 400 16px/1.25 "Arial Black", "Archivo Black", Arial, sans-serif; color: var(--ink); padding-top: 2px; }
+.howto li span { padding-top: 2px; }
+
+/* maintenance and next steps */
+.notes ul { padding-left: 18px; }
+.notes li { font-size: 14px; }
 
 /* how the job measures: images with the job's regions drawn on them */
-.figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
 .figures figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.figures img { width: 100%; height: auto; display: block; background: #2a2a2a; }
+.figures .pic { background: #2a2a2a; }
+.figures img { width: 100%; height: auto; display: block; }
 .figures figcaption { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--body); }
 .figures figcaption b { color: var(--ink); font-size: 14.5px; }
-
-/* walkthrough */
-ol.walk { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; }
-ol.walk > li::marker { font: 700 13px Consolas, monospace; color: var(--mute); }
-ol.walk b { color: var(--ink); }
-ol.walk .what, ol.walk .note2 { color: var(--mute); }
-ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
 .small { font-size: 12px; color: var(--mute); }
 .legal { font-size: 11px; color: var(--mute); }
 
@@ -182,8 +182,10 @@ ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
   .cover { padding: 40px 22px 90px; }
   .cover .brand { right: 22px; } .cover .conf { left: 22px; display: none; }
   .twocol { grid-template-columns: minmax(0, 1fr); }
+  .cols { columns: 1; }
   .shots { grid-template-columns: minmax(0, 1fr); }
-  .stats, .steps { grid-template-columns: minmax(0, 1fr); }
+  .stats { grid-template-columns: minmax(0, 1fr); }
+  [data-pack].packed { flex-direction: column; align-items: stretch; }
   .figures { grid-template-columns: minmax(0, 1fr); }
   .slide .title { flex-direction: column; }
   .slide .title h2 { font-size: 26px; }
@@ -191,34 +193,35 @@ ol.walk ul { padding-left: 0; list-style: none; margin-top: 6px; }
   .stat .data { min-width: 0; }
 }
 @page { size: 13.333in 7.5in; margin: 0; }
-/* Every printed page is exactly one 16:9 page. Long tables are split into "(continued)" pages by the report itself;
-   anything still taller than its page is shrunk to fit (--fit, set by the report's script), never spilled onto a
-   mostly empty next page. The script measures with these rules switched on, so keep all page geometry in here. */
+/* Every printed page is exactly one 16:9 page, laid out by the report's script with these rules switched on (so keep
+   all page geometry in here): cards are packed into columns and what does not fit gets a page of its own titled by
+   what it holds; text columns, picture sizes (--iw item, --pw / --ph picture) and the content size (--fit: text pages
+   grow up to 1.25 to fill the page, anything too tall shrinks) are chosen per page, never spilled onto a mostly
+   empty next page. */
 @media print {
   .deck { background: #fff; }
   .slide { max-width: none; width: 13.333in; height: 7.5in; min-height: 0; overflow: hidden; margin: 0; padding: .55in .65in .9in; gap: 18px; break-after: page; page-break-after: always; }
-  .slide > :not(.band) { zoom: var(--fit, 1); }
+  .slide > :not(.band):not(.title) { zoom: var(--fit, 1); }
   .slide > .band { height: .5in; padding: 0 .65in; }
   .cover { padding: 1in .8in 1.2in; }
   .table-scroll { overflow: visible; }
   .data { min-width: 0; }
   .data td { padding: 6px 12px; }
-  .stat .data td { padding: 4px 10px; }
-  .data tr, figure, .finding, .metric, .stat, .step { break-inside: avoid; }
+  .stat .data td { padding: 4px 8px; }
+  .data tr, figure, .finding, .metric, .stat { break-inside: avoid; }
   thead { display: table-header-group; }
   h2, h3 { break-after: avoid; }
-  /* a results page: the pictures take all the height the title and captions leave, so nothing reaches the footer;
-     the pictures of a row share one height and their captions one line (subgrid) */
-  .shots-page .shots { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; row-gap: 8px; }
-  .shots-page .shots.n4 { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
-  .shots-page .shot { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-height: 0; }
-  .shots.n4 .shot:nth-child(n+3) .pic { margin-top: 10px; }
   .shots.n4 .shot .desc, .shots.n4 .shot .review { -webkit-line-clamp: 1; }
-  .shot .pic { min-height: 0; }
-  .shot .pic img { height: 100%; object-fit: contain; }
-  .shot figcaption { align-self: start; }
-  ol.walk { display: block; columns: 2; column-gap: 40px; }
-  ol.walk > li { break-inside: avoid; margin-bottom: 10px; }
-  .sheetpic { width: auto; max-width: 100%; max-height: 5.1in; object-fit: contain; align-self: flex-start; }
-  .figures img { height: 4.3in; object-fit: contain; }
+  /* pictures: the script picks the columns and puts the caption under or beside the picture */
+  [data-grid].gridded { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; align-content: flex-start; gap: 18px 28px; }
+  [data-grid].gridded > figure { width: var(--iw); flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; }
+  [data-grid].gridded.side > figure { flex-direction: row; gap: 24px; }
+  [data-grid].gridded .pic { width: var(--pw); height: var(--ph); min-height: 0; flex: none; }
+  [data-grid].gridded .pic img { width: 100%; height: 100%; object-fit: contain; }
+  [data-grid].gridded figcaption { min-width: 0; }
+  [data-grid].gridded.side figcaption { flex: 1 1 0; padding-top: 2px; }
+  [data-grid].gridded.side .shot .desc { -webkit-line-clamp: 8; font-size: 16px; }
+  [data-grid].gridded.side .shot .review { -webkit-line-clamp: 6; font-size: 14px; }
+  .figures.gridded.side figcaption { font-size: 15px; }
+  .figures.gridded.side figcaption b { font-size: 17px; }
 }

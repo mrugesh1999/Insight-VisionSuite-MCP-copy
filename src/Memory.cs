@@ -16,7 +16,8 @@ namespace IsvsMcp
     public static class Memory
     {
         public const string FileName = "Claude-Memory.json";
-        public const int TextLimit = 240, DigestLimit = 700;
+        // a note holds a camera check with its frames and readings (240 refused those, 2026-10-29); the digest clips
+        public const int TextLimit = 500, DigestLimit = 700;
         const int MaxEntries = 300, MaxBytes = 64 * 1024, KeepInactive = 50, InactiveDays = 30, KeepAttempts = 20, KeepOutcomes = 2;
         static readonly object Gate = new object();
 

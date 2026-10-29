@@ -151,9 +151,10 @@ namespace IsvsMcp
                               "HTML and PDF (cover, assessment and findings, system overview and requirements, camera / optics / lighting with field of view and " +
                               "resolution from the reference data; results as pictures - the figures, then the held-back test images large with the job's own graphics " +
                               "and a line on what each found, the training images worth a look - then ONE overall test results page (OK/NG per set after review, the " +
-                              "time, application.results cards, a statistics card per set, where the time goes), never a table per image; how the job works as one " +
-                              "card per step, the working tables continuing it; maintenance and next steps; the settings appendix always last. No spreadsheet " +
-                              "pictures: the .jobx is the sheet), the design file and a .zip of everything " +
+                              "time, application.results cards, a statistics card per set, where the time goes), never a table per image; how the job works as " +
+                              "the steps in plain English (application.how_it_works, else the sheet's 'How it works:' note); maintenance and next steps; the " +
+                              "settings appendix always last. Every page is laid out to fill it and a page that runs on is titled by what it holds. No " +
+                              "spreadsheet pictures: the .jobx is the sheet), the design file and a .zip of everything " +
                               "incl. the signed .jobx. Builds and runs only record results (runs.json, one screenshot per image); the report is written here, ONCE, " +
                               "when the job is final and every image has been run - not after each build or run. Give it the application content (application: " +
                               "customer requirements, findings, proposed system, assessment) and the wording. Look at the run screenshots first: where the job's " +
@@ -197,6 +198,9 @@ namespace IsvsMcp
             "Give a figure section: 'Test results' to show the test images with the job's own measured marks drawn on them, a caption saying " +
             "what the job found and picked. results: [{eyebrow, title, text}] (3 at most) - the first cards of the Overall test results page: " +
             "what the test set was, how the job did against the labels, anything honest to say (re-runs, limits). " +
+            "how_it_works: ['PatMax finds every part.', {title: 'NO GLUE', text: 'Under 8 % glue in the band.'}] - the How the job works page: " +
+            "the job's steps in plain English for the customer, short, in the order the job runs them, no cell names or helper tables " +
+            "(default: the sheet's 'How it works:' note, one sentence a step). " +
             "Use optics_calculator and camera_reference for the proposed system; never invent customer facts - ask the user.";
 
         private ToolResult DocumentJob(JsonObject args)

@@ -364,9 +364,13 @@ the held-back test images as Vision Suite showed them (then the training images 
 against their label, #ERR, over the time limit; every image when there is no test set), then ONE *Overall test results*
 page: a tile per image set, the time, and the cards - up to three `results` cards (`[{eyebrow, title, text}]`: what the
 test set was, how the job did against the labels, re-runs and limits), a statistics card per set and where the time
-goes. After the results: *How the job works* as one card per step, the working tables as *How the job works
-(continued)*, maintenance and next steps, and the appendix (the settings) always last. The report has no spreadsheet
-pictures, named-output or function lists: the `.jobx` is the sheet.
+goes. After the results: *How the job works*, the job's steps in plain English (`how_it_works`: `["PatMax finds every
+part.", {"title": "NO GLUE", "text": "Under 8 % glue in the band."}]`, short, in the order the job runs them; default:
+the sheet's `How it works:` note, one sentence a step, else the numbered STEP sections), maintenance and next steps, and
+the appendix (the settings) always last. Working tables and helper ("engine room") sections stay out. The report has
+no spreadsheet pictures, named-output or function lists: the `.jobx` is the sheet. Every page is laid out to fill it
+(cards packed into columns, pictures as large as the page allows, text sized to the space), and a page that runs on is
+titled by what it holds, never "(continued)".
 
 The picture pages show each image with a line on what the job found: the job's own details line when it is a
 recorded `Result_*Details` (or `...Text`, `...Message`) cell, else its key results with their labels and units.

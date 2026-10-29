@@ -85,10 +85,14 @@ number, OK/NG chip, a Reviewed chip and the reviewed verdict, file name, time an
 training images worth a look; every image when there is no test set), ONE Overall test results page (a tile per image
 set with OK/NG after review, the time; then the cards: Claude's reading of the results, one statistics card per set with
 min / mean / max of the key results and the inspection time and the flagged images, and where the time goes; never a
-table per image), How the job works (one card per step: number, name, the Cognex tool on a black chip, two or three
-short lines; the working tables as small cards on "How the job works (continued)"), Maintenance and next steps, and
-the Appendix (settings) always last. No spreadsheet pictures, named-output or function lists: the .jobx is the sheet. No page runs under its footer: pictures take the height the captions leave, captions are clamped, and lists
-flow onto "(continued)" pages. Every page carries the yellow footer band with its section name and the wordmark. Paper
+table per image), How the job works (the steps in plain English, a yellow number each, down two or three columns; no
+working tables or helper sections), Maintenance and next steps (the groups flowing down two or three columns), and the
+Appendix (settings) always last. No spreadsheet pictures, named-output or function lists: the .jobx is the sheet.
+Every page is laid out to fill it and no page runs under its footer: the page script packs cards into the columns that
+hold the most, picks the arrangement that shows pictures largest (a lone picture gets its caption beside it), picks the
+text columns, and sizes each page's content (text pages grow up to 1.25, anything too tall shrinks). A page that runs
+on is titled by what it holds ("Test images #3–#4", "Image set statistics · Inspection time", "Appendix: settings
+14–26 of 30"), never "(continued)". Every page carries the yellow footer band with its section name and the wordmark. Paper
 colours are fixed so the report looks the same in a dark chat and on paper.
 
 ## 8. Copy

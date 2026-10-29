@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.2.9 – 2026-10-29
+
+- **Every report page fills its page.** The report's page script now lays out each printed page instead of only
+  shrinking what overflows. Cards (the reading of the results, a statistics card per image set, where the time goes)
+  are packed into the columns that hold the most, at 85 % size or larger, and the last few get fewer, wider columns; a
+  results page with nothing else to show takes its first card at down to 70 %. Pictures get the arrangement that shows
+  them largest, from their aspect ratio: three figures side by side on one page (pages of at most three, spread evenly),
+  and a lone test image with its caption beside it instead of half a page empty. Text in columns (the requirements,
+  the steps, maintenance and next steps) uses the fewest columns that keep it at full size, and each text page's
+  content grows up to 1.25 to fill the page or shrinks to fit (a search for the largest size that stays clear of the
+  footer, so a shrunk page no longer leaves a band empty). On a UV-glue job's report this took 19 pages to 15: no more
+  pages with one figure, one image or one card.
+- **No more "(continued)" titles.** A page that runs on is titled by what it holds: *Test images #3–#4* (its OK/NG on
+  the right), *How the job measures: thin glue failure and no glue*, *Image set statistics · Inspection time* (or *Test
+  set statistics* for one card), *How the job works: steps 10–12*, *Appendix: settings 14–26 of 30*.
+- **How the job works is the steps in plain English.** One numbered list, a yellow number each, instead of a card per
+  sheet section with its tool rows, training regions and the working tables. The steps come from the new
+  `application.how_it_works` (`["PatMax finds every part.", {"title": "NO GLUE", "text": "Under 8 % glue in the
+  band."}]`), else the sheet's own *How it works:* note one sentence a step (a `NO GLUE = under 8 % ...` rule shows its
+  name in bold), else the numbered STEP sections with what each does. Working tables and helper ("engine room")
+  sections are no longer shown; the line above the steps names the Cognex tools.
+- **Maintenance and next steps flows down two or three columns** instead of two fixed halves (one short, one long, the
+  page shrunk to 67 %); the project's camera checks and open questions are groups of their own, without the
+  "Camera check:" prefix on every line.
+- **Result labels and statistics read properly.** One label over several results in a row (*Glue % / emptiest slice % /
+  gap run* left of three cells) gives each result its own part, so a picture's line reads "Glue % 17, Emptiest slice %
+  8, Gap run 1" instead of the whole label three times. Result_Pass (the OK/NG chips show it) and Speed_ cells are no
+  longer statistics rows or description parts, statistics tables wrap at words, and the timing card is left out when
+  the job has no per-step times (the metrics strip carries the time and the limit).
+- **Project notes can hold a whole camera check.** `job_memory remember` refused a camera check with its frames and
+  readings ("text is longer than 240 characters: say it shorter"), and the dashboard showed the error under
+  *Remembering for this project*. A note's `text`, `why` and `user_words` now take up to 500 characters; the digest
+  Claude reads still shows each note in one short line.
+
 ## 1.2.8 – 2026-10-21
 
 - **Closing Vision Suite is the user's stop.** A user who closes Vision Suite while the connector drives it (to end a

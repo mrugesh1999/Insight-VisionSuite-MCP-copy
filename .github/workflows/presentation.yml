@@ -10,7 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   presentation:
-    runs-on: ubuntu-latest
+    # pinned: ubuntu-latest moved to 26.04, where Playwright 1.56.1 cannot install its browser
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

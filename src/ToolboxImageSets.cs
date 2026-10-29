@@ -266,10 +266,24 @@ namespace IsvsMcp
                             List<string> held;
                             try { held = VisionSuiteImport.FrameNames(main); }
                             catch (Exception) { held = new List<string>(); }   // no filmstrip shown: the load below says so
-                            if (held.Count == files.Count && VisionSuiteImport.PositionsOfFiles(held, files) != null)
+                            // every image of one folder ('all', the folder itself): that real folder is loaded, as the user
+                            // does with Select directory, never a copy of it
+                            List<string> folderFiles;
+                            var real = JobFolders.RealFolder(files, out folderFiles);
+                            bool whole = real != null && (files.Count == folderFiles.Count || string.Equals(which, "all", StringComparison.OrdinalIgnoreCase));
+                            if ((held.Count == files.Count && VisionSuiteImport.PositionsOfFiles(held, files) != null) ||
+                                (whole && held.Count == folderFiles.Count && VisionSuiteImport.PositionsInFolder(held, folderFiles, files) != null))
                                 return new ToolResult().Text("The Record/Playback filmstrip already holds the " + files.Count + " image(s) (" + which + "): left as it is. " + next);
-                            // a list gets a folder of its own (named by its files): Vision Suite keeps a loaded folder's frames,
-                            // so refilling the same folder with other files left it playing files that were gone
+                            if (whole)
+                            {
+                                var shown = VisionSuiteImport.LoadFilmstripFolder(main, real, say);
+                                return new ToolResult().Text((shown.Count < folderFiles.Count
+                                                                 ? "Loaded only " + shown.Count + " of the " + folderFiles.Count + " images in " + Cfg.Display(real) + " into the Record/Playback filmstrip: Vision Suite did not take the rest. "
+                                                                 : "Loaded the image folder " + Cfg.Display(real) + " (" + which + ") into the Record/Playback filmstrip: " + shown.Count + " frame(s). ") + next);
+                            }
+                            // part of a folder (one set) gets a folder of the images alone, so Play runs exactly them. A list gets a
+                            // folder of its own (named by its files): Vision Suite keeps a loaded folder's frames, so refilling the
+                            // same folder with other files left it playing files that were gone
                             var folder = JobFolders.PlaybackFolder(VisionSuiteImport.BaseJobName(job) + "-" + JobFolders.Slug(list != null ? "selection-" + JobFolders.ShortHash(string.Join("|", files.ToArray())) : Path.GetFileName(which)), files);
                             // stops when the filmstrip does not show the folder's images afterwards
                             var frames = VisionSuiteImport.LoadFilmstripFolder(main, folder, say);

@@ -169,7 +169,11 @@ image.
 
 **Training** a pattern: a `button` setting (`"caption": "Train hinge", "build_trigger": true}`) and the training
 function's Train argument `{TrainHinge}`. The engineer presses the button to retrain on the current image; the build
-presses it once for you (a small switch next to the button is set to 1 while pasting and back to 0 afterwards).
+presses it once for you (a small switch next to the button is set to 1 while pasting and back to 0 afterwards). A `then`
+step with `"press": "TrainHinge"` and a `frame` or `image` presses it with that image shown; it also works in a later
+edit of the job (`start_from: "open"` or `base_job`, no layout), where the switch `Setting_TrainHingeOnBuild` is found
+by name in the job, e.g. to retrain the pattern after the cell was changed. A job without that switch is refused with
+what to do (press the button in Vision Suite, then save the open job).
 
 Settings added for you:
 
@@ -507,7 +511,12 @@ build is kept as `Claude-Runs/<Job>__check.jobx` to look at, and Vision Suite is
 ## Small changes to an existing job
 
 With `"start_from": "open"`, `"base_job": "<the job open in Vision Suite>"` and only the cells to change, the cells are
-pasted one by one and the job is saved over itself (`overwrite: true`). Nothing is replaced, so no backup is needed:
+pasted in blocks and the job is saved over itself (`overwrite: true`). Listed cells up to three columns and two rows
+apart share one rectangle, and the job's own cells between them go into the paste as they are, so each rectangle is one
+paste (about 3 s) instead of one paste per cell. A cell holding trained data, a control the user sets (a box, a list,
+a region: its value in the open job may be newer than in the file), A0 or a cell only a `then` step sets is never
+inside a rectangle unless it is listed (the rectangle is cut around it). With `range`, that block is pasted as given: listed cells
+written, the rest of it cleared. Nothing is replaced, so no backup is needed:
 unsaved work in the open job is saved with the change. Vision Suite ignores a Save As onto the open job's own file, so
 on the emulator the toolbar's Save Job rewrites it in place (one save) when the connector opened or saved the open job
 from that file; otherwise the save goes through `Claude-Runs/<Job>__check.jobx` (two Save As). For a series of edits

@@ -160,6 +160,16 @@ The connector writes its own log, one file per day, kept for 14 days:
 `%LOCALAPPDATA%\ISVS-MCP\logs\isvs-mcp-YYYYMMDD.log`. Problems Claude recorded with `report_issue` are in
 `%LOCALAPPDATA%\ISVS-MCP\issues.md`.
 
+With the Microsoft Store build of the Claude app the connector runs in the app's container, and Windows keeps what it
+writes under `%LOCALAPPDATA%` in the app's own copy: open
+`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\ISVS-MCP` in File Explorer (the plain path above does not exist
+outside the app). That is also why the folders Vision Suite must open (Record/Playback) live in `%TEMP%\ISVS-MCP\playback`.
+
+**"The Record/Playback folder dialog did not take ...\ISVS-MCP\playback\..." or "Path does not exist".**
+Before 1.2.10 the connector loaded copies of the images from `%LOCALAPPDATA%\ISVS-MCP\playback`, which a Vision Suite
+started from the Start menu cannot see (see above). Runs now load the images' own folder, and the few copies left
+(images from several folders, or more than the filmstrip holds) are made in `%TEMP%`.
+
 Look there first: the Claude desktop app may not keep a separate log for the connector. Both files are plain text and
 can contain folder and job names, so read them before you share them.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.10 – 2026-10-30
 
 - **Runs load the images' own folder into the filmstrip.** `vision_suite_run_images` loaded a copy of the images
   (hard links in `%LOCALAPPDATA%\ISVS-MCP\playback`) and failed five times on 2026-10-22 and 2026-10-29 with "The

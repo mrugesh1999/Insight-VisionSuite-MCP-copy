@@ -121,7 +121,9 @@ easy-to-read layout:
 (`<Name>-Claude-<MMdd-HHmm>`). It keeps a backup of the open job only if it has unsaved changes, pastes the design,
 trains the pattern on a training image, saves it once and checks the saved job. Vision Suite signs the job. The demo (1,239 cells) takes
 about 20 seconds. Large designs are pasted in row bands, Edge AI tools one by one after the rest (Vision Suite needs a
-moment to create each), and any cell missing from the saved job is pasted again before the build counts as done.
+moment to create each), and any cell missing from the saved job is pasted again before the build counts as done. A
+later change to the open job is pasted in blocks too: the changed cells close together go in one paste, with the job's
+own cells between them as they are, never cell by cell.
 
 ![The demo job in Vision Suite](docs/images/vision-suite-demo.png)
 
@@ -135,8 +137,9 @@ slot), Claude trains one and copies it to the others with Vision Suite's own Cop
 model go along, so nothing is labelled twice. Leave the PC alone while it runs: Ctrl+A only goes to the classifier's
 window, and nothing is typed when another window has the focus.
 
-**4. Claude runs it** on the training images while improving it, then once on the held-back test images (optionally
-from Vision Suite's Record/Playback filmstrip), and reports PASS/FAIL per set and the total inspection time. The
+**4. Claude runs it** on the training images while improving it, then once on the held-back test images, and reports
+PASS/FAIL per set and the total inspection time. As you would, it loads the images' own folder into Vision Suite's
+Record/Playback filmstrip (Select directory) and steps through the set's frames with First/Next. The
 result is drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>

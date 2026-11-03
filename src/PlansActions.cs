@@ -55,7 +55,7 @@ namespace IsvsMcp
             {
                 var proposed = cal.Obj("proposed");
                 if (proposed != null && proposed.Count > 0)
-                    return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, bench_design (sweep= to check the margin), preview_sheet and build.";
+                    return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, preview_sheet and build.";
                 return "no level separates the labels yet (see the calibration): change the regions, the light or the labels, then dry_run, preview_sheet and build.";
             }
             var edit = "edit " + (starter ?? "the design");

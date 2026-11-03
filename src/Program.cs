@@ -61,6 +61,8 @@ namespace IsvsMcp
                             "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
                             "  --selftest dashboard         check the side-pane dashboard page and the Stop button on stand-in tasks (no In-Sight needed)\n" +
                             "  --selftest waits             check that long tasks and wait_for_task answer before the app gives up on a call (no In-Sight needed)\n" +
+                            "  --selftest bench [demo]      check the bench (formulas, local measurements, recordings, stand-ins) and bench the demo\n" +
+                            "                               design on its images (no In-Sight needed; demo from examples\\demo-ring-check)\n" +
                             "  --selftest plans [folder]    check the application graphs, router, plan replays and project memory (no In-Sight\n" +
                             "                               needed; test data from tests\\plans or the copy built into the exe)\n" +
                             "  --vs <command>               Vision Suite automation diagnostics (status, capture, menu, title, open, newjob, saveas, dialog, profile)\n" +
@@ -556,6 +558,9 @@ namespace IsvsMcp
 
         private static int SelfTest(string[] paths)
         {
+            // the bench needs no jobs and no Vision Suite: it runs on its own
+            if (paths.Length >= 1 && string.Equals(paths[0], "bench", StringComparison.OrdinalIgnoreCase))
+                return BenchSelfTest.Run(paths.Length > 1 ? paths[1] : null, ImageTools.LoadGray);
             var controlFails = ControlStates.SelfTest();
             foreach (var f in controlFails) Console.WriteLine("CONTROL STATE FAIL " + f);
             Console.WriteLine("Control states (checkbox, button, list, regions): " + (controlFails.Count == 0 ? "match Vision Suite byte for byte" : controlFails.Count + " failed"));

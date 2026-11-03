@@ -23,6 +23,8 @@ stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io)
       +-- Jobx.cs, Sheet.cs     reads .jobx archives (tar + JSON) - read only, never written
       +-- JobPackage.cs, JobDocument.cs   job report (HTML), sheet picture, design copy, .zip
       +-- ImageTools.cs         local image measurements used to choose regions and thresholds
+      +-- Bench*.cs             bench_design: a design's sheet worked out on this PC (formula engine, local histograms,
+      |                         stand-ins, recordings of Vision Suite runs by content hash); ToolboxBench.cs is the tool
       +-- HelpIndex.cs          the installed In-Sight help (function syntax, summaries)
       +-- Tasks.cs              long Vision Suite work in the background (task ids, progress)
       +-- Session.cs            what happened this session (events, current task) for the Quick Start panel's live view
@@ -35,6 +37,41 @@ stdin/stdout using the [Model Context Protocol](https://modelcontextprotocol.io)
       +-- Memory.cs             project memory (Claude-Memory.json in the project folder)
       +-- ToolboxPlan.cs        job_plan and job_memory
 ```
+
+## The bench (local evaluation)
+
+Vision Suite is slow to iterate in: a paste, a filmstrip run and a screenshot per image take seconds each. The bench
+(`bench_design`) works a design's sheet out on this PC instead, so Claude tunes on it and goes to Vision Suite to build,
+train and verify. It is deliberately not an In-Sight clone:
+
+```
+design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes) --> BenchSheet
+   per image:  cell value = stand-in (approximate)            if the cell is a stood-in locator
+                          | recorded value (exact)            if a Vision Suite run recorded this content hash
+                          | local function (exact)            decision layer: Bench.ExactFns
+                          | local measurement (approximate)   ExtractHistogram + Hist*
+                          | "needs Vision Suite"              any other image tool
+```
+
+- **Content hashes** (`BenchSheet.Hashes`): a cell's canonical formula (function names lower case, numbers in one form,
+  every operator bracketed) with each reference replaced by the hash of the cell it reads, plus its enable and a
+  control's value. Whitespace, redundant brackets, `0xFF0000` against `16711680` and moved rows do not change it; a
+  changed tool argument, region or setting changes it and everything downstream.
+- **Recordings** (`BenchRecordings`): `vision_suite_run_images record=true` (or `read='copy'`) saves a copy per image
+  and keeps every scalar cell value of it in `Claude-Docs/<Job>/bench-recorded.json`, by hash, merged over runs (up to
+  30,000 values per image). Structures are not kept; the getters that read them are. A cell whose inputs include a
+  Cognex tool takes the recorded value when its hash matches; the local version, where there is one, is still worked
+  out to say how close the bench comes ("Check against the recording").
+- **Only what the job needs**: a run starts from the `Result_*` cells and the cells nothing reads (graphics last), so a
+  tool whose readers are all recorded is never needed itself. Timing, training, outputs and values kept between images
+  are never run (`Bench.SkipReason`).
+- **Semantics**: errors spread to every dependent cell (also through `If`), except `ErrFree` and `CountError`; a
+  disabled cell is an error on the bench (on the camera it keeps its last value); angles are clockwise on screen.
+- **Cache**: stand-ins and local measurements are kept per image and content hash for the call, so a sweep of a
+  threshold costs one evaluation of the sheet per value.
+- **Predictions** (`bench-predicted.json`, and in memory for the session): the per-image `Result_*` values of a design
+  as written; the next Vision Suite run of the same design hash appends "Bench check: ... decided N of M images the way
+  the bench predicted". The plan records `bench_design` in its ledger but no gate counts it.
 
 ## Application plans and project memory
 
@@ -159,6 +196,7 @@ Claude's next call is refused with STOPPED once (kept three minutes), unless a w
 |---|---|
 | `isvs-mcp.exe --selftest` | Decodes and re-encodes every job in the workspace; the bytes must round-trip exactly. |
 | `isvs-mcp.exe --selftest knowledge` | The knowledge built into the exe: reference cards, data, resources, instructions length, optics (CI). |
+| `isvs-mcp.exe --selftest bench [demo folder]` | The bench (CI): formulas and their error rules, local histograms on synthetic images, content hashes against a reformatted and moved copy, recordings, overrides, stand-ins, predictions, and the demo design benched on its ten images with the ring stand-in (the README's verdicts), then replayed from a simulated recording at two thresholds. |
 | `isvs-mcp.exe --selftest plans [folder]` | The application plans (CI): graph schema and references, functions against the catalogue, every starter fragment compiled at 2448x2048 and 1920x1200, the router's golden cases (`tests/plans/routing.json`, 95 % and every ambiguous case flagged), the plan replays (`tests/plans/replay`, each design scenario tagged `case`), project memory cases (`tests/plans/memory.json`), a privacy scan of the embedded content (`ISVS_MCP_PRIVACY_TERMS` may name a local list of names to keep out) and graph version discipline (`tests/plans/graph-hashes.txt`: change a graph only with a version bump). It never uses the user's config or job library. Outside the repo it uses the copy of the test data built into the exe. |
 | `isvs-mcp.exe --plan-replay <file.jsonl>` | One replay script with its full output (see `tests/plans/replay/README.md`). |
 | `isvs-mcp.exe --doctor` | The quick-start checklist. |

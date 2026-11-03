@@ -10,7 +10,7 @@ namespace IsvsMcp
     public sealed partial class Toolbox
     {
         /// <summary>Tools hosts should load even when they defer the rest (hosts that do not know the key ignore it).</summary>
-        static readonly string[] AlwaysLoad = { "quick_start", "job_plan", "import_to_vision_suite", "vision_suite_run_images" };
+        static readonly string[] AlwaysLoad = { "quick_start", "job_plan", "bench_design", "import_to_vision_suite", "vision_suite_run_images" };
 
         private void RegisterPlanTools(McpServer server)
         {

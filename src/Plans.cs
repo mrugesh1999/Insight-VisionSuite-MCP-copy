@@ -875,7 +875,7 @@ namespace IsvsMcp
         static readonly HashSet<string> Observed = new HashSet<string>
         {
             "contact_sheet", "view_image", "analyze_image", "image_sets", "preview_sheet", "import_to_vision_suite",
-            "vision_suite_run_images", "document_job", "vision_suite_snapshot"
+            "vision_suite_run_images", "document_job", "vision_suite_snapshot", "bench_design"
         };
 
         static readonly Regex CountRx = new Regex(@"(\d+) (?:bright |dark )?(?:blob\(s\)|ring\(s\))", RegexOptions.CultureInvariant);
@@ -1084,6 +1084,7 @@ namespace IsvsMcp
                 case "preview_sheet": what = "this preview"; break;
                 case "vision_suite_run_images": what = "this " + (e.Str("set") ?? "image") + " run"; break;
                 case "document_job": what = "this report"; break;
+                case "bench_design": what = "this bench run (a prediction on this PC; the plan's checks count Vision Suite runs)"; break;
                 default: return null;
             }
             var st = new Step { From = p.Node, To = p.Node };

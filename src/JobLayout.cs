@@ -31,6 +31,82 @@ namespace IsvsMcp
     /// </summary>
     public static class JobLayout
     {
+
+        /// <summary>
+        /// Expands a design's "layout" (the standard layout template) into cells for an image of w x h pixels (0 when not
+        /// known), merges the hand-placed "cells" (they win at the same address), resolves {Name} references and turns
+        /// then.press into its steps. Designs without a layout pass through. import_to_vision_suite, preview_sheet and the
+        /// bench all compile a design here, so they work on the same cells.
+        /// </summary>
+        public static JsonObject ExpandDesign(JsonObject args, int w, int h, List<string> notes)
+        {
+            var layout = args.Obj("layout");
+            if (layout == null) return args;
+            var lay = JobLayout.Expand(layout, w, h);
+            var raw = (args.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
+            JobLayout.ResolveCells(raw, lay);
+            var rawAddrs = new HashSet<string>(raw.OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
+            // a hand-placed cell on the helper of an 'enable' expression would silently become that enable
+            var onHelper = lay.EnableHelpers.Where(rawAddrs.Contains).ToList();
+            if (onHelper.Count > 0)
+                throw new ToolException("Hand-placed cell(s) " + string.Join(", ", onHelper.ToArray()) + " sit where the layout put the helper cell of an 'enable' expression " +
+                                        "(right after a step row's formulas, or right of a table): move them, or give that row or column room.");
+            var merged = new List<object>();
+            int replaced = 0;
+            foreach (var c in lay.Cells.OfType<JsonObject>())
+            {
+                if (rawAddrs.Contains(CellAddr.Normalize(c.Str("cell")))) { replaced++; continue; }
+                merged.Add(c);
+            }
+            merged.AddRange(raw);
+            var copy = new JsonObject();
+            foreach (var kv in args) if (kv.Key != "layout") copy[kv.Key] = kv.Value;
+            copy["cells"] = merged;
+            var then = new List<object>(lay.Then);
+            foreach (var st in (args.Arr("then") ?? new List<object>()).OfType<JsonObject>())
+            {
+                var stc = (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
+                JobLayout.ResolveCells(stc, lay);
+                var st2 = new JsonObject(); foreach (var kv in st) if (kv.Key != "press") st2[kv.Key] = kv.Value; st2["cells"] = stc;
+                var press = st.Str("press");
+                if (press != null)
+                {
+                    // press a Train button on its own image: its build switch stays 0 in the first paste, goes to 1 with
+                    // this step's image shown (the pattern trains as the job runs on it) and back to 0
+                    if (press.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase)) press = press.Substring(8);
+                    string sw;
+                    if (!lay.Names.TryGetValue("Setting_" + press + "OnBuild", out sw))
+                        throw new ToolException("then.press '" + press + "': the layout has no button setting '" + press + "' with \"build_trigger\": true.");
+                    if (!st.Has("frame") && !st.Has("image"))
+                        throw new ToolException("then.press '" + press + "' needs the image to train on: \"frame\" (a Record/Playback frame) or \"image\" (an image file).");
+                    var addr = CellAddr.Normalize(sw.Replace("$", ""));
+                    var tpl = merged.OfType<JsonObject>().FirstOrDefault(c => CellAddr.Normalize(c.Str("cell")) == addr);
+                    if (tpl == null || !(tpl["state"] is JsonObject)) throw new ToolException("then.press '" + press + "': its switch " + addr + " is not in the design.");
+                    Func<long, JsonObject> at = val => { var c = (JsonObject)Json.Parse(Json.Write(tpl)); ((JsonObject)c["state"])["value"] = JsonNumber.From(val); return c; };
+                    ((JsonObject)tpl["state"])["value"] = JsonNumber.From(0L);
+                    stc.Add(at(1));
+                    if (!st2.Has("note")) st2["note"] = "press " + press + " on " + (st.Str("frame") != null ? "frame " + st.Str("frame") : System.IO.Path.GetFileName(st.Str("image")));
+                    then.Add(st2);
+                    then.Add(Json.Obj("note", "release " + press, "cells", new List<object> { at(0) }, "wait_ms", 300));
+                    continue;
+                }
+                then.Add(st2);
+            }
+            copy["then"] = then;
+            var v = copy.Obj("verify");
+            if (v != null)
+            {
+                // verify may name layout items too, e.g. trained_cell: "{Model_Trained}"
+                var v2 = new JsonObject();
+                foreach (var kv in v) v2[kv.Key] = kv.Value is string && ((string)kv.Value).IndexOf('{') >= 0 ? JobLayout.ResolveText((string)kv.Value, lay) : kv.Value;
+                copy["verify"] = v2;
+            }
+            notes.Add("Layout template: " + string.Join("; ", lay.Map.ToArray()) + "." + (replaced > 0 ? " " + replaced + " layout cell(s) replaced by hand-placed cells." : ""));
+            notes.Add("Named cells: " + string.Join(", ", lay.Names.Where(kv => kv.Key.Contains("_") || !lay.Names.ContainsKey("Setting_" + kv.Key) && !lay.Names.ContainsKey("Result_" + kv.Key))
+                                                                    .Select(kv => kv.Key + "=" + kv.Value.Replace("$", "")).Take(80).ToArray()));
+            return copy;
+        }
+
         // ------------------------------------------------------------------ Cognex styles
 
         static readonly int[] Charcoal = { 30, 30, 30 }, Yellow = { 255, 204, 0 }, DarkGrey = { 64, 64, 64 }, Light = { 242, 242, 242 },

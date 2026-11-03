@@ -148,7 +148,7 @@ those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the 
   colour tools are named as needing Vision Suite.
 
 Counters, shift registers and running statistics (Count, CountPassFail, ShiftRegister, ComputeStats, OneShot, Latch,
-ClockedSum, Maximum, Minimum) run image after image in the order of the run, as the filmstrip plays them. Repeat and
+ClockedSum, ClockedMax, ClockedMin, Maximum, Minimum) run image after image in the order of the run, as the filmstrip plays them. Repeat and
 RepeatUntil loops run their cells pass by pass, with GetLoopCount, GetLoopReset and StoreData. Regions are placed as
 In-Sight places them: through their fixture, bent by their Curve (360 closes a rectangle into a ring), and
 EditRegion, EditCompositeRegion (Add and Subtract in order) and EditPoint from their saved state. Colour images keep

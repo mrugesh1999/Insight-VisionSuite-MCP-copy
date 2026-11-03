@@ -276,7 +276,7 @@ namespace IsvsMcp
 
             // ---- the remaining filter types: holes filled from the region's edge, distance from a level, background
             // removal, optical density, and no type 16
-            var holes = Image(100, 100, (x, y) => x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 50 : 200) : 100);
+            var holes = Image(100, 100, (x, y) => x == 90 && y == 90 ? 141 : x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 50 : 200) : 100);
             var lights = Image(100, 100, (x, y) => x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 220 : 50) : 150);
             Func<string, string> px = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,50,50,0))";
             Func<string, string> corner = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,5,5,0))";
@@ -287,14 +287,18 @@ namespace IsvsMcp
                 "B4", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C4", corner("B4"),
                 "B5", "Filter($A$0,0,0,0,0,0,100,100,0,22,3,3,0,0,0,255,1,1,0)", "C5", corner("B5"), "D5", px("B5"),
                 "B6", "Filter($A$0,0,0,0,0,0,100,100,0,16,3,3,0,0,0,255,1,1,0)",
-                "B7", "Filter($A$0,0,0,0,48,48,10,10,0,8,3,3,0,0,0,255,1,1,0)", "C7", px("B7"));
+                "B7", "Filter($A$0,0,0,0,48,48,10,10,0,8,3,3,0,0,0,255,1,1,0)", "C7", px("B7"),
+                "B8", "Filter($A$0,0,0,0,0,0,100,100,0,13,3,3,1,0,0,255,1,1,0)", "C8", "GetThresh(B8)", "D8", corner("B8"),
+                "B9", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C9", "GetPixelValue(B9,0,Point($A$0,0,0,0,90,90,0))");
             var hq = new BenchSheet(ft).Run("holes", holes, null);
             check(n(hq, "C1") == 200 && n(hq, "D1") == 100, "Fill Dark Holes fills a dark hole inside a part and keeps the background that reaches the edge: " + why(hq, "C1") + " " + why(hq, "D1"));
             check(n(hq, "C7") == 50, "a hole that reaches the filter region's edge is not a hole: " + why(hq, "C7"));
             check(n(hq, "C3") == 70 && n(hq, "D3") == 120, "Greyscale Distance is the distance from the threshold level: " + why(hq, "C3") + " level " + why(hq, "D3"));
-            check(n(hq, "C4") == 128, "Local Median Normalization takes a flat background to 128: " + why(hq, "C4"));
+            check(n(hq, "C4") == 128 && n(hq, "C9") == 148, "Local Median Normalization: (pixel - local median) shifted right by one, plus 128: " + why(hq, "C4") + ", a pixel 41 above its median " + why(hq, "C9"));
             check(n(hq, "C5") == Math.Round(255 * Math.Log10(255.0 / 100) / Math.Log10(255)) && n(hq, "D5") > n(hq, "C5"), "Optical Density is darker for more light: " + why(hq, "C5") + " " + why(hq, "D5"));
             check(hq.Values["B6"].IsError && hq.Values["B6"].Text.Contains("no 16"), "there is no Filter type 16");
+            double meanLevel = Math.Round((100.0 * (10000 - 1600 - 1) + 141 + 200 * 1500 + 50 * 100) / 10000);
+            check(n(hq, "C8") == meanLevel && n(hq, "D8") == Math.Abs(100 - meanLevel), "Greyscale Distance with Auto Threshold takes the region's mean level: " + why(hq, "C8") + ", corner " + why(hq, "D8"));
             var lr = new BenchSheet(ft).Run("lights", lights, null);
             check(n(lr, "C2") == 50 && n(lr, "D2") == 150, "Fill Light Holes fills a light hole inside a dark part: " + why(lr, "C2") + " " + why(lr, "D2"));
 
@@ -441,6 +445,7 @@ namespace IsvsMcp
                 "B5", "RepeatUntil($A$0,$C$6,100,C5:C6)", "C5", "GetLoopCount($B$5)", "C6", "C5>=3",
                 "F7", "B5+0", "F8", "GetLoopCount($B$5)",
                 "G2", "Count($A$0,9999999,0,0)", "G1", "ClockedSum($A$0,$G$2,0,0)", "G3", "Maximum($A$0,$G$2,0,-9999999)", "G4", "Minimum($A$0,$G$2,0,9999999)",
+                "H7", "ClockedMax($A$0,$G$2,0,-16777216)", "H8", "ClockedMin($A$0,$G$2,0,16777216)",
                 "G5", "Repeat($A$0,5001,H1:H1)", "G6", "Repeat($A$0,2,G6:G7)", "H1", "1");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
@@ -456,6 +461,8 @@ namespace IsvsMcp
             check(n(0, "G1") == 0 && n(1, "G1") == 1 && n(2, "G1") == 3, "ClockedSum samples before the update: " + n(0, "G1") + " " + n(1, "G1") + " " + n(2, "G1"));
             check(n(0, "G3") == -9999999 && n(1, "G3") == 1 && n(2, "G3") == 2, "Maximum shows the largest value before this one");
             check(n(0, "G4") == 9999999 && n(2, "G4") == 1, "Minimum shows the smallest value before this one");
+            check(n(0, "H7") == 1 && n(2, "H7") == 3 && n(2, "H8") == 1, "ClockedMax and ClockedMin sample after the update, so they include this image's value: " +
+                  n(0, "H7") + " " + n(2, "H7") + " " + n(2, "H8"));
             check(runs[0].Values["G5"].IsError && runs[0].Values["G5"].Text.Contains("0-5000"), "Repeat takes 0-5000 iterations");
             check(runs[0].Values["G6"].IsError && runs[0].Values["G6"].Text.Contains("own cell"), "a loop cannot repeat its own cell");
             check(bs.DependsOnState("C2"), "a cell that reads the loop index is never replayed from a recording");
@@ -490,7 +497,8 @@ namespace IsvsMcp
                 "C23", "Event(5)",
                 "C24", "CountError($C$16)",
                 "C25", "WriteResultsBuffer($A$0,$A$0,$C$4,0,7,100)",
-                "C26", "WriteImage($A$0,$A$0,1,\"h\",\"u\",\"p\",\"imgs\",\"a:b\",2,-1,0,0)");
+                "C26", "WriteImage($A$0,$A$0,1,\"h\",\"u\",\"p\",\"imgs\",\"a:b\",2,-1,0,0)",
+                "C27", "FormatOutputBuffer(0,\"d:d\",1,1/0)", "C28", "FormatOutputBuffer(1,\"d:d\",1,1/0)", "C29", "WriteDiscrete($A$0,0,4,-1)", "C30", "C2+0");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
             var r1 = bs.Run("img1", img, null, true, "s");
@@ -522,6 +530,9 @@ namespace IsvsMcp
             check(num(r1, "C24") == 0, "an output that sends is not #ERR on the bench (the camera Online)");
             check(r1.Values["C25"].IsError && r1.Values["C25"].Text.Contains("protocol"), "WriteResultsBuffer protocol 7 is out of range");
             check(r1.Values["C26"].IsError && r1.Values["C26"].Text.Contains("file name"), "a ':' in WriteImage's file name is refused");
+            check(r1.Values["C27"].Kind == BKind.Struct && r1.Values["C27"].Obj.Fields.Count == 2 && r1.Values["C28"].IsError,
+                  "FormatOutputBuffer WithErr 0 still fills the buffer when a value is #ERR, WithErr 1 is #ERR (help)");
+            check(r1.Values["C29"].IsError && num(r1, "C30") == 5, "WriteDiscrete holds the value it wrote and refuses a negative one");
 
             // inputs=: the PLC's user data, the input bits, a discrete input edge on one image
             var before = bs.Hashes["C11"];

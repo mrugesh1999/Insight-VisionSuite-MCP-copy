@@ -2,7 +2,7 @@
 id: communications
 title: In-Sight communications and PLC integration
 covers: EtherNet/IP, PROFINET, SLMP, Modbus TCP, EtherCAT, OPC UA, Native Mode, Telnet, TCP/IP, FTP, SFTP, MQTT, UDP trigger, FormatOutputBuffer, WriteResultsBuffer, FormatInputBuffer, ReadUserDataBuffer, ReadLatchedUserDataBuffer, GetBufferData, CombineOutputBuffers, Event, WriteDiscrete, ReadDiscrete, discrete I/O, Signal Type, WriteImage, WriteData, TCPClient, TCPServer, WriteDevice, ReadSerial, WriteSerial, AutoFocus, Trigger, Job Pass/Fail cell, trigger sources, Studio 5000, RSLogix 5000, AOP, EDS, GSDML, job change, Edge AI licence, ViDi licence, FSU, CodeMeter
-sources: Communications/Cognex Rockwell Quick Start Guide ISVS 09012023.pdf (rev 1, September 2023); ISE Communications Guide/Cognex Rockwell Quick Start Guide ISE 2023 11 01.pdf (rev 1, October 2023); Communications/Integration with RSLogix v1.pdf (rev 1.0, 2017 August 11); Communications/How to Update Your IS ViDi Licenses.pdf (undated, In-Sight ViDi 1.5); Communications/Industrial_Protocols_Manual.pdf (DataMan, 2025 September 26, rev 25.3.2.2); Communications/CommunicationsAndProgramming.pdf (DataMan, 2025 September 26, rev 25.3.2.2); In-Sight Spreadsheet Help (installed, rev 26.2.0.88, 2026 August 08); In-Sight 26.2.0 FFP folder (installed); review of the user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2, anonymised)
+sources: Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (FormatOutputBuffer WithErr, WriteDiscrete); Communications/Cognex Rockwell Quick Start Guide ISVS 09012023.pdf (rev 1, September 2023); ISE Communications Guide/Cognex Rockwell Quick Start Guide ISE 2023 11 01.pdf (rev 1, October 2023); Communications/Integration with RSLogix v1.pdf (rev 1.0, 2017 August 11); Communications/How to Update Your IS ViDi Licenses.pdf (undated, In-Sight ViDi 1.5); Communications/Industrial_Protocols_Manual.pdf (DataMan, 2025 September 26, rev 25.3.2.2); Communications/CommunicationsAndProgramming.pdf (DataMan, 2025 September 26, rev 25.3.2.2); In-Sight Spreadsheet Help (installed, rev 26.2.0.88, 2026 August 08); In-Sight 26.2.0 FFP folder (installed); review of the user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2, anonymised)
 ---
 # In-Sight communications and PLC integration
 
@@ -34,7 +34,8 @@ target firmware 26.2 or newer.
 - L38 datasheet protocol list: TCP/IP, PROFINET, EtherNet/IP, SLMP, Modbus TCP, (S)FTP, RS-232C.
 
 ## Sending results to the PLC (spreadsheet)
-1. FormatOutputBuffer(WithErr, Format, Value1, ...) packs cells. Type codes: b bit (1 byte), i int8, u uint8, il int16, ul uint16,
+1. FormatOutputBuffer(WithErr, Format, Value1, ...) packs cells. WithErr 0 (default) puts the data in the buffer even when an input
+   is #ERR; 1 makes the cell #ERR and stores nothing (help; what an #ERR value becomes in the buffer is not documented). Type codes: b bit (1 byte), i int8, u uint8, il int16, ul uint16,
    d int32, f float32, uq uint64, sN string of N bytes, ~sN byte-swapped string; colon separated, e.g. "d:d:f:d:s32". The Format
    argument is limited to 256 characters; split long layouts across buffers with offsets ("0il:2il:4il").
 2. WriteResultsBuffer(Event, InspectionID, Buffer, ResultCode, Protocol, ByteWordOrder): Event usually $A$0 (or an Event/Button
@@ -71,6 +72,7 @@ profiles connect up to 496 bytes. Modbus TCP: Inspection Results words 6-2004, U
   decimal of the written bits, bit 0 = StartBit. The 26.2 help syntax line omits Value, but its parameter table and its
   'Write Multiple Output Lines' example use all six arguments: `WriteDiscrete($A$0,0,4,$D$3,0,0)`. OverrideOutputDelay only
   works when Output Delay is enabled in Discrete I/O Settings; otherwise the cell returns #ERR. The user's jobs pass 4.
+  Value is a positive integer; the cell holds the value written, or #ERR for an invalid input (help).
 - `ReadDiscrete(Event, StartBit, NumberOfBits)` returns the decimal of the input bits. `Event(100+n)` fires on the rising
   edge of discrete input n (`Event(101)` = IN1).
 - Discrete outputs run Online only. In the emulator or offline the cells show `#ERR Discrete output functions cannot run

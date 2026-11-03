@@ -175,15 +175,19 @@ namespace IsvsMcp
 
         static BVal WriteDiscreteValue(BVal[] av, BenchEval ev)
         {
-            // WriteDiscrete(Event, StartBit, NumberOfBits, Value[, OverrideOutputDelay, OutputDelayMs]); Online only
+            // WriteDiscrete(Event, StartBit, NumberOfBits, Value[, OverrideOutputDelay, OutputDelayMs]); Online only. Value is a
+            // positive integer, the decimal of the bits written; the cell holds the value written, #ERR for an invalid input
             if (av.Length < 4 || av.Length > 6)
                 return BVal.E("Error in input arguments: WriteDiscrete takes Event, Start Bit, Number of Bits, Value[, Override Output Delay, Output Delay] (the help's syntax line leaves Value out)");
-            if (!Fires(av[0])) return NotSent(ev, "WriteDiscrete");
+            object last;
+            ev.State.TryGetValue("written|" + Norm(ev.CurrentAddr ?? ""), out last);
+            if (!Fires(av[0])) { NotSent(ev, "WriteDiscrete"); return last as BVal ?? BVal.N(0); }
             var err = FirstErrorFrom(av, 1);
             if (err != null) return NotWritten(ev, "WriteDiscrete", err);
             double s = Num(av[1]), n = Num(av[2]), v = Num(av[3]);
             if (!IsInt(s) || !IsInt(n) || s < 0 || n < 1 || s + n > 16) return BVal.E("Input argument is out of range: start bit " + av[1].Show() + ", " + av[2].Show() + " bit(s)");
             if (double.IsNaN(v)) return BVal.E("Error in input arguments: the Value '" + av[3].Show() + "' is not a number");
+            if (v < 0) return NotWritten(ev, "WriteDiscrete", BVal.E("Input argument is out of range: the Value " + av[3].Show() + " is negative (a positive integer, the decimal of the bits)"));
             long word = (long)Math.Truncate(v);
             var notes = new List<string>();
             if (v != word) notes.Add("the fraction of " + Fmt(v) + " is dropped");
@@ -192,12 +196,17 @@ namespace IsvsMcp
             var lines = new StringBuilder();
             for (int i = 0; i < (int)n; i++) lines.Append(i == 0 ? "" : " ").Append("OUT").Append((int)s + i).Append('=').Append((word >> i) & 1);
             if (av.Length > 4 && Num(av[4]) != 0) notes.Add("output delay " + Fmt(Arg(av, 5, 0)) + " ms, which needs Output Delay enabled in Discrete I/O Settings (else #ERR)");
-            return Sent(ev, "WriteDiscrete", lines + " (value " + (word & max) + ")" + (notes.Count > 0 ? "; " + string.Join("; ", notes.ToArray()) : ""), true);
+            Sent(ev, "WriteDiscrete", lines + " (value " + (word & max) + ")" + (notes.Count > 0 ? "; " + string.Join("; ", notes.ToArray()) : ""), true);
+            var written = BVal.N(word);
+            ev.State["written|" + Norm(ev.CurrentAddr ?? "")] = written;
+            return written;
         }
 
         static BVal OutputBuffer(BVal[] av)
         {
-            // FormatOutputBuffer(WithErr, Format, Value1, ...): one type per value, b i u il ul d f uq sN ~sN, colon separated
+            // FormatOutputBuffer(WithErr, Format, Value1, ...): one type per value, b i u il ul d f uq sN ~sN, colon separated.
+            // WithErr 0 (the default) puts the data in the buffer even when an input is #ERR; 1 makes the cell #ERR and
+            // stores nothing (help)
             if (av.Length < 2) return BVal.E("Error in input arguments: FormatOutputBuffer takes WithErr, Format, Value1, ...");
             if (av[1].IsError) return av[1];
             var format = av[1].Kind == BKind.Text ? av[1].Text : null;
@@ -210,11 +219,14 @@ namespace IsvsMcp
             if (types.Count != values.Count)
                 return BVal.E("Error in input arguments: the format lists " + types.Count + " type(s) for " + values.Count + " value(s); give one type per value, in order");
             var e = FirstError(values);
-            if (e != null) return e;
+            bool withErr = av[0].IsError || Num(av[0]) != 0;
+            if (e != null && withErr) return e;
             int at = 0;
             for (int i = 0; i < types.Count; i++)
             {
-                var f = TypedField(types[i], values[i], ref at);
+                // with WithErr 0 an #ERR value still takes its place; what the camera puts there is not documented, 0 is shown
+                var f = TypedField(types[i], values[i].IsError ? BVal.N(0) : values[i], ref at);
+                if (f != null && values[i].IsError) f.Note = "#ERR: WithErr 0 still sends the buffer; the help does not say what this field holds";
                 if (f == null) return BVal.E("Error in input arguments: format type '" + types[i] + "' is not one of b, i, u, il, ul, d, f, uq, sN or ~sN");
                 if (f.Type == "?") return BVal.E("Error in input arguments: '" + values[i].Show() + "' is not a number for type " + types[i]);
                 fields.Add(f);

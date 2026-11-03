@@ -1094,7 +1094,7 @@ namespace IsvsMcp
             "GetThresh", "GetChi2", "GetSigma", "GetNPointsUsed", "GetNPointUsed", "GetMaxDist", "GetMaxDistIndex", "GetContrast",
             // values kept between images (run in image order) and their getters
             "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString",
-            "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset",
+            "ClockedSum", "ClockedMax", "ClockedMin", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset",
             "GetValue", "GetLatest", "GetMean", "GetMin", "GetMax", "GetSum", "GetSDev", "GetRange", "GetVariance", "GetNumSamples",
             "GetErrorCount", "GetPassCount", "GetFailCount", "GetTotalCount",
             // graphics and displays: they draw, nothing reads their value
@@ -1155,11 +1155,10 @@ namespace IsvsMcp
             "GetExposureTimestamp", "Now", "GetClock", "Rand"
         };
 
-        /// <summary>Values kept between images the bench does not model: image latches, and ClockedMax / ClockedMin, whose
-        /// card does not say whether they sample before or after the update (no field job uses them).</summary>
+        /// <summary>Values kept between images the bench does not model: image latches.</summary>
         static readonly HashSet<string> StateFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "LatchImage", "ClockedMax", "ClockedMin"
+            "LatchImage"
         };
 
         /// <summary>Functions that keep values between images, which the bench runs image after image in the order of the
@@ -1168,7 +1167,7 @@ namespace IsvsMcp
         static readonly HashSet<string> StatefulFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString",
-            "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset"
+            "ClockedSum", "ClockedMax", "ClockedMin", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset"
         };
 
         public static bool IsStateful(string name) { return StatefulFns.Contains(name); }
@@ -1184,7 +1183,7 @@ namespace IsvsMcp
             if (name.StartsWith("Train", StringComparison.OrdinalIgnoreCase) && FunctionClass(name) == BenchSheet.Vision) return "training";
             if (name.StartsWith("Write", StringComparison.OrdinalIgnoreCase) || Formula.CommsFunctions.Contains(name)) return "outputs";
             if (string.Equals(name, "LatchImage", StringComparison.OrdinalIgnoreCase)) return "kept between images (an image latch)";
-            if (StateFns.Contains(name)) return "kept between images (when it samples its value is not documented)";
+            if (StateFns.Contains(name)) return "kept between images";
             return null;
         }
 

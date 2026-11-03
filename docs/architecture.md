@@ -74,7 +74,7 @@ design --JobLayout.ExpandDesign + PressByName + JobBuilder (+ the dry run's vali
   out to say how close the bench comes ("Check against the recording").
 - **Only what the job needs**: a run starts from the `Result_*` cells and the cells nothing reads (graphics last), so a
   tool whose readers are all recorded is never needed itself. Loops run first (`BenchSheet.TopLoops`), so the cells they
-  repeat hold their last pass. Timing, other training, image latches and ClockedMax/ClockedMin are never run
+  repeat hold their last pass. Timing, other training and image latches are never run
   (`Bench.SkipReason`); a read without an input is listed as one.
 - **Semantics**: errors spread to every dependent cell (also through `If`), except `ErrFree` and `CountError`; a
   disabled cell is an error on the bench (on the camera it keeps its last value); angles are clockwise on screen.
@@ -93,7 +93,7 @@ design --JobLayout.ExpandDesign + PressByName + JobBuilder (+ the dry run's vali
   EditCompositeRegion read the relative set of their saved state (Y before X) and place it by their fixture arguments;
   EditPoint is read only when its state has the same layout (approximate); a Polygon subregion is not decoded.
 - **Values kept between images** (`BenchState.cs`): Count, CountPassFail, Accumulate, ShiftRegister, ComputeStats,
-  OneShot, Latch, ClockedSum, Maximum, Minimum and StoreData hold their state per run sequence (`BenchSheet.Run(..., sequence)`; bench_design gives each sweep
+  OneShot, Latch, ClockedSum, ClockedMax, ClockedMin, Maximum, Minimum and StoreData hold their state per run sequence (`BenchSheet.Run(..., sequence)`; bench_design gives each sweep
   combination its own) and update once per image, in the order of the run. A cell that depends on them
   (`DependsOnState`) is never replayed from a recording, cached or compared. `Repeat` / `RepeatUntil` (`Bench.Loop`)
   forget and work out their range again per pass, with the pass's index and reset in `BenchEval.ActiveLoops`.

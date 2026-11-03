@@ -33,6 +33,7 @@ namespace IsvsMcp
             try { Histograms(check); } catch (Exception ex) { fails.Add("histograms threw: " + ex); }
             try { HashesAndRecordings(check); } catch (Exception ex) { fails.Add("hashes and recordings threw: " + ex); }
             try { Tools(check); } catch (Exception ex) { fails.Add("tools threw: " + ex); }
+            try { History(check); } catch (Exception ex) { fails.Add("values kept between images threw: " + ex); }
             try { Demo(check, demoFolder, load); } catch (Exception ex) { fails.Add("demo threw: " + ex); }
             foreach (var f in fails) Console.WriteLine("FAIL " + f);
             Console.WriteLine("bench selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
@@ -264,6 +265,73 @@ namespace IsvsMcp
             check(near(n(fx, "C8"), 40, 1e-9) && near(n(fx, "C9"), 50, 1e-9) && near(Math.Abs(n(fx, "C10")), 90, 1e-9), "LineToLine: the crossing and the right angle: " + why(fx, "C8") + ", " + why(fx, "C9") + " " + why(fx, "C10"));
             check(near(n(fx, "C11"), 20, 1e-9) && near(n(fx, "C12"), 10, 1e-9) && near(n(fx, "C13"), 60, 1e-9), "LineToCircle, MidLineToMidLine, SegmentFromLines: " + why(fx, "C11") + " " + why(fx, "C12") + " " + why(fx, "C13"));
             check(fx.Values["B9"].IsError, "one #ERR point makes the fit #ERR, as in Vision Suite");
+
+            // ---- fixtures, sorted blobs, pixels
+            var hx = NewSheet(
+                "B1", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,128,0,1,1,0,10,1000000,0)",
+                "B2", "Point($A$0,0,0,0,290,190,0)", "B3", "SortBlobs(B1,0,4,B2,0)", "C3", "GetX(B3,0)", "C4", "GetNFound(B3)",
+                "B4", "SortBlobs(B1,0,1,B2,0)",
+                "B5", "Fixtures(B1,B2)", "C5", "GetNFound(B5)", "C6", "GetX(B5,1)", "C7", "GetX(B5,0)",
+                "C8", "GetPixelValue($A$0,0,Point($A$0,0,0,0,130,80,0))", "C9", "GetPixelValue($A$0,0,Point($A$0,0,0,0,30,30,0))");
+            var hr = new BenchSheet(hx).Run("h", bimg, null);
+            check(near(n(hr, "C3"), 285, 0.01) && n(hr, "C4") == 3, "SortBlobs by distance from the fixture: the corner blob first: " + why(hr, "C3"));
+            check(hr.Missing.ContainsKey("B4"), "a Sort By code that is not documented needs Vision Suite");
+            check(n(hr, "C5") == 2 && n(hr, "C6") == 290 && near(n(hr, "C7"), 130, 0.01), "Fixtures from a blob and a point: " + why(hr, "C5") + " " + why(hr, "C6") + " " + why(hr, "C7"));
+            check(n(hr, "C8") == 10 && n(hr, "C9") == 200, "GetPixelValue: in the hole and on the square: " + why(hr, "C8") + " " + why(hr, "C9"));
+
+            // ---- colour: red on the left, blue on the right
+            var col = Image(100, 50, (x, y) => x < 50 ? 76 : 29);
+            col.R = new byte[col.Px.Length]; col.G = new byte[col.Px.Length]; col.B = new byte[col.Px.Length];
+            for (int k = 0; k < col.Px.Length; k++) { bool left = k % 100 < 50; col.R[k] = (byte)(left ? 255 : 0); col.B[k] = (byte)(left ? 0 : 255); }
+            var cs = NewSheet(
+                "B1", "ExtractColorHistogram($A$0,0,0,0,0,0,50,50,0,0,0,0)", "B2", "ExtractColorHistogram($A$0,0,0,0,50,0,50,50,0,0,0,0)",
+                "C1", "HistMean(B1,0,255,0)", "C2", "HistMean(B1,0,255,2)", "C3", "HistMean(B1,0,255,3)",
+                "C4", "HistMean(B2,0,255,3)", "C5", "HistMean(B2,0,255,4)", "C6", "HistMean(B2,0,255,5)", "C7", "HistCount(B2,0,255)");
+            var cr = new BenchSheet(cs).Run("c", col, null);
+            check(n(cr, "C1") == 255 && n(cr, "C2") == 0 && n(cr, "C3") == 0, "a red region: R 255, B 0, hue 0: " + why(cr, "C1") + " " + why(cr, "C2") + " " + why(cr, "C3"));
+            check(n(cr, "C4") == 170 && n(cr, "C5") == 255 && n(cr, "C6") == 85 && n(cr, "C7") == 2500, "a blue region: hue 240 degrees = 170, saturation 255, intensity 85: " + why(cr, "C4") + " " + why(cr, "C5") + " " + why(cr, "C6"));
+        }
+
+        /// <summary>Counters, registers and statistics over a sequence of images (levels 10, 20, 30, 5).</summary>
+        static void History(Action<bool, string> check)
+        {
+            var sh = NewSheet(
+                "B1", "ExtractHistogram($A$0,0,0,0,0,0,4,4,0,0,0,0)", "B2", "HistMean(B1,0,255)",
+                "C1", "CountPassFail($A$0,B2>15,0)", "C2", "GetPassCount(C1)", "C3", "GetFailCount(C1)", "C4", "GetTotalCount(C1)",
+                "D1", "ShiftRegister($A$0,B2,3,0)", "D2", "GetValue(D1,0)", "D3", "GetValue(D1,1)", "D4", "GetMean(D1)", "D5", "GetValue(D1,2)",
+                "E1", "ComputeStats($A$0,B2,0)", "E2", "GetMean(E1)", "E3", "GetMax(E1)", "E4", "GetNumSamples(E1)",
+                "F1", "OneShot(B2>15)", "G1", "Count($A$0,9999999,0,0)", "G2", "G1+0", "H1", "Accumulate($A$0,B2,0,0)",
+                "I1", "B2>25", "I2", "Latch(I1,B2)", "J1", "CountPassFail($A$0,B4,0)", "J2", "GetErrorCount(J1)", "B4", "Abs(1/(B2-30))");
+            var bs = new BenchSheet(sh);
+            var levels = new[] { 10, 20, 30, 5 };
+            var seen = new List<string>();
+            BenchResult r = null;
+            foreach (var lv in levels)
+            {
+                r = bs.Run("i" + lv, Image(4, 4, (x, y) => lv), null, true, "a");
+                Func<string, string> v = a => { BVal x; return r.Values.TryGetValue(a, out x) ? (x.IsError ? "#ERR" : x.Show()) : "?"; };
+                seen.Add(v("F1") + "/" + v("G2") + "/" + v("H1") + "/" + v("I2") + "/" + v("D3"));
+            }
+            Func<string, double> n = a => { BVal x; return r.Values.TryGetValue(a, out x) && !x.IsError ? Bench.Num(x) : double.NaN; };
+            check(n("C2") == 2 && n("C3") == 2 && n("C4") == 4, "CountPassFail over 4 images: 2 pass, 2 fail: " + n("C2") + " " + n("C3") + " " + n("C4"));
+            check(n("D2") == 5 && n("D3") == 30 && n("D5") == 20 && Math.Abs(n("D4") - 55.0 / 3) < 1e-9, "ShiftRegister keeps the last 3, newest first: " + n("D2") + " " + n("D3") + " " + n("D5") + " mean " + n("D4"));
+            check(Math.Abs(n("E2") - 16.25) < 1e-9 && n("E3") == 30 && n("E4") == 4, "ComputeStats since the start: " + n("E2") + " " + n("E3") + " " + n("E4"));
+            check(string.Join(" ", seen.ToArray()) == "0/1/10/0/10 1/2/30/0/10 0/3/60/30/20 0/4/65/30/30",
+                  "OneShot, Count, Accumulate, Latch and the previous value, image by image: " + string.Join(" ", seen.ToArray()));
+            check(n("J2") == 1, "an #ERR value counts as an error in CountPassFail: " + n("J2"));
+            // the first image of the register fills every step
+            var first = new BenchSheet(sh).Run("one", Image(4, 4, (x, y) => 7), null, true, "x");
+            check(Bench.Num(first.Values["D5"]) == 7 && Bench.Num(first.Values["D3"]) == 7, "the first value fills every step of a ShiftRegister");
+            // another sequence (a sweep combination) keeps its own history; a reset starts afresh
+            var other = bs.Run("i10", Image(4, 4, (x, y) => 10), null, true, "b");
+            check(Bench.Num(other.Values["G2"]) == 1, "each run sequence counts on its own: " + other.Values["G2"].Show());
+            bs.ResetState();
+            var again = bs.Run("i10", Image(4, 4, (x, y) => 10), null, true, "a");
+            check(Bench.Num(again.Values["G2"]) == 1, "ResetState starts the counters afresh: " + again.Values["G2"].Show());
+            // a recorded value of a counter is Vision Suite's history, not the bench's: never replayed
+            var rec = new Dictionary<string, BVal> { { bs.Hashes["G1"], BVal.N(999) }, { bs.Hashes["H1"], BVal.N(999) } };
+            var withRec = bs.Run("i20", Image(4, 4, (x, y) => 20), rec, true, "a");
+            check(Bench.Num(withRec.Values["G2"]) == 2 && Bench.Num(withRec.Values["H1"]) == 30, "counters are worked out from the bench's own history, not replayed");
         }
 
         static void HashesAndRecordings(Action<bool, string> check)

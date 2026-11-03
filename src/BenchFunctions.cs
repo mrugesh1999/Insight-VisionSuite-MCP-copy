@@ -20,6 +20,9 @@ namespace IsvsMcp
                 case BKind.Text:
                     double d;
                     return double.TryParse(v.Text, NumberStyles.Float, Inv, out d) ? d : double.NaN;
+                case BKind.Struct:
+                    // a Count reads as its count in arithmetic
+                    return v.Obj.F != null && v.Obj.F.ContainsKey("value") ? v.Obj.F["value"] : double.NaN;
                 default: return double.NaN;
             }
         }
@@ -146,6 +149,8 @@ namespace IsvsMcp
         static BVal Call(string name, List<Node> args, BenchEval ev)
         {
             var fn = name.ToLowerInvariant();
+            // values kept between images (BenchState.cs)
+            if (IsStateful(name)) return Stateful(name, fn, args, ev);
             // functions that look at errors or at the reference itself, not at the value
             switch (fn)
             {
@@ -429,6 +434,9 @@ namespace IsvsMcp
                 case "gettrained": case "getperimeter": case "getelongation": case "getholes": case "getcolor": case "getminx": case "getmaxx":
                 case "getminy": case "getmaxy": case "getthresh": case "getchi2": case "getsigma": case "getnpointsused": case "getnpointused":
                 case "getmaxdist": case "getmaxdistindex": case "getcontrast":
+                case "getvalue": case "getlatest": case "getmean": case "getmin": case "getmax": case "getsum": case "getsdev":
+                case "getrange": case "getvariance": case "getnumsamples": case "geterrorcount": case "getpasscount": case "getfailcount":
+                case "gettotalcount":
                     return Getter(name, fn, av);
                 case "extracthistogram":
                     return ExtractHistogram(av, ev);
@@ -446,6 +454,10 @@ namespace IsvsMcp
                 case "linetocircle": return LineToCircle(av);
                 case "midlinetomidline": return MidLineToMidLine(av);
                 case "segmentfromlines": return SegmentFromLines(av);
+                case "fixtures": return FixturesOf(av);
+                case "sortblobs": return SortBlobs(av, ev);
+                case "getpixelvalue": return PixelValue(av);
+                case "extractcolorhistogram": return ExtractColorHistogram(av);
             }
             if (fn.StartsWith("hist")) return HistFunction(name, fn, av);
             return BVal.E("needs Vision Suite: " + name);
@@ -633,6 +645,8 @@ namespace IsvsMcp
             if (av[0].Kind != BKind.Struct) return BVal.E(name + ": '" + av[0].Show() + "' is not a structure");
             var o = av[0].Obj;
             int i = (int)Arg(av, 1, 0);
+            var sg = StateGetter(name, fn, o, av);
+            if (sg != null) return sg;
             if (fn == "gettrained") return o.Type == "Pattern" ? BVal.N(o.Field("trained", 1)) : BVal.E(name + " does not read a " + o.Type);
             if (o.Items != null)
             {
@@ -828,6 +842,13 @@ namespace IsvsMcp
             var h = av[0].Obj.Hist;
             bool pct = fn == "histheadpercentage" || fn == "histtailpercentage";
             int a0 = pct ? 2 : 1;
+            // a colour histogram: the channel follows First and Last (0 R, 1 G, 2 B, 3 H, 4 S, 5 I)
+            if (av[0].Obj.Channels != null && av.Length > a0 + 2)
+            {
+                int ch = (int)Arg(av, a0 + 2, 5);
+                if (ch < 0 || ch > 5) return BVal.E(name + ": channel " + ch + " (0 R, 1 G, 2 B, 3 H, 4 S, 5 I)");
+                h = av[0].Obj.Channels[ch];
+            }
             int first = (int)Math.Max(0, Math.Min(255, Arg(av, a0, 0))), last = (int)Math.Max(0, Math.Min(255, Arg(av, a0 + 1, 255)));
             if (first > last) { var t = first; first = last; last = t; }
             long count = 0;

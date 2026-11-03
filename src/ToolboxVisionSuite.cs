@@ -75,6 +75,7 @@ namespace IsvsMcp
                         "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
+                    "on_camera", S.Bool("Build on the camera Vision Suite is connected to (replaces the job open on it; default false: builds go to the emulator). Only when the user asked to load the job onto that camera."),
                     "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
                                    "save once at the end (an edit with save_as and no cells only saves, and needs no base_job: e.g. a build whose save timed out). " +
                                    "Every save runs the job again and moves the filmstrip to its first frame. Default true."),
@@ -439,6 +440,11 @@ namespace IsvsMcp
             // a job that logs a CSV line per image on the emulator's storage is run the engineer's way: show each image,
             // read its line; nothing is saved and the job is never re-opened
             var log = string.Equals(jobName.Trim(), Path.GetFileNameWithoutExtension(jobFile), StringComparison.OrdinalIgnoreCase) ? FindJobLog(jobFile, title) : null;
+            // a camera verifies: its results are read from the grid as it runs; a recording (a saved copy per image) is made
+            // on the emulator, where Save As writes to this PC
+            if ((args.Bool("record") || string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase)) && !OnEmulator(title))
+                throw new ToolException("Vision Suite runs this job on " + DeviceOf(title) + ", a camera. Record on the emulator (record=true saves a copy of the job per image): " +
+                                        "connect it (workspace_setup action='connect'), run the training images with record=true there, then verify on the camera without record.");
             return Tasks.Run("vision_suite_run_images", say =>
             {
                 var list = frames;
@@ -508,7 +514,10 @@ namespace IsvsMcp
                 finally { records.Flush(); }
                 if (matched != null && done != null && done.Evidence != null) TagFrameSets(done, matched, sets);
                 // where the times come from: the emulator on this PC times nothing a camera does, so the plan only reports them
-                if (done != null && done.Evidence != null) done.Evidence["emulator"] = emulator;
+                if (done != null && done.Evidence != null) { done.Evidence["emulator"] = emulator; done.Evidence["device"] = DeviceOf(title); }
+                if (done != null && !emulator)
+                    done.Text("Ran on " + DeviceOf(title) + ", a camera: the inspection times above are the camera's, and the plan holds them to the time budget. " +
+                              "Acquisition (exposure, gain, lighting) is the camera's own here; images it records can join the image sets (image_sets action='move').");
                 // what the bench predicted for this design, against what Vision Suite decided
                 if (done != null && done.Evidence != null)
                 {
@@ -530,6 +539,15 @@ namespace IsvsMcp
 
         /// <summary>True when the job open in Vision Suite runs on the emulator of this PC ("Job@&lt;this PC's name&gt;"), not on a
         /// camera ("Job@IS2802M-..."): its inspection times then say nothing about the camera's.</summary>
+        /// <summary>The device a job tab runs on ("Cap@IS3805-01" -> "IS3805-01"); "this PC's emulator" for the emulator.</summary>
+        internal static string DeviceOf(string title)
+        {
+            if (OnEmulator(title)) return "this PC's emulator";
+            int at = (title ?? "").LastIndexOf('@');
+            var d = at < 0 ? "" : title.Substring(at + 1).Trim();
+            return d.Length > 0 ? d : "the device";
+        }
+
         internal static bool OnEmulator(string title)
         {
             int at = (title ?? "").LastIndexOf('@');
@@ -1893,6 +1911,13 @@ namespace IsvsMcp
                 catch (Exception ex) { Log.Write("Could not save the design: " + ex.Message); }
             }
             var baseForDesign = baseJob;
+            // a build replaces the job open in Vision Suite: on a camera that is the job the line runs, so only on purpose
+            string openTitle = null;
+            try { openTitle = VisionSuiteImport.CurrentJobTitle(VisionSuiteUi.MainWindow()); } catch (Exception) { }
+            if (!string.IsNullOrEmpty(openTitle) && openTitle.Contains("@") && !OnEmulator(openTitle) && !args.Bool("on_camera"))
+                throw new ToolException("Vision Suite's spreadsheet editor is connected to " + DeviceOf(openTitle) + ", a camera: this build would replace the job on the camera. " +
+                                        "Build on the emulator (close the camera's job tab in Vision Suite, then workspace_setup action='connect'), or, when the user asked to " +
+                                        "load the job onto this camera, pass on_camera=true (the camera's open job is backed up first, as on the emulator).");
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 plan.OnStep = say;

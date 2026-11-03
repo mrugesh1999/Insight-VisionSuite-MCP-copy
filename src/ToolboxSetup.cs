@@ -68,6 +68,7 @@ namespace IsvsMcp
                     "job_file", S.Str("A different .jobx than the newest one in the project folder, or 'new' to build a new job from scratch (in its own new folder)."),
                     "image_folder", S.Str("A different image folder (or one image) than the one found in the project folder."),
                     "switch_emulator", S.Bool("ready: if an emulator for another camera model is running, back up the open job, stop it and start the chosen model (default false)."),
+                    "device", S.Str("connect: a camera to connect the spreadsheet editor to instead of the emulator, by its name or IP address as Vision Suite's Home page lists it. For verification runs on the camera (vision_suite_run_images); builds stay on the emulator unless on_camera=true."),
                     "remember", S.Bool("Remember these choices for next time (default true)."))),
                 Handler = WorkspaceSetup
             });
@@ -344,7 +345,7 @@ namespace IsvsMcp
             {
                 var log = new List<string>();
                 Action<string> step = s => { log.Add(s); say(s); };
-                try { RunSetupAction(action, ch, step, switchEmu); }
+                try { RunSetupAction(action, ch, step, switchEmu, string.IsNullOrWhiteSpace(args.Str("device")) ? null : args.Str("device").Trim()); }
                 catch (ToolException ex) { log.Add("STOPPED: " + ex.Message); var r = CheckResult(ch, notes, string.Join("\n", log.ToArray()), false); r.IsError = true; return r; }
                 var done = CheckResult(ch, notes, string.Join("\n", log.ToArray()), false);
                 if (action == "ready" && done.Structured.Bool("ready")) Session.Note("ready", "Workspace ready: " + ch.Model + " emulator (In-Sight " + ch.Version + ")");
@@ -370,7 +371,7 @@ namespace IsvsMcp
             return VisionSuiteImport.CurrentJobTitle(main);
         }
 
-        private void RunSetupAction(string action, Choices ch, Action<string> step, bool switchEmulator)
+        private void RunSetupAction(string action, Choices ch, Action<string> step, bool switchEmulator, string device = null)
         {
             bool all = action == "ready";
             if (all)
@@ -405,7 +406,7 @@ namespace IsvsMcp
             if (all || action == "connect" || action == "switch_emulator")
             {
                 string fw;
-                step(Setup.ConnectSpreadsheet(step, out fw));
+                step(Setup.ConnectSpreadsheet(step, out fw, action == "connect" ? device : null));
                 if (fw != null) step("Device firmware: " + fw + (Setup.VersionMatches(fw.Split(' ')[0], ch.Version) ? "" : "  (NOT " + ch.Version + ")"));
             }
             if ((all && !ch.NewJob && !string.IsNullOrEmpty(ch.Job)) || action == "open_job")
@@ -515,8 +516,9 @@ namespace IsvsMcp
                     var device = job.Substring(job.IndexOf('@') + 1).Trim();
                     if (job.Contains("@") && device.Length > 0 && !VisionSuiteImport.OnEmulator(job))
                         add("device", "Connected to the emulator", "warn", "connected to " + device + ", a camera, not the emulator on this PC",
-                            "Builds, test runs and Edge AI training run on the " + ch.Model + " emulator: close the camera's job tab in Vision Suite (the job stays on the camera), " +
-                            "then workspace_setup action='connect'. Images recorded on the camera: add them to the image sets (image_sets action='move').", null);
+                            "Verification runs work on the camera (vision_suite_run_images: the camera's own acquisition and inspection times). Builds, recordings and Edge AI " +
+                            "training go to the " + ch.Model + " emulator: close the camera's job tab in Vision Suite (the job stays on the camera), then workspace_setup " +
+                            "action='connect'. Images recorded on the camera: add them to the image sets (image_sets action='move').", null);
                 }
                 foreach (var d in VisionSuiteUi.Dialogs()) { try { dialogs.Add(d.Current.Name); } catch (Exception) { } }
                 dialogs = dialogs.Where(n => n != "Emulator Configuration").ToList();

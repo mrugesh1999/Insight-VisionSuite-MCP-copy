@@ -23,6 +23,17 @@
   (`stand_ins`). Edge AI, ID and OCR readers, InspectEdge, Caliper, bead and colour tools are listed as needing Vision
   Suite; timing, outputs and other training are never run on the bench. The demo benches with no stand-in at all: the
   bench's PatMax finds the 24 rings (23 where one is missing) and every image decides as the README says.
+- **Values kept between images on the bench.** Count, CountPassFail, Accumulate, ShiftRegister (GetValue and its
+  statistics), ComputeStats, OneShot, Latch and LatchString run image after image in the order of the run, each sweep
+  combination with its own history, so a previous-against-current check, a counter or a rolling limit is benched too.
+  Also Fixtures, SortBlobs (Sort By 4), GetPixelValue, and colour: colour images keep their R, G, B planes and
+  ExtractColorHistogram gives the R, G, B, H, S, I channels to the Hist* getters.
+- **A camera as the verification target.** `workspace_setup action='connect' device=<name or IP>` connects the
+  spreadsheet editor to a camera from Vision Suite's device list (an unknown or ambiguous name is refused with the
+  devices listed). Runs there read the grid, say the times are the camera's (the plan holds them to the budget) and
+  refuse `record` (record on the emulator). `import_to_vision_suite` builds on a camera only with `on_camera=true`, so
+  the job a line runs is never replaced by accident; Edge AI training and delivery stay on the emulator. The setup
+  checklist says verification runs work on a camera.
 - **Predicted against verified.** The bench never runs the held-back test images, and the plan records its runs but
   counts none: Vision Suite decides. A Vision Suite run of a design the bench predicted ends with *Bench check: Vision
   Suite decided N of M image(s) the way the bench predicted*, naming the ones that differ. On recorded images the bench

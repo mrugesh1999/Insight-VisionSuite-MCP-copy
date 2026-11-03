@@ -36,6 +36,7 @@ namespace IsvsMcp
             try { History(check); } catch (Exception ex) { fails.Add("values kept between images threw: " + ex); }
             try { EventsAndComms(check); } catch (Exception ex) { fails.Add("events and comms threw: " + ex); }
             try { Loops(check); } catch (Exception ex) { fails.Add("loops threw: " + ex); }
+            try { BentRegions(check); } catch (Exception ex) { fails.Add("bent regions threw: " + ex); }
             try { Demo(check, demoFolder, load); } catch (Exception ex) { fails.Add("demo threw: " + ex); }
             foreach (var f in fails) Console.WriteLine("FAIL " + f);
             Console.WriteLine("bench selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
@@ -271,7 +272,31 @@ namespace IsvsMcp
             check(n(fr, "C2") == 60 && n(fr, "C3") == 60, "a 3 x 3 median removes the salt noise: " + why(fr, "C2") + " / " + why(fr, "C3"));
             check(n(fr, "C4") == 255 && n(fr, "C5") > 60 && n(fr, "C5") <= 160, "an automatic binarize makes the bright side white: " + why(fr, "C4") + " at " + why(fr, "C5"));
             check(n(fr, "C6") == 195, "invert: " + why(fr, "C6"));
-            check(fr.Missing.ContainsKey("B7") && fr.QualityOf("B7") == 2, "a filter type the bench does not model needs Vision Suite: " + string.Join(", ", fr.Missing.Values.ToArray()));
+            check(fr.Values["B7"].Kind == BKind.Struct && fr.Missing.Count == 0, "every documented Filter type runs on the bench (Fill Dark Holes)");
+
+            // ---- the remaining filter types: holes filled from the region's edge, distance from a level, background
+            // removal, optical density, and no type 16
+            var holes = Image(100, 100, (x, y) => x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 50 : 200) : 100);
+            var lights = Image(100, 100, (x, y) => x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 220 : 50) : 150);
+            Func<string, string> px = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,50,50,0))";
+            Func<string, string> corner = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,5,5,0))";
+            var ft = NewSheet(
+                "B1", "Filter($A$0,0,0,0,0,0,100,100,0,8,3,3,0,0,0,255,1,1,0)", "C1", px("B1"), "D1", corner("B1"),
+                "B2", "Filter($A$0,0,0,0,0,0,100,100,0,9,3,3,0,0,0,255,1,1,0)", "C2", px("B2"), "D2", corner("B2"),
+                "B3", "Filter($A$0,0,0,0,0,0,100,100,0,13,3,3,0,120,0,255,1,1,0)", "C3", px("B3"), "D3", "GetThresh(B3)",
+                "B4", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C4", corner("B4"),
+                "B5", "Filter($A$0,0,0,0,0,0,100,100,0,22,3,3,0,0,0,255,1,1,0)", "C5", corner("B5"), "D5", px("B5"),
+                "B6", "Filter($A$0,0,0,0,0,0,100,100,0,16,3,3,0,0,0,255,1,1,0)",
+                "B7", "Filter($A$0,0,0,0,48,48,10,10,0,8,3,3,0,0,0,255,1,1,0)", "C7", px("B7"));
+            var hq = new BenchSheet(ft).Run("holes", holes, null);
+            check(n(hq, "C1") == 200 && n(hq, "D1") == 100, "Fill Dark Holes fills a dark hole inside a part and keeps the background that reaches the edge: " + why(hq, "C1") + " " + why(hq, "D1"));
+            check(n(hq, "C7") == 50, "a hole that reaches the filter region's edge is not a hole: " + why(hq, "C7"));
+            check(n(hq, "C3") == 70 && n(hq, "D3") == 120, "Greyscale Distance is the distance from the threshold level: " + why(hq, "C3") + " level " + why(hq, "D3"));
+            check(n(hq, "C4") == 128, "Local Median Normalization takes a flat background to 128: " + why(hq, "C4"));
+            check(n(hq, "C5") == Math.Round(255 * Math.Log10(255.0 / 100) / Math.Log10(255)) && n(hq, "D5") > n(hq, "C5"), "Optical Density is darker for more light: " + why(hq, "C5") + " " + why(hq, "D5"));
+            check(hq.Values["B6"].IsError && hq.Values["B6"].Text.Contains("no 16"), "there is no Filter type 16");
+            var lr = new BenchSheet(ft).Run("lights", lights, null);
+            check(n(lr, "C2") == 50 && n(lr, "D2") == 150, "Fill Light Holes fills a light hole inside a dark part: " + why(lr, "C2") + " " + why(lr, "D2"));
 
             // ---- fits and measures
             var fit = NewSheet(
@@ -317,6 +342,95 @@ namespace IsvsMcp
         }
 
         /// <summary>Counters, registers and statistics over a sequence of images (levels 10, 20, 30, 5).</summary>
+        static void BentRegions(Action<bool, string> check)
+        {
+            // a ring of 200 between radius 15 and 25 around (100, 100), its left half 120, the rest 50
+            Func<int, int, int> level = (x, y) =>
+            {
+                double d = Math.Sqrt(Math.Pow(x + 0.5 - 100, 2) + Math.Pow(y + 0.5 - 100, 2));
+                return d >= 15 && d <= 25 ? (x + 0.5 < 100 ? 120 : 200) : 50;
+            };
+            var img = Image(200, 200, level);
+            double w = 2 * Math.PI * 20;
+            Func<double, string> f = d => d.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            var sh = NewSheet(
+                // Curve 360: the centre line (Width long) closes into a ring of radius Width / 2 pi, its centre on the +Y side
+                "B1", "ExtractHistogram($A$0,0,0,0,100,75," + f(w) + ",10,0,360,0,0)", "C1", "HistCount(B1,0,255)", "D1", "HistCount(B1,120,120)",
+                // Curve -360: the centre on the -Y side
+                "B2", "ExtractHistogram($A$0,0,0,0,100,115," + f(w) + ",10,0,-360,0,0)", "C2", "HistCount(B2,0,255)",
+                // Curve 180 from the top of the ring: the right half
+                "B3", "ExtractHistogram($A$0,0,0,0,100,75," + f(w / 2) + ",10,0,180,0,0)", "C3", "HistMean(B3,0,255)",
+                // the same ring through a fixture turned 90 degrees: the origin is at (125, 100), the +Y side is -x
+                "B4", "ExtractHistogram($A$0,100,100,90,0,-25," + f(w) + ",10,0,360,0,0)", "C4", "HistCount(B4,200,200)", "D4", "HistCount(B4,0,255)",
+                "B5", "FindLine($A$0,0,0,0,100,75," + f(w) + ",10,0,360,0,0,10,0,0,1,0)",
+                "B6", "DetectBlobs($A$0,0,0,0,100,75," + f(w) + ",10,0,360,0,0,150,0,1,1,0,10,100000,0)", "C6", "GetNFound(B6)", "D6", "GetX(B6,0)");
+            var r = new BenchSheet(sh).Run("ring", img, null);
+            Func<string, double> n = a => r.Values[a].IsError ? double.NaN : Bench.Num(r.Values[a]);
+            double ringPx = Math.PI * (25 * 25 - 15 * 15);
+            check(Math.Abs(n("C1") - ringPx) < 40 && n("D1") > 0.4 * ringPx, "Curve 360 closes the region into the ring around its +Y side: " + n("C1") + " px, " + n("D1") + " on the left");
+            check(Math.Abs(n("C2") - n("C1")) < 3, "Curve -360 bends the other way: the same ring from below: " + n("C2"));
+            check(n("C3") == 200, "Curve 180 from the top of the ring is its right half: mean " + n("C3"));
+            check(Math.Abs(n("D4") - n("C1")) < 3 && n("C4") > 0.4 * ringPx, "a bent region follows its fixture: " + n("D4"));
+            check(r.Missing.ContainsKey("B5"), "FindLine in a bent region needs Vision Suite: " + string.Join(", ", r.Missing.Values.ToArray()));
+            check(n("C6") == 1 && n("D6") > 110, "DetectBlobs in a ring finds its bright right half: " + n("C6") + " blob(s) at x " + n("D6"));
+
+            // the user's ring cell: ExtractHistogram($A$0,$B$8,$C$8,0,-5.334,-10.385,48,10,338.296,360,0,0) around each found
+            // hole puts the ring's centre within 2 px of the hole (and InspectEdge's Curve -360 ring within 2 px of its part)
+            double cx, cy, rad, dx, dy;
+            int sign;
+            Bench.CurvedFrame(new BStruct { Type = "Region", X = -5.334, Y = -10.385, W = 48, H = 10, Angle = 338.296, Curve = 360 }, out cx, out cy, out rad, out sign, out dx, out dy);
+            check(Math.Sqrt(cx * cx + cy * cy) < 2, "the user's Curve 360 ring is centred on its fixture: " + Bench.Fmt(cx) + ", " + Bench.Fmt(cy));
+            Bench.CurvedFrame(new BStruct { Type = "Region", X = -66.43, Y = 39.603, W = 546.675, H = 19.222, Angle = 57.97, Curve = -360 }, out cx, out cy, out rad, out sign, out dx, out dy);
+            check(Math.Sqrt(cx * cx + cy * cy) < 2, "the user's Curve -360 caliper ring is centred on its fixture: " + Bench.Fmt(cx) + ", " + Bench.Fmt(cy));
+
+            // ---- region controls as the playbook decodes them
+            // the documented check: fixture (847.8, 784.4, -3.09) and relative X 164.3, Y -218.2, angle 176.4 give image
+            // 1000.1, 557.6, 173.3
+            var rel = new ControlStates.Shape { Kind = "rect", X = 164.3, Y = -218.2, W = 20, H = 10, Angle = 176.4 };
+            var big = Image(1200, 900, (x, y) => 100);
+            var ctl = NewSheet(
+                "B1", "EditRegion($A$0,847.8,784.4,-3.09,1,1,1,0,\"R\",0)", "C1", "GetX(B1)", "D1", "GetY(B1)", "E1", "GetAngle(B1)",
+                "B2", "EditCompositeRegion($A$0,0,0,0,1,1,1,1,1,\"Order\",0)", "C2", "ExtractHistogram($A$0,0,0,0,0,0,0,0,0,0,B2,0)", "D2", "HistCount(C2,0,255)",
+                "B3", "EditPoint($A$0,10,20,0,1,\"P\",2)", "C3", "GetX(B3)", "D3", "GetY(B3)",
+                "B4", "EditPoint($A$0,0,0,0,1,\"Other\",2)",
+                "B5", "EditCompositeRegion($A$0,0,0,0,1,1,1,1,1,\"Poly\",0)", "C5", "ExtractHistogram($A$0,0,0,0,0,0,0,0,0,0,B5,0)",
+                "B6", "EditRegion($A$0,100,100,90,1,1,1,0,\"S\",0)", "C6", "GetX(B6)", "D6", "GetY(B6)", "E6", "GetAngle(B6)");
+            ctl.Get("B1").State = ControlStates.Bytes(ControlStates.EditRegion(rel, rel, "R"));
+            // Region Add, Circle Subtract, smaller Circle Add: the last shape that holds a pixel decides
+            var order = new[]
+            {
+                new ControlStates.Shape { Kind = "rect", X = 100, Y = 100, W = 40, H = 30 },
+                new ControlStates.Shape { Kind = "circle", Add = false, X = 120, Y = 115, R = 10 },
+                new ControlStates.Shape { Kind = "circle", X = 120, Y = 115, R = 5 }
+            };
+            ctl.Get("B2").State = ControlStates.Bytes(ControlStates.EditCompositeRegion(order, order, "Order"));
+            Func<string, float[], byte[]> point = (nm, yx) =>
+            {
+                var ms = new MemoryStream();
+                var bw = new BinaryWriter(ms);
+                foreach (var v in yx) bw.Write(v);
+                var nb = System.Text.Encoding.UTF8.GetBytes(nm);
+                bw.Write(nb.Length); bw.Write(nb); bw.Write(0);
+                bw.Flush();
+                return ms.ToArray();
+            };
+            ctl.Get("B3").State = ControlStates.Bytes(point("P", new[] { 50f, 60f, 70f, 70f }));
+            ctl.Get("B4").State = ControlStates.Bytes(point("P", new[] { 50f, 60f, 50f, 60f }));
+            ctl.Get("B5").State = ControlStates.Bytes(new byte[] { 1, 1, 2, 0, 0, 0, 0 });
+            var cbs = new BenchSheet(ctl);
+            cbs.Override("B6", BVal.S(new BStruct { Type = "Region", X = 10, Y = 0, W = 20, H = 10 }));
+            var cr = cbs.Run("ctl", big, null);
+            Func<string, double> cn = a => cr.Values[a].IsError ? double.NaN : Bench.Num(cr.Values[a]);
+            check(Math.Abs(cn("C1") - 1000.1) < 0.15 && Math.Abs(cn("D1") - 557.6) < 0.15 && Math.Abs(cn("E1") - 173.3) < 0.05,
+                  "EditRegion through its fixture gives the playbook's checked image values: " + Bench.Fmt(cn("C1")) + ", " + Bench.Fmt(cn("D1")) + ", " + Bench.Fmt(cn("E1")));
+            double want = 1200 - Math.PI * 100 + Math.PI * 25;
+            check(Math.Abs(cn("D2") - want) < 25, "a composite is built in list order (a circle added after a subtracted one comes back): " + cn("D2") + " of about " + Bench.Fmt(want));
+            check(cn("C3") == 70 && cn("D3") == 70 && cr.QualityOf("C3") == BenchSheet.Approx, "EditPoint read from its state (Y before X) and moved by its fixture, marked approximate");
+            check(cr.Missing.ContainsKey("B4"), "an EditPoint state that does not have the layout is not guessed: needs Vision Suite");
+            check(cr.Missing.ContainsKey("B5") && cr.Missing["B5"].Contains("Polygon"), "a Polygon subregion is not decoded: " + (cr.Missing.ContainsKey("B5") ? cr.Missing["B5"] : ""));
+            check(Math.Abs(cn("C6") - 100) < 1e-6 && Math.Abs(cn("D6") - 110) < 1e-6 && cn("E6") == 90, "a region given as a setting is placed by the control's fixture: " + cn("C6") + ", " + cn("D6"));
+        }
+
         static void Loops(Action<bool, string> check)
         {
             var sh = NewSheet(

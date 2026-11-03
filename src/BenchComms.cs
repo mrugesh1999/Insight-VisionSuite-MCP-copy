@@ -257,7 +257,13 @@ namespace IsvsMcp
                     case "uq": f.Bytes = 8; lo = 0; hi = 18446744073709551615.0; break;
                     default: f.Bytes = 4; lo = -float.MaxValue; hi = float.MaxValue; break;   // f: float32
                 }
-                if (ty == "f") { var fl = (float)d; if (fl != d && Math.Abs(fl - d) > 1e-9 * Math.Max(1, Math.Abs(d))) f.Note = "float32 " + ((double)fl).ToString("R", CultureInfo.InvariantCulture); d = fl; }
+                if (ty == "f")
+                {
+                    // float32 keeps about 7 digits: say so only when that changes the value a PLC reads
+                    var fl = (float)d;
+                    if (Math.Abs(fl - d) > 1e-6 * Math.Max(1, Math.Abs(d))) f.Note = "float32 keeps " + ((double)fl).ToString("R", CultureInfo.InvariantCulture);
+                    d = Math.Abs(fl - d) > 1e-6 * Math.Max(1, Math.Abs(d)) ? fl : d;
+                }
                 else if (ty != "b")
                 {
                     if (d != Math.Truncate(d)) { f.Note = "the fraction of " + Fmt(d) + " is dropped: scale it, or send it as f"; d = Math.Truncate(d); }

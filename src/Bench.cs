@@ -118,6 +118,10 @@ namespace IsvsMcp
         public double[] Dists;
         /// <summary>A trained pattern (the bench's template).</summary>
         public object Template;
+        /// <summary>The fields of an output or input buffer (FormatOutputBuffer, ReadUserDataBuffer).</summary>
+        public List<BenchField> Fields;
+        /// <summary>What a StoreData holds, newest first (numbers, texts or structures).</summary>
+        public List<BVal> Held;
 
         public BStruct Copy() { return (BStruct)MemberwiseClone(); }
 
@@ -231,6 +235,9 @@ namespace IsvsMcp
         public int RecordedUsed, LocalMeasured;
         /// <summary>The Cognex tools the bench worked out itself on this image, with the number of cells each.</summary>
         public readonly Dictionary<string, int> LocalTools = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Per output cell, what the camera would send Online on this image ("WriteDiscrete: OUT0=1 ...";
+        /// "...: -" when its event did not fire).</summary>
+        public readonly Dictionary<string, string> Outputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public int QualityOf(string addr) { int q; return Quality.TryGetValue(addr, out q) ? q : 0; }
     }
@@ -246,6 +253,8 @@ namespace IsvsMcp
         readonly Dictionary<string, int> tclass = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, BVal> overrides = new Dictionary<string, BVal>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, BenchStandIn> standIns = new Dictionary<string, BenchStandIn>(StringComparer.OrdinalIgnoreCase);
+        // values from outside the camera (inputs=), per cell: by image name, "*" for every image
+        readonly Dictionary<string, Dictionary<string, BVal>> inputs = new Dictionary<string, Dictionary<string, BVal>>(StringComparer.OrdinalIgnoreCase);
         public readonly Sheet Sheet;
         /// <summary>The image patterns are trained on (the design's training image, as the build trains them); null: the
         /// image being run.</summary>
@@ -298,6 +307,27 @@ namespace IsvsMcp
         public void StandIn(string addr, BenchStandIn s) { standIns[Bench.Norm(addr)] = s; tclass.Clear(); }
 
         public bool HasStandIn(string addr) { return standIns.ContainsKey(Bench.Norm(addr)); }
+
+        /// <summary>What a read cell receives, whether an Event fires, whether a Button is pressed: by image name (without
+        /// extension), "*" for every other image.</summary>
+        public void Input(string addr, Dictionary<string, BVal> perImage)
+        {
+            inputs[Bench.Norm(addr)] = new Dictionary<string, BVal>(perImage, StringComparer.OrdinalIgnoreCase);
+            hashes = null;
+            tclass.Clear();
+        }
+
+        public bool HasInput(string addr) { return inputs.ContainsKey(Bench.Norm(addr)); }
+
+        /// <summary>The input of a cell on an image, or null (none given for it, or not for this image).</summary>
+        internal BVal InputOf(string addr, string image)
+        {
+            Dictionary<string, BVal> per;
+            if (addr == null || !inputs.TryGetValue(Bench.Norm(addr), out per)) return null;
+            BVal v;
+            if (image != null && per.TryGetValue(image, out v)) return v;
+            return per.TryGetValue("*", out v) ? v : null;
+        }
 
         internal Bench.Node Parse(string expr)
         {
@@ -365,6 +395,11 @@ namespace IsvsMcp
                     Bench.Canon(node, sb, refHash);
                     var call = node as Bench.CallNode;
                     text = call != null && Bench.IsControl(call.Name) ? "ctl|" + sb + "|" + ControlKey(addr, c, call) : "f|" + sb;
+                    // the bench works out what the camera sends Online, the emulator shows #ERR: never the same content
+                    if (Formula.FunctionNames(Formula.Body(c.Expression)).Any(Bench.IsSend)) text += "|online";
+                    Dictionary<string, BVal> given;
+                    if (inputs.TryGetValue(addr, out given))
+                        text += "|in:" + string.Join(";", given.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => kv.Key + "=" + Bench.CanonInput(kv.Value)).ToArray());
                     var en = c.Enable as JsonNumber;
                     if (en != null && en.Value == 0) text += "|off";
                     var ex = EnableNode(c);
@@ -425,8 +460,9 @@ namespace IsvsMcp
             if (c == null || c.IsText || c.Expression.Length == 0) return Exact;
             if (standIns.ContainsKey(Bench.Norm(c.Address))) return Approx;
             int k = Exact;
+            bool given = inputs.ContainsKey(Bench.Norm(c.Address));
             foreach (var f in Formula.FunctionNames(Formula.Body(c.Expression)))
-                k = Math.Max(k, Bench.FunctionClass(f));
+                k = Math.Max(k, given && Bench.IsInput(f) ? Exact : Bench.FunctionClass(f));
             return k;
         }
 
@@ -448,6 +484,8 @@ namespace IsvsMcp
             // from what the job decides: the Result_* cells and the cells nothing reads; a tool whose readers all come
             // from the recording is never needed itself. Graphics come last and only draw: what they lack is not listed
             var all = Roots();
+            // loops first: the cells they repeat hold their last pass when anything else reads them
+            foreach (var a in TopLoops()) run.Value(a);
             foreach (var a in all.Where(a => !IsGraphic(a))) run.Value(a);
             run.Probe(() => { foreach (var a in all.Where(IsGraphic)) run.Value(a); });
             return run.Result;
@@ -461,7 +499,24 @@ namespace IsvsMcp
             return run.Result;
         }
 
-        List<string> roots;
+        List<string> roots, topLoops;
+
+        /// <summary>The Repeat and RepeatUntil cells that are not inside another loop's range, in address order.</summary>
+        public List<string> TopLoops()
+        {
+            if (topLoops != null) return topLoops;
+            var loops = new List<KeyValuePair<string, Bench.RangeNode>>();
+            foreach (var c in cells.Values.OrderBy(x => x.Row).ThenBy(x => x.Col))
+            {
+                if (c.IsText || c.Expression.Length == 0) continue;
+                Bench.CallNode call = null;
+                try { call = FormulaNode(c) as Bench.CallNode; } catch (ToolException) { }
+                if (call == null || !(call.Name.Equals("Repeat", StringComparison.OrdinalIgnoreCase) || call.Name.Equals("RepeatUntil", StringComparison.OrdinalIgnoreCase))) continue;
+                loops.Add(new KeyValuePair<string, Bench.RangeNode>(Bench.Norm(c.Address), call.Args.Count > 0 ? Bench.LoopRange(call.Args[call.Args.Count - 1]) : null));
+            }
+            topLoops = loops.Where(l => !loops.Any(o => o.Key != l.Key && o.Value != null && Bench.InRange(o.Value, l.Key))).Select(l => l.Key).ToList();
+            return topLoops;
+        }
 
         /// <summary>A cell that only draws (Plot*, Status, ColorLabel ...).</summary>
         public bool IsGraphic(string addr)
@@ -578,6 +633,15 @@ namespace IsvsMcp
         public Dictionary<string, object> State;
         /// <summary>The cell being worked out (a control reads its own state).</summary>
         public string CurrentAddr { get; private set; }
+        /// <summary>The loops running now (Repeat, RepeatUntil), by their cell: the index and reset of this pass.</summary>
+        public readonly Dictionary<string, BVal> ActiveLoops = new Dictionary<string, BVal>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Forgets a cell's value, so a loop works it out again in its next pass.</summary>
+        public void Forget(string addr)
+        {
+            Result.Values.Remove(addr);
+            Result.Quality.Remove(addr);
+        }
 
         /// <summary>Raises the quality of the cell being worked out (a local measurement makes it approximate).</summary>
         public void Raise(int q) { if (q > curQ) curQ = q; }
@@ -613,7 +677,12 @@ namespace IsvsMcp
                 if (probing == 0 && probeLacks.TryGetValue(addr, out lack)) { Lacks(addr, lack.Key, lack.Value); probeLacks.Remove(addr); }
                 return v;
             }
-            if (busy.Contains(addr)) return BVal.E("circular reference");
+            if (busy.Contains(addr))
+            {
+                // a cell inside a running loop reads the loop cell: its index and reset (GetLoopCount, GetLoopReset)
+                BVal loop;
+                return ActiveLoops.TryGetValue(addr, out loop) ? loop : BVal.E("circular reference");
+            }
             var c = bs.CellAt(addr);
             if (c == null || c.Expression.Length == 0) return BVal.EmptyVal;
             int save = curQ;
@@ -756,24 +825,19 @@ namespace IsvsMcp
         internal sealed class UnNode : Node { public string Op; public Node X; }
         internal sealed class BinNode : Node { public string Op; public Node A, B; }
 
-        static readonly HashSet<string> TwoCharOps = new HashSet<string> { "==", "!=", "<=", ">=", "&&", "||", "<>", "<<", ">>" };
-
         internal static Node Parse(string expr)
         {
             var errors = new List<string>();
             var raw = Formula.Tokenize(expr, errors);
             if (errors.Count > 0) throw new ToolException(errors[0]);
-            // the tokenizer joins any two operator characters (">-" in "x>-1"): split what is not one operator
-            var toks = new List<Token>();
-            foreach (var t in raw)
-            {
-                if (t.Kind == TokKind.Op && t.Text.Length == 2 && !TwoCharOps.Contains(t.Text))
+            // only In-Sight's operators: a formula that uses another one would not be taken by Vision Suite as written
+            var toks = Formula.SplitOperators(raw);
+            foreach (var t in toks)
+                if (t.Kind == TokKind.Op)
                 {
-                    toks.Add(new Token { Kind = TokKind.Op, Text = t.Text.Substring(0, 1), Pos = t.Pos });
-                    toks.Add(new Token { Kind = TokKind.Op, Text = t.Text.Substring(1), Pos = t.Pos + 1 });
+                    var problem = Formula.OperatorProblem(t.Text);
+                    if (problem != null) throw new ToolException(problem + ".");
                 }
-                else toks.Add(t);
-            }
             var p = new Parser { Toks = toks };
             var n = p.Expr();
             if (p.I < toks.Count) throw new ToolException("Unexpected '" + toks[p.I].Text + "' at position " + toks[p.I].Pos);
@@ -786,9 +850,8 @@ namespace IsvsMcp
             public int I;
             static readonly string[][] Levels =
             {
-                new[] { "||" }, new[] { "&&" }, new[] { "|" }, new[] { "^" }, new[] { "&" },
-                new[] { "==", "=", "!=", "<>" }, new[] { "<", ">", "<=", ">=" }, new[] { "<<", ">>" },
-                new[] { "+", "-" }, new[] { "*", "/", "%" }
+                new[] { "||" }, new[] { "&&" }, new[] { "==", "=", "!=", "<>" }, new[] { "<", ">", "<=", ">=" },
+                new[] { "+", "-" }, new[] { "*", "/" }
             };
 
             Token Peek { get { return I < Toks.Count ? Toks[I] : null; } }
@@ -811,7 +874,7 @@ namespace IsvsMcp
             Node Unary()
             {
                 var t = Peek;
-                if (t != null && t.Kind == TokKind.Op && (t.Text == "!" || t.Text == "-" || t.Text == "+" || t.Text == "~"))
+                if (t != null && t.Kind == TokKind.Op && (t.Text == "!" || t.Text == "-" || t.Text == "+"))
                 {
                     I++;
                     return new UnNode { Op = t.Text, X = Unary() };
@@ -1031,6 +1094,7 @@ namespace IsvsMcp
             "GetThresh", "GetChi2", "GetSigma", "GetNPointsUsed", "GetNPointUsed", "GetMaxDist", "GetMaxDistIndex", "GetContrast",
             // values kept between images (run in image order) and their getters
             "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString",
+            "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset",
             "GetValue", "GetLatest", "GetMean", "GetMin", "GetMax", "GetSum", "GetSDev", "GetRange", "GetVariance", "GetNumSamples",
             "GetErrorCount", "GetPassCount", "GetFailCount", "GetTotalCount",
             // graphics and displays: they draw, nothing reads their value
@@ -1072,7 +1136,7 @@ namespace IsvsMcp
 
         public static int FunctionClass(string name)
         {
-            if (ExactFns.Contains(name)) return BenchSheet.Exact;
+            if (ExactFns.Contains(name) || CommsFns.Contains(name)) return BenchSheet.Exact;
             if (ApproxFns.Contains(name)) return BenchSheet.Approx;
             return BenchSheet.Vision;
         }
@@ -1091,11 +1155,11 @@ namespace IsvsMcp
             "GetExposureTimestamp", "Now", "GetClock", "Rand"
         };
 
-        /// <summary>Values kept between images the bench does not model (loops, image latches, the clocked extremes no field
-        /// job uses).</summary>
+        /// <summary>Values kept between images the bench does not model: image latches, and ClockedMax / ClockedMin, whose
+        /// card does not say whether they sample before or after the update (no field job uses them).</summary>
         static readonly HashSet<string> StateFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "LatchImage", "ClockedMax", "ClockedMin", "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset"
+            "LatchImage", "ClockedMax", "ClockedMin"
         };
 
         /// <summary>Functions that keep values between images, which the bench runs image after image in the order of the
@@ -1103,7 +1167,8 @@ namespace IsvsMcp
         /// recording (Vision Suite's history is not the bench's) or cached.</summary>
         static readonly HashSet<string> StatefulFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString"
+            "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString",
+            "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset"
         };
 
         public static bool IsStateful(string name) { return StatefulFns.Contains(name); }
@@ -1114,13 +1179,16 @@ namespace IsvsMcp
         public static string SkipReason(string name)
         {
             if (TimingFns.Contains(name)) return "timing";
+            if (InputFns.Contains(name)) return "an input from outside the camera (give it with inputs=)";
+            if (string.Equals(name, "Timer", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Trigger", StringComparison.OrdinalIgnoreCase)) return "Online only (it raises events or acquisitions on the camera)";
             if (name.StartsWith("Train", StringComparison.OrdinalIgnoreCase) && FunctionClass(name) == BenchSheet.Vision) return "training";
             if (name.StartsWith("Write", StringComparison.OrdinalIgnoreCase) || Formula.CommsFunctions.Contains(name)) return "outputs";
-            if (StateFns.Contains(name)) return "kept between images";
+            if (string.Equals(name, "LatchImage", StringComparison.OrdinalIgnoreCase)) return "kept between images (an image latch)";
+            if (StateFns.Contains(name)) return "kept between images (when it samples its value is not documented)";
             return null;
         }
 
         /// <summary>The functions the bench works out locally (for the tool description and the guide).</summary>
-        public static IEnumerable<string> LocalFunctions() { return ExactFns.Concat(ApproxFns).OrderBy(x => x, StringComparer.OrdinalIgnoreCase); }
+        public static IEnumerable<string> LocalFunctions() { return ExactFns.Concat(CommsFns).Concat(ApproxFns).OrderBy(x => x, StringComparer.OrdinalIgnoreCase); }
     }
 }

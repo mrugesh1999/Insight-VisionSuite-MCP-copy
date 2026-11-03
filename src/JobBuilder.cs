@@ -107,6 +107,7 @@ namespace IsvsMcp
             res.Issues.AddRange(Formula.ValidateSheet(sheet, isKnown, arity, null, documented, model));
             res.Issues.AddRange(Formula.ValidateNames(sheet, res.TouchedCells));
             res.Issues.AddRange(Formula.LegacyIssues(sheet, res.TouchedCells));
+            res.Issues.AddRange(Formula.OperatorIssues(sheet, res.TouchedCells));
             res.Sheet = sheet;
 
             // 6. rebuild archive: drop orphaned data files, re-encode sheet, update manifest
@@ -226,6 +227,7 @@ namespace IsvsMcp
             var touched = res.TouchedCells.Distinct().ToList();
             res.Issues.AddRange(Formula.ValidateNames(sheet, touched));
             res.Issues.AddRange(Formula.LegacyIssues(sheet, touched));
+            res.Issues.AddRange(Formula.OperatorIssues(sheet, touched));
             res.Sheet = sheet;
             return res;
         }

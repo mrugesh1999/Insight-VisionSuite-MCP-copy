@@ -75,8 +75,7 @@ namespace IsvsMcp
                 switch (u.Op)
                 {
                     case "!": return BVal.B(d == 0);
-                    case "-": return BVal.N(-d);
-                    default: return BVal.N(~(long)d);
+                    default: return BVal.N(-d);
                 }
             }
             var b = n as BinNode;
@@ -100,7 +99,6 @@ namespace IsvsMcp
                 case "-": return BVal.N(x - y);
                 case "*": return BVal.N(x * y);
                 case "/": return y == 0 ? BVal.E("division by zero") : BVal.N(x / y);
-                case "%": return y == 0 ? BVal.E("division by zero") : BVal.N(x % y);
                 case "==": return BVal.B(x == y);
                 case "!=": return BVal.B(x != y);
                 case "<": return BVal.B(x < y);
@@ -109,10 +107,6 @@ namespace IsvsMcp
                 case ">=": return BVal.B(x >= y);
                 case "&&": return BVal.B(x != 0 && y != 0);
                 case "||": return BVal.B(x != 0 || y != 0);
-                case "&": return BVal.N((long)x & (long)y);
-                case "|": return BVal.N((long)x | (long)y);
-                case "<<": return BVal.N((long)x << (int)y);
-                case ">>": return BVal.N((long)x >> (int)y);
                 default: return BVal.E("operator " + op + " is not modelled on the bench");
             }
         }
@@ -149,8 +143,17 @@ namespace IsvsMcp
         static BVal Call(string name, List<Node> args, BenchEval ev)
         {
             var fn = name.ToLowerInvariant();
-            // values kept between images (BenchState.cs)
+            // loops and values kept between images (BenchState.cs)
+            if (fn == "repeat" || fn == "repeatuntil") return Loop(name, fn, args, ev);
             if (IsStateful(name)) return Stateful(name, fn, args, ev);
+            // events, outputs and inputs (BenchComms.cs): an Event, a Button or a read takes its value from inputs=
+            if (fn == "event" || fn == "button" || IsInput(name))
+            {
+                var given = ev.Sheet.InputOf(ev.CurrentAddr, ev.Result.Image);
+                if (given != null) return IsInput(name) ? InputValue(name, fn, args, ev, given) : given;
+                if (IsInput(name)) return BVal.E("no input on the bench: give it with inputs={\"" + (ev.CurrentAddr ?? name) + "\": ...}");
+            }
+            if (IsComms(name)) return Comms(name, fn, args, ev);
             // functions that look at errors or at the reference itself, not at the value
             switch (fn)
             {

@@ -35,10 +35,13 @@ namespace IsvsMcp
                     "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
                     "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (Sort By 4), " +
                     "GetPixelValue and ExtractColorHistogram (colour images keep their colour). Count, CountPassFail, Accumulate, ShiftRegister, " +
-                    "ComputeStats, OneShot and Latch run image after image in the order given, each sweep combination with its own history. Edge AI, ID " +
-                    "and OCR readers, InspectEdge, Caliper, bead tools and MatchColor need Vision Suite. Timing, other training and outputs are never run " +
-                    "here. Never runs the held-back " +
-                    "test images. Results are predictions: the plan still needs the Vision Suite run.",
+                    "ComputeStats, OneShot and Latch run image after image in the order given, each sweep combination with its own history. Events: $A$0 and " +
+                    "Event(1) fire on every image, Event(35) before the first; other events and Buttons fire where inputs= says. Outputs are worked out to " +
+                    "what the camera sends Online, per image (WriteDiscrete lines, FormatOutputBuffer/WriteResultsBuffer fields, WriteImage/WriteData " +
+                    "files, WriteDevice/WriteSerial strings, SetEvent); nothing is sent. Reads (ReadDiscrete, ReadUserDataBuffer, ReadDevice, ReadSerial) " +
+                    "take inputs=. The design gets the dry run's validation first, so what is benched is what gets pasted. Edge AI, ID and OCR readers, " +
+                    "InspectEdge, Caliper, bead tools and MatchColor need Vision Suite. Timing and other training are never run here. Never runs the " +
+                    "held-back test images. Results are predictions: the plan still needs the Vision Suite run.",
                 InputSchema = S.Object(S.Props(
                     "spec_file", S.Str("JSON file holding the design (as for import_to_vision_suite); fields passed directly override it."),
                     "layout", S.FreeObject("The design in the layout template, as for import_to_vision_suite."),
@@ -54,20 +57,26 @@ namespace IsvsMcp
                                               "(or {\"found\": {\"<image>\": [[...]], \"*\": [[...]]}}). Approximate: positions from this PC, not PatMax."),
                     "job_file", S.Str("The job whose Vision Suite recordings to replay (default: the job Claude works on)."),
                     "use_recorded", S.Bool("Replay Vision Suite's recorded values (default true). false = only what the bench works out itself."),
+                    "inputs", S.FreeObject("What comes from outside the camera, by cell name or address: a read's value (ReadDiscrete a word, " +
+                                           "ReadUserDataBuffer a list in its FormatInputBuffer's types, ReadDevice/ReadSerial a text), 1 for an Event(code) " +
+                                           "cell that fires or a Button that is pressed. For every image, or per image: {\"RecipeBits\": 2, \"PlcData\": [12, 3.5], " +
+                                           "\"PartInPlace\": {\"img_003\": 1, \"*\": 0}}."),
                     "show", S.StrArray("More cells to show per image, by name or address (Result_* cells are always shown)."))),
                 Handler = BenchDesign
             });
         }
 
-        /// <summary>The sheet a design builds (as preview_sheet and the build make it), its cells, 'then' steps and hash.</summary>
-        private Sheet DesignSheet(JsonObject args, List<string> notes, out string designHash)
+        /// <summary>The sheet a design builds, exactly as import_to_vision_suite builds it (the same layout expansion,
+        /// button presses, blank job or base_job with the paste block cleared, then the 'then' cells), its hash and the
+        /// same validation as the dry run: what the bench works out is what gets pasted.</summary>
+        private Sheet DesignSheet(JsonObject args, List<string> notes, out string designHash, out List<Issue> issues)
         {
-            args = ExpandDesign(args, notes);
+            args = PressByName(ExpandDesign(args, notes));
             var cells = args.Arr("cells") ?? new List<object>();
             var thenSteps = (args.Arr("then") ?? new List<object>()).OfType<JsonObject>().ToList();
-            Sheet sheet;
+            JobBuildResult built;
             if (args.Str("start_from") == "blank" || !args.Has("base_job"))
-                sheet = JobBuilder.BuildBlank(Json.Obj("cells", cells, "then", thenSteps.Cast<object>().ToList()), null, null).Sheet;
+                built = JobBuilder.BuildBlank(Json.Obj("cells", cells, "then", thenSteps.Cast<object>().ToList()), IsKnownFunction, Library.ObservedArity, DocumentedSignature, Cfg.DefaultModel);
             else
             {
                 var all = new List<object>(cells);
@@ -75,10 +84,30 @@ namespace IsvsMcp
                 var spec = Json.Obj("cells", all);
                 var block = PasteRange(args, cells);
                 if (block != null) spec["delete"] = block;
-                sheet = JobBuilder.Build(Cfg.Resolve(args.Str("base_job")), spec, null, null).Sheet;
+                built = JobBuilder.Build(Cfg.Resolve(args.Str("base_job")), spec, IsKnownFunction, Library.ObservedArity, DocumentedSignature, Cfg.DefaultModel);
             }
-            designHash = DesignHashOf(sheet, cells, thenSteps);
-            return sheet;
+            designHash = DesignHashOf(built.Sheet, cells, thenSteps);
+            issues = built.Issues;
+            return built.Sheet;
+        }
+
+        /// <summary>The validation lines of a bench or preview: the dry run's checks on the cells that get pasted.</summary>
+        void ValidationLines(StringBuilder sb, List<Issue> issues, string designHash, int max)
+        {
+            var errors = issues.Where(i => i.Severity == "error").ToList();
+            var warnings = issues.Where(i => i.Severity == "warning").ToList();
+            sb.AppendLine("Validation (the dry run's checks on the cells that get pasted" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : ", for an " + Cfg.DefaultModel) + "): " +
+                          errors.Count + " error(s), " + warnings.Count + " warning(s); design hash " + designHash + " (the dry run and the build give the same)." +
+                          (errors.Count > 0 ? " import_to_vision_suite refuses the design until the errors are fixed." : ""));
+            foreach (var i in errors.Concat(warnings).Take(max)) sb.AppendLine("  " + i);
+            if (errors.Count + warnings.Count > max) sb.AppendLine("  ... " + (errors.Count + warnings.Count - max) + " more (import_to_vision_suite dry_run=true lists them all).");
+        }
+
+        static BVal InputValue(object v, string name)
+        {
+            var list = v as List<object>;
+            if (list != null) return BVal.L(list.Select(x => SettingValue(x, name)).ToList());
+            return SettingValue(v, name);
         }
 
         static BVal SettingValue(object v, string name)
@@ -95,7 +124,8 @@ namespace IsvsMcp
             var design = WithSpecFile(args);
             var notes = new List<string>();
             string designHash;
-            var sheet = DesignSheet(design, notes, out designHash);
+            List<Issue> issues;
+            var sheet = DesignSheet(design, notes, out designHash, out issues);
             var bs = new BenchSheet(sheet);
             // patterns are trained on the design's training image, as the build trains them
             string trainNote = null;
@@ -185,6 +215,25 @@ namespace IsvsMcp
                     standNotes.Add(kv.Key + " (" + a + ") = " + si.Describe());
                 }
 
+            var inputNotes = new List<string>();
+            var given = args.Obj("inputs");
+            if (given != null)
+                foreach (var kv in given)
+                {
+                    var a = bs.Resolve(kv.Key);
+                    if (a == null) throw new ToolException("inputs: no cell named '" + kv.Key + "' in the design.");
+                    var c = bs.CellAt(a);
+                    var fn = c == null ? null : Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault(f => Bench.IsInput(f) || f.Equals("Event", StringComparison.OrdinalIgnoreCase) || f.Equals("Button", StringComparison.OrdinalIgnoreCase));
+                    if (fn == null)
+                        throw new ToolException("inputs: '" + kv.Key + "' (" + a + ") is not a read (ReadDiscrete, ReadUserDataBuffer, ReadLatchedUserDataBuffer, ReadDevice, ReadSerial), an Event(code) or a Button cell. A setting takes its value with settings=.");
+                    var per = new Dictionary<string, BVal>(StringComparer.OrdinalIgnoreCase);
+                    var byImage = kv.Value as JsonObject;
+                    if (byImage != null) foreach (var iv in byImage) per[iv.Key == "*" ? "*" : Path.GetFileNameWithoutExtension(iv.Key)] = InputValue(iv.Value, kv.Key);
+                    else per["*"] = InputValue(kv.Value, kv.Key);
+                    bs.Input(a, per);
+                    inputNotes.Add(kv.Key + " (" + a + ", " + fn + ")" + (byImage != null ? " on " + per.Count + " image(s)" : ""));
+                }
+
             // ---- what Vision Suite recorded
             string recInfo = null;
             var recorded = args.Has("use_recorded") && !args.Bool("use_recorded") ? new Dictionary<string, Dictionary<string, BVal>>()
@@ -247,6 +296,8 @@ namespace IsvsMcp
             sb.AppendLine("Bench (on this PC, nothing sent to Vision Suite): " + (design.Str("save_as") != null ? Path.GetFileNameWithoutExtension(design.Str("save_as")) + " design, " : "") +
                           bs.Cells.Count() + " cells, on " + images.Count + " image(s)" + (asked.Count == 1 && asked[0] == "train" ? " (the training set)" : "") +
                           ", " + runs.Count + " run(s) in " + (ms / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
+            ValidationLines(sb, issues, designHash, 12);
+            foreach (var n in notes) sb.AppendLine(n);
             if (fixedSettings.Count > 0) sb.AppendLine("Settings tried (the design is unchanged): " + string.Join(", ", fixedSettings.Select(kv => Short(bs, kv.Key) + " = " + kv.Value.Show()).ToArray()) + ".");
             sb.AppendLine(recordedImages > 0
                 ? "Vision Suite recordings: " + recordedImages + " of " + images.Count + " image(s) (" + recInfo + "); " + recordedUsed + " cell value(s) replayed from Cognex's own results" +
@@ -260,6 +311,7 @@ namespace IsvsMcp
                                   ? ". PatMax is a template match" + (bs.TrainingImageName != null ? " trained on " + bs.TrainingImageName : "") + ": positions are close, scores are its own" : "") + ".");
             if (trainNote != null) sb.AppendLine("Note: " + trainNote + ".");
             if (standNotes.Count > 0) sb.AppendLine("Stand-ins (approximate positions): " + string.Join("; ", standNotes.ToArray()) + ".");
+            if (inputNotes.Count > 0) sb.AppendLine("Inputs from outside the camera (given): " + string.Join("; ", inputNotes.ToArray()) + ".");
             if (missing.Count > 0)
             {
                 var byFn = missing.GroupBy(kv => kv.Value).Select(gr => gr.Key + " (" + string.Join(", ", gr.Select(x => x.Key).Take(4).ToArray()) + (gr.Count() > 4 ? " +" + (gr.Count() - 4) : "") + ")").ToList();
@@ -279,6 +331,7 @@ namespace IsvsMcp
                               (img.Quality == 1 ? "   (approximate)" : img.Quality == 2 ? "   (needs Vision Suite)" : ""));
             }
             sb.AppendLine(main.Summary());
+            OutputLines(sb, bs, main);
             if (sweepAxes.Count > 0)
             {
                 sb.AppendLine();
@@ -336,11 +389,40 @@ namespace IsvsMcp
                 BenchRecordings.SavePrediction(jobFile, designHash, per, approximate);
             }
             var res = new ToolResult().Text(sb.ToString().TrimEnd());
-            res.Evidence = Json.Obj("kind", "bench", "design", designHash, "n", images.Count, "right", main.Right, "considered", main.Considered,
+            res.Evidence = Json.Obj("kind", "bench", "design", designHash, "errors", issues.Count(i => i.Severity == "error"), "n", images.Count, "right", main.Right, "considered", main.Considered,
                                     "approximate", approximate, "incomplete", incomplete, "recorded", recordedImages, "runs", runs.Count);
             Session.Note("bench", "Benched " + images.Count + " image(s) on this PC: " + main.Right + " of " + main.Considered + " as labelled" +
                                   (runs.Count > 1 ? ", " + runs.Count + " settings tried" : "") + (incomplete ? " (needs Vision Suite)" : approximate ? " (approximate)" : ""));
             return res;
+        }
+
+        /// <summary>What the job sends per image (the camera Online; the emulator shows #ERR in these cells): one line per
+        /// image with each output cell that sent something, then the cells that sent nothing on any image.</summary>
+        static void OutputLines(StringBuilder sb, BenchSheet bs, ComboRun run)
+        {
+            var cells = run.Images.SelectMany(i => i.Result.Outputs.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
+                           .Select(a => { int c, r; CellAddr.TryParse(a, out c, out r); return new { a, c, r }; })
+                           .OrderBy(x => x.r).ThenBy(x => x.c).Select(x => x.a).ToList();
+            if (cells.Count == 0) return;
+            sb.AppendLine();
+            sb.AppendLine("Outputs (what the camera sends Online, nothing is sent from here; Vision Suite's emulator shows #ERR in these cells):");
+            string previous = null;
+            int same = 0, shown = 0;
+            foreach (var img in run.Images)
+            {
+                var parts = cells.Select(a => { string o; return img.Result.Outputs.TryGetValue(a, out o) && !o.EndsWith(": -") ? Short(bs, a) + " " + o : null; })
+                                 .Where(x => x != null).ToList();
+                var line = parts.Count == 0 ? "nothing sent" : string.Join(" | ", parts.ToArray());
+                if (line == previous) { same++; continue; }
+                if (same > 0) { sb.AppendLine("  (the same on the next " + same + " image(s))"); same = 0; }
+                if (shown++ >= 12) { sb.AppendLine("- ... (" + (run.Images.Count - run.Images.IndexOf(img)) + " more image(s))"); previous = null; break; }
+                sb.AppendLine("- " + img.Name + ": " + line);
+                previous = line;
+            }
+            if (same > 0) sb.AppendLine("  (the same on the next " + same + " image(s))");
+            var never = cells.Where(a => run.Images.All(i => { string o; return !i.Result.Outputs.TryGetValue(a, out o) || o.EndsWith(": -"); })).ToList();
+            if (never.Count > 0)
+                sb.AppendLine("Sent on no image (their event did not fire; give Event or Button cells with inputs=): " + string.Join(", ", never.Select(a => Short(bs, a)).ToArray()) + ".");
         }
 
         static string Short(BenchSheet bs, string addr) { return ShortName(NameOrAddr(bs, addr)); }

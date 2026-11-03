@@ -130,13 +130,17 @@ It does not try to be an In-Sight clone. A job has three layers: Cognex's tools 
 those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the pass cell) turns them into PASS/FAIL.
 
 - **The decision layer is worked out exactly**: math, logic, text, statistics, controls and their values, regions and
-  geometry (about 130 functions, getters and graphics included).
+  geometry (about 145 functions, getters and graphics included).
 - **Cognex's tools come from Vision Suite**: one run of the built job with `record=true` keeps every cell's value on
   every image, matched by content, not address. From then on the bench replays Cognex's own PatMax, Edge AI, blob or
   edge results for every unchanged cell and works out only what changed. A trained classifier's classes and scores are
   replayed too, so the rules around it are tuned without Vision Suite.
-- **Before anything is recorded**, histograms are measured locally (approximate), and a locator can be stood in for by the
-  connector's ring or blob finder or by positions Claude measured. Anything else is named as needing Vision Suite.
+- **Before anything is recorded**, the bench runs its own versions of the Cognex tools your jobs use most, with the same
+  arguments: PatMax RedLine (a template match trained on the design's training image, as the build trains it),
+  DetectBlobs, FindLine, FindCircle, Filter (21 of its types), ExtractHistogram and the Hist* getters, and the point,
+  line and circle fits and measures. They are approximate (Cognex's algorithms are its own), so the result names
+  every tool it ran itself, and a recording replaces them. Edge AI, ID and OCR readers, InspectEdge, Caliper and the
+  colour tools are named as needing Vision Suite.
 
 Timing, training and outputs are never run on the bench, it never runs the held-back test images, and its results never
 count as a run in the plan: they are predictions. The next Vision Suite run of the same design says how many images

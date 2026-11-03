@@ -102,13 +102,28 @@ namespace IsvsMcp
         public List<double[]> Found;
         /// <summary>A composite region's shapes: true adds, false subtracts.</summary>
         public List<KeyValuePair<bool, BStruct>> Shapes;
-        public List<string> Items;
         public string Text;
         public GrayImage Image;
         /// <summary>Where a stand-in came from, for the report ("rings stand-in").</summary>
         public string Note;
+        /// <summary>Found items with named results (blobs: x, y, area, angle, perimeter ...), best first.</summary>
+        public List<Dictionary<string, double>> Items;
+        /// <summary>Per item, the outline points in image coordinates (x0, y0, x1, y1 ...), for BoundingRectangle.</summary>
+        public List<float[]> Outlines;
+        /// <summary>Named results of the structure itself (score, contrast, chi2, sigma, thresh ...).</summary>
+        public Dictionary<string, double> F;
+        /// <summary>A fit's signed distance of each input point.</summary>
+        public double[] Dists;
+        /// <summary>A trained pattern (the bench's template).</summary>
+        public object Template;
 
         public BStruct Copy() { return (BStruct)MemberwiseClone(); }
+
+        public double Field(string name, double fallback)
+        {
+            double v;
+            return F != null && F.TryGetValue(name, out v) ? v : fallback;
+        }
     }
 
     /// <summary>A locator stood in for on the bench: positions found by the connector's own finders, or given.</summary>
@@ -212,6 +227,8 @@ namespace IsvsMcp
         public readonly Dictionary<string, string> Skipped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly List<BenchAgreement> Agreement = new List<BenchAgreement>();
         public int RecordedUsed, LocalMeasured;
+        /// <summary>The Cognex tools the bench worked out itself on this image, with the number of cells each.</summary>
+        public readonly Dictionary<string, int> LocalTools = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         public int QualityOf(string addr) { int q; return Quality.TryGetValue(addr, out q) ? q : 0; }
     }
@@ -228,6 +245,10 @@ namespace IsvsMcp
         readonly Dictionary<string, BVal> overrides = new Dictionary<string, BVal>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, BenchStandIn> standIns = new Dictionary<string, BenchStandIn>(StringComparer.OrdinalIgnoreCase);
         public readonly Sheet Sheet;
+        /// <summary>The image patterns are trained on (the design's training image, as the build trains them); null: the
+        /// image being run.</summary>
+        public GrayImage TrainingImage;
+        public string TrainingImageName;
 
         public BenchSheet(Sheet sheet)
         {
@@ -516,6 +537,26 @@ namespace IsvsMcp
         /// <summary>Raises the quality of the cell being worked out (a local measurement makes it approximate).</summary>
         public void Raise(int q) { if (q > curQ) curQ = q; }
 
+        /// <summary>The cell being worked out needs Vision Suite after all (a filter type or option the bench does not model).</summary>
+        public BVal NeedsVisionSuite(string what)
+        {
+            Raise(2);
+            if (CurrentAddr != null) Lacks(CurrentAddr, true, what);
+            return BVal.E("needs Vision Suite: " + what);
+        }
+
+        // image pyramids of this image's evaluation, by image and reduction factor
+        readonly Dictionary<GrayImage, Dictionary<int, float[]>> pyramids = new Dictionary<GrayImage, Dictionary<int, float[]>>();
+
+        internal float[] Reduced(GrayImage g, int f)
+        {
+            Dictionary<int, float[]> byF;
+            if (!pyramids.TryGetValue(g, out byF)) { byF = new Dictionary<int, float[]>(); pyramids[g] = byF; }
+            float[] r;
+            if (!byF.TryGetValue(f, out r)) { r = Bench.Reduce(g, f); byF[f] = r; }
+            return r;
+        }
+
         public BVal Value(string addr)
         {
             addr = Bench.Norm(addr);
@@ -607,11 +648,16 @@ namespace IsvsMcp
                 return BVal.E("needs Vision Suite: " + tool);
             }
             BVal v;
+            if (own == BenchSheet.Approx)
+            {
+                var tool = Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault(f => Bench.FunctionClass(f) == BenchSheet.Approx);
+                if (tool != null) { int cnt; Result.LocalTools.TryGetValue(tool, out cnt); Result.LocalTools[tool] = cnt + 1; }
+            }
             if (own == BenchSheet.Approx && hash != null)
             {
                 // a local measurement: the same content on the same image measures the same, whatever else a sweep changes
                 KeyValuePair<BVal, int> hit;
-                var key = Result.Image + "|" + hash;
+                var key = (Bench.IsTraining(c) ? "training" : Result.Image) + "|" + hash;
                 if (bs.Cache.TryGetValue(key, out hit)) { v = hit.Key; Raise(hit.Value); }
                 else { v = Bench.Eval(bs.FormulaNode(c), this); Raise(BenchSheet.Approx); bs.Cache[key] = new KeyValuePair<BVal, int>(v, curQ); }
                 Result.LocalMeasured++;
@@ -935,13 +981,37 @@ namespace IsvsMcp
             "GetScale", "GetDistance", "GetArea", "GetCount", "GetErrorString", "GetNSubregions",
             "HistCount", "HistMean", "HistSDev", "HistMin", "HistMax", "HistHead", "HistTail", "HistHeadPercentage",
             "HistTailPercentage", "HistThresh", "HistContrast", "HistSum", "HistSumSquare",
+            "GetTrained", "GetPerimeter", "GetElongation", "GetHoles", "GetColor", "GetMinX", "GetMaxX", "GetMinY", "GetMaxY",
+            "GetThresh", "GetChi2", "GetSigma", "GetNPointsUsed", "GetNPointUsed", "GetMaxDist", "GetMaxDistIndex", "GetContrast",
             // graphics and displays: they draw, nothing reads their value
             "PlotArc", "PlotCircle", "PlotCross", "PlotLine", "PlotPoint", "PlotRegion", "PlotString", "PlotCompositeRegion",
             "PlotGraphics", "Status", "MultiStatus", "ColorLabel", "Jump",
         };
 
-        /// <summary>Image tools the bench measures itself, approximately (Cognex samples regions its own way).</summary>
-        static readonly HashSet<string> ApproxFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ExtractHistogram" };
+        /// <summary>Cognex tools the bench has its own version of. Approximate: Cognex's algorithms (PatMax's geometric
+        /// matching, its sub-pixel edge models, its blob and filter details) are its own, so a Vision Suite recording of the
+        /// same cell always wins, and the bench says how close its version came where there is one.</summary>
+        static readonly HashSet<string> ApproxFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ExtractHistogram",
+            // pattern match: a masked normalised correlation on an image pyramid, trained on the design's training image
+            "TrainPatMaxRedLine", "FindPatMaxRedLine",
+            // blobs
+            "DetectBlobs", "BoundingRectangle",
+            // edges
+            "FindLine", "FindCircle",
+            // image filters
+            "Filter",
+            // geometry fits and measures
+            "LineFromNPoints", "CircleFromNPoints", "LineToLine", "LineToCircle", "MidLineToMidLine", "SegmentFromLines",
+        };
+
+        /// <summary>A cell whose value is a trained model: the same on every image, so it is worked out once per call.</summary>
+        internal static bool IsTraining(Cell c)
+        {
+            var b = Formula.Body(c.Expression).TrimStart();
+            return b.StartsWith("TrainPatMaxRedLine(", StringComparison.OrdinalIgnoreCase);
+        }
 
         static readonly HashSet<string> ControlFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -980,7 +1050,7 @@ namespace IsvsMcp
         public static string SkipReason(string name)
         {
             if (TimingFns.Contains(name)) return "timing";
-            if (name.StartsWith("Train", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "GetTrained", StringComparison.OrdinalIgnoreCase)) return "training";
+            if (name.StartsWith("Train", StringComparison.OrdinalIgnoreCase) && FunctionClass(name) == BenchSheet.Vision) return "training";
             if (name.StartsWith("Write", StringComparison.OrdinalIgnoreCase) || Formula.CommsFunctions.Contains(name)) return "outputs";
             if (StateFns.Contains(name)) return "kept between images";
             return null;

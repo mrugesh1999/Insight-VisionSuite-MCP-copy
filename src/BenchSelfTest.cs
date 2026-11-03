@@ -296,7 +296,8 @@ namespace IsvsMcp
                 var name = Path.GetFileNameWithoutExtension(f);
                 int[] want;
                 if (!DemoExpect.TryGetValue(name, out want)) continue;
-                var r = bs.Run(name, load(f), null);
+                var img = load(f);
+                var r = bs.Run(name, img, null);
                 Func<string, string> v = n => { BVal x; var a = bs.Resolve(n); return a != null && r.Values.TryGetValue(a, out x) ? x.Show() : "?"; };
                 var got = v("Result_Pass") + "/" + v("Result_RingsFound") + "/" + v("Result_RingsFail");
                 check(got == want[0] + "/" + want[1] + "/" + want[2], "demo " + name + ": expected pass/found/failed " + want[0] + "/" + want[1] + "/" + want[2] + ", the bench says " + got);
@@ -307,7 +308,7 @@ namespace IsvsMcp
                 replayed++;
                 var saved = new Sheet((JsonObject)Json.Parse(Json.Write(sheet.Root)));
                 var probe = new BenchSheet(sheet);
-                var full = new BenchEvalAll(probe, name, load(f));
+                var full = new BenchEvalAll(probe, name, img);
                 foreach (var c in saved.Cells)
                 {
                     var cv = full.Value(Bench.Norm(c.Address));
@@ -318,9 +319,9 @@ namespace IsvsMcp
                 foreach (var threshold in new[] { 40, 90 })
                 {
                     plain.Override(pct, BVal.N(threshold));
-                    var withRec = plain.Run(name, load(f), rec);
+                    var withRec = plain.Run(name, img, rec);
                     bs.Override(pct, BVal.N(threshold));
-                    var direct = bs.Run(name, load(f), null);
+                    var direct = bs.Run(name, img, null);
                     Func<BenchResult, string, string> val = (res, n) => { BVal x; var a = plain.Resolve(n); return a != null && res.Values.TryGetValue(a, out x) ? x.Show() : "?"; };
                     check(val(withRec, "Result_Pass") == val(direct, "Result_Pass") && val(withRec, "Result_RingsFail") == val(direct, "Result_RingsFail"),
                           "demo " + name + " at FailBelowPct " + threshold + ": the replayed recording decides as the direct run (" + val(withRec, "Result_RingsFail") + " / " + val(direct, "Result_RingsFail") + ")");

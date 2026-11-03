@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.0 – 2026-11-03
+
+- **The bench: tune a design on this PC, go to Vision Suite to build and verify.** Every round of tuning used to be a
+  paste into Vision Suite and a filmstrip run (3-15 s per image, up to five rounds), so most of a session was spent
+  waiting on Vision Suite. The new `bench_design` works a design's sheet out on the training images on this PC, in a
+  second or two per image, and reports per image what the job would decide against the labels. `settings=` tries a
+  value without changing the design; `sweep=` tries every combination of up to three settings (60 runs) and names the
+  values that decide every labelled image as labelled.
+- **Not an In-Sight clone.** The decision layer (math, logic, lookup, text, statistics, trigonometry, controls and their
+  saved values, Region/Annulus/Circle/Point/Line/Fixture, geometry from numbers and their getters, about 130 functions)
+  is worked out exactly. Cognex's tools are replayed from Vision Suite: `vision_suite_run_images record=true` (or
+  `read='copy'`) now keeps every cell's value of every image's saved copy in `Claude-Docs/<Job>/bench-recorded.json`,
+  matched by content (the formula and everything it reads), so a moved row still matches and a changed tool, region or
+  setting is worked out again. A trained Edge AI classifier's classes and scores replay the same way. Without a
+  recording, ExtractHistogram and the Hist* getters are measured locally (approximate), and a locator can be stood in
+  for by the ring finder, the blob finder or positions measured with `analyze_image` (`stand_ins`). Anything else is
+  listed as needing Vision Suite; timing, training and outputs are never run on the bench.
+- **Predicted against verified.** The bench never runs the held-back test images, and the plan records its runs but
+  counts none: Vision Suite decides. A Vision Suite run of a design the bench predicted ends with *Bench check: Vision
+  Suite decided N of M image(s) the way the bench predicted*, naming the ones that differ. On recorded images the bench
+  also says how its own versions compare with Cognex's numbers ("Check against the recording").
+- **The workflow puts the bench between the dry run and the build** (server instructions, read_guide 'workflow', the
+  plan's Next lines for design and refine). The package `.zip` leaves out the bench's working files.
+- `import_to_vision_suite`, `preview_sheet` and `bench_design` compile a design in one place
+  (`JobLayout.ExpandDesign`).
+- `--selftest bench` (CI): the formula engine and its error rules, local histograms, content hashes against a
+  reformatted and moved copy of a job, recordings, overrides, stand-ins and predictions, and the demo design benched on
+  its ten images (the README's verdicts) and replayed from a simulated recording at two thresholds. CI also calls
+  `bench_design` on the demo with a sweep.
+
 ## 1.2.10 – 2026-10-30
 
 - **Runs load the images' own folder into the filmstrip.** `vision_suite_run_images` loaded a copy of the images

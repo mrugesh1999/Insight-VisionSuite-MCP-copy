@@ -34,7 +34,7 @@ namespace IsvsMcp
                 case "refine":
                     return p.State("refine").Str("state") == "needs_user"
                         ? "loop cap " + Json.AsInt(p.Loop["cap"], 5) + " reached: stop and ask the user: a new strategy (job_plan back node=strategy), relabel the images, or raise the cap (job_plan approve node=refine)."
-                        : "edit, dry_run, preview, import. Test set stays closed.";
+                        : "edit, dry_run, bench_design on the training images (predicts on this PC), then preview and import. Test set stays closed.";
                 case "test_run": return "vision_suite_run_images images='test', once.";
                 case "accept":
                     return TestBelow(p)
@@ -55,7 +55,7 @@ namespace IsvsMcp
             {
                 var proposed = cal.Obj("proposed");
                 if (proposed != null && proposed.Count > 0)
-                    return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, preview_sheet and build.";
+                    return "set the proposed values, record each (job_memory kind=decision param=... why=...), then dry_run, bench_design (sweep= to check the margin), preview_sheet and build.";
                 return "no level separates the labels yet (see the calibration): change the regions, the light or the labels, then dry_run, preview_sheet and build.";
             }
             var edit = "edit " + (starter ?? "the design");
@@ -69,7 +69,7 @@ namespace IsvsMcp
                     case "timed": if (!pending) return "mark every vision row \"timed\": true, then import_to_vision_suite dry_run=true again."; break;
                     case "evidence":
                         var d = CurrentDesign(p);
-                        return "preview_sheet of the same design" + (d != null ? " (" + d + ")" : "") + ", then import_to_vision_suite start_from='blank' with verify.";
+                        return "preview_sheet of the same design" + (d != null ? " (" + d + ")" : "") + " once bench_design decides the training images as labelled, then import_to_vision_suite start_from='blank' with verify.";
                     case "user": return "show the user the preview; job_plan approve node=design user_words=<their words>.";
                 }
             }

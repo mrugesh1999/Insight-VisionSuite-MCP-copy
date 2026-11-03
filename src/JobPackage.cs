@@ -461,6 +461,9 @@ namespace IsvsMcp
                 foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
                 {
                     if (string.Equals(f, zip, StringComparison.OrdinalIgnoreCase)) continue;
+                    // the bench's working files (every cell of every recorded image, its predictions) are Claude's, not the customer's
+                    var fn = Path.GetFileName(f);
+                    if (string.Equals(fn, BenchRecordings.RecordedFile, StringComparison.OrdinalIgnoreCase) || string.Equals(fn, BenchRecordings.PredictedFile, StringComparison.OrdinalIgnoreCase)) continue;
                     z.CreateEntryFromFile(f, f.Substring(dir.Length + 1).Replace('\\', '/'), CompressionLevel.Optimal);
                 }
             }

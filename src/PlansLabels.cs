@@ -109,6 +109,38 @@ namespace IsvsMcp
 
         static readonly JsonObject DefaultLabelMap = Json.Obj("good", 1, "bad", 0, "none", 0);
 
+        /// <summary>
+        /// For the bench: the result cell a label is judged on and the value it must have there - the current plan's
+        /// evaluate step (its labels_match map and result), else Result_Pass with good 1, bad and none 0, as the gates
+        /// judge a Vision Suite run. False when there is no label or it fits no class of the check.
+        /// </summary>
+        public static bool ExpectedDecision(string label, out string resultCell, out double want)
+        {
+            resultCell = "Result_Pass";
+            want = double.NaN;
+            if (string.IsNullOrWhiteSpace(label)) return false;
+            JsonObject map = DefaultLabelMap, alias = null;
+            try
+            {
+                string project;
+                var p = Cfg == null ? null : Current(out project);
+                var ev = p == null ? null : p.Def("evaluate");
+                var g = ev == null ? null : Objs(ev["gates"]).FirstOrDefault(x => x.Str("kind") == "labels_match");
+                if (g != null)
+                {
+                    map = g.Obj("map") ?? DefaultLabelMap;
+                    alias = g.Obj("alias");
+                    resultCell = g.Str("result") ?? "Result_Pass";
+                }
+            }
+            catch (Exception) { }
+            bool assumed;
+            var key = ExpectKey(map, alias, label, out assumed);
+            if (key == null) return false;
+            want = Json.AsDouble(map[key]);
+            return true;
+        }
+
         /// <summary>The evaluate step's labels_match map and alias: what each label must decide.</summary>
         static JsonObject LabelMap(PlanDoc p, out JsonObject alias)
         {

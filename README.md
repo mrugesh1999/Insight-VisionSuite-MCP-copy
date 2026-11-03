@@ -9,10 +9,13 @@ You show Claude the customer's images and say what must pass or fail. Claude the
 1. Studies the images on your PC and walks you through what it sees, image by image, in one live dashboard.
 2. Designs the inspection with standard Cognex In-Sight functions, using the Cognex reference library for the
    camera, lens, lighting and wiring (plus your own manuals).
-3. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder, and trains an
+3. Tunes it on the **bench**, on your PC: the design is worked out on the training images in seconds, thresholds are
+   swept, and Vision Suite is not touched until the design is finished.
+4. Builds the job inside **In-Sight Vision Suite**, which saves and signs it, in its own job folder, and trains an
    Edge AI classifier in it from your labelled images when the job uses one.
-4. Runs it on the training images while improving it, then once on held-back test images.
-5. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, every test image with the
+5. Runs it in Vision Suite on the training images to verify what the bench predicted, then once on held-back test
+   images.
+6. Hands you a Cognex-style job and application report (PDF): assessment, proposed system, every test image with the
    job's own graphics and what it found, a statistics card per image set and inspection times.
 
 The connector runs on your Windows PC, and only Vision Suite writes and signs the job files. The connector has no internet service or telemetry: its only listener is the live dashboard page on `127.0.0.1`, which only this PC can open. Your AI host (the Claude desktop app) controls what conversation and tool content is sent to its model provider.
@@ -117,7 +120,29 @@ easy-to-read layout:
 
 ![Sheet layout preview](docs/images/sheet-layout.png)
 
-**3. Claude builds it in Vision Suite**, starting from a blank job, in a new folder of its own inside the project
+**3. Claude tunes it on the bench, on your PC.** Every paste into Vision Suite and every filmstrip run takes seconds to
+minutes, so Vision Suite is for building, training and verifying, not for trying things. `bench_design` works the design
+out on the training images on this PC instead, in a second or two per image, and says per image what the job would
+decide against your labels. Thresholds are swept (*"try FailBelowPct from 30 to 50"*): the bench names the values that
+decide every labelled image as labelled, and Claude picks one with margin.
+
+It does not try to be an In-Sight clone. A job has three layers: Cognex's tools turn pixels into numbers, getters read
+those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the pass cell) turns them into PASS/FAIL.
+
+- **The decision layer is worked out exactly**: math, logic, text, statistics, controls and their values, regions and
+  geometry: about 130 functions, getters and graphics included.
+- **Cognex's tools come from Vision Suite**: one run of the built job with `record=true` keeps every cell's value on
+  every image, matched by content, not address. From then on the bench replays Cognex's own PatMax, Edge AI, blob or
+  edge results for every unchanged cell and works out only what changed. A trained classifier's classes and scores are
+  replayed too, so the rules around it are tuned without Vision Suite.
+- **Before the first build**, histograms are measured locally (approximate), and a locator can be stood in for by the
+  connector's ring or blob finder or by positions Claude measured. Anything else is named as needing Vision Suite.
+
+Timing, training and outputs are never run on the bench, it never runs the held-back test images, and its results never
+count as a run in the plan: they are predictions. The next Vision Suite run of the same design says how many images
+decided as the bench predicted.
+
+**4. Claude builds it in Vision Suite**, starting from a blank job, in a new folder of its own inside the project
 (`<Name>-Claude-<MMdd-HHmm>`). It keeps a backup of the open job only if it has unsaved changes, pastes the design,
 trains the pattern on a training image, saves it once and checks the saved job. Vision Suite signs the job. The demo (1,239 cells) takes
 about 20 seconds. Large designs are pasted in row bands, Edge AI tools one by one after the rest (Vision Suite needs a
@@ -137,14 +162,14 @@ slot), Claude trains one and copies it to the others with Vision Suite's own Cop
 model go along, so nothing is labelled twice. Leave the PC alone while it runs: Ctrl+A only goes to the classifier's
 window, and nothing is typed when another window has the focus.
 
-**4. Claude runs it** on the training images while improving it, then once on the held-back test images, and reports
+**5. Claude runs it** on the training images to verify the bench's prediction, then once on the held-back test images, and reports
 PASS/FAIL per set and the total inspection time. As you would, it loads the images' own folder into Vision Suite's
 Record/Playback filmstrip (Select directory) and steps through the set's frames with First/Next. The
 result is drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>
 
-**5. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
+**6. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
 to the job, listed in the dashboard. Before it, Claude clears the rows that only logged its own test runs on the
 emulator (a *TEST LOG* block) and saves the job, so the delivered job holds only what runs on the camera. It contains:
 
@@ -213,7 +238,9 @@ Say *"remember that the PLC needs the result within 80 ms"* and it is kept.
     Cap-Check.jobx                        the job, saved and signed by Vision Suite
     images.json                           the training and test sets and the image labels (no copies)
     plan.json                             the job's plan: the step it is on and what the connector checked
-    Claude-Docs/Cap-Check/                report (.pdf and .html), sheet picture, screenshots, Cap-Check-package.zip
+    Claude-Docs/Cap-Check/                report (.pdf and .html), sheet picture, screenshots, Cap-Check-package.zip,
+                                          and the bench's working files (bench-recorded.json: every cell of the
+                                          recorded images; bench-predicted.json), which the package leaves out
     Claude-Designs/Cap-Check.design.json  the design: reuse it for the next job, or rebuild this one from it
     Claude-Backups/                       the open job, only when it had unsaved changes (newest 5 kept)
 ```
@@ -235,6 +262,7 @@ including the signed job, so it's easy to e-mail.
 - *What is the pinout of the 3900 breakout cable?* / *How do I set up EtherNet/IP with a ControlLogix?*
 - *These scratches vary a lot. Would Edge AI be better here?*
 - *Compare the tools for each part of this job before you build anything.*
+- *Try FailBelowPct from 30 to 50 on the bench.* / *Would a 60 px slice still catch the gaps? Check it on the bench first.*
 - *Train the classifier from the labelled training images.* / *Get the job ready for delivery.*
 - *Image 16 picked the wrong part: mark it NG in the report.*
 - *Where are we in the plan?* / *Remember that we run 600 parts a minute.*
@@ -253,7 +281,8 @@ including the signed job, so it's easy to e-mail.
 | `report_issue` | Logs a connector problem for the developers instead of guessing. |
 | `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
-| `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots. |
+| `bench_design` | Works a design out on the training images on this PC, without Vision Suite: results per image against the labels, settings tried and swept, Cognex's recorded tool results replayed, local histograms and locator stand-ins where nothing is recorded. |
+| `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots; `record=true` keeps every cell for the bench, and a run of a design the bench predicted says how many images decided as predicted. |
 | `edge_ai_train` | Trains an Edge AI classifier from the labelled training images, one class at a time as you would (filmstrip, in batches for a large class, Collect samples, Ctrl+A, Apply Label, OK), saves and reports the counts and Model Health; `copy_to` copies a trained classifier to other cells with Vision Suite's Copy and Paste instead of training each. |
 | `prepare_delivery` | Clears the emulator-only test log rows of a finished job and saves it, before the report. |
 | `vision_suite_snapshot` | Shows what Vision Suite shows (optionally on a given image), big, in the dashboard. |

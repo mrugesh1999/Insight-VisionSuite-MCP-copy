@@ -61,6 +61,14 @@ jobs:
           .\bin\isvs-mcp.exe --selftest waits
           if ($LASTEXITCODE -ne 0) { throw 'The wait self-test failed (see the FAIL lines above).' }
 
+      - name: Bench self-test (local formula engine, measurements, recordings, stand-ins; the demo design on its images)
+        shell: powershell
+        env:
+          ISVS_MCP_CONFIG: ${{ runner.temp }}\isvs-mcp-config.json
+        run: |
+          .\bin\isvs-mcp.exe --selftest bench examples\demo-ring-check
+          if ($LASTEXITCODE -ne 0) { throw 'The bench self-test failed (see the FAIL lines above).' }
+
       - name: Check the demo design (layout template + In-Sight rules)
         shell: powershell
         env:
@@ -76,6 +84,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The demo design no longer validates (see the errors above).' }
           .\bin\isvs-mcp.exe --call preview_sheet "@$env:RUNNER_TEMP\preview.json"
           if ($LASTEXITCODE -ne 0) { throw 'preview_sheet failed.' }
+          # the bench: the demo on its ten images, PatMax stood in for by the ring finder, three thresholds
+          Set-Content "$env:RUNNER_TEMP\bench.json" ('{' + $common + ',"images":["demo-ring-check/images"],"stand_ins":{"FindRings":{"rings":{"radius":96}}},"sweep":{"FailBelowPct":[30,40,50]}}')
+          .\bin\isvs-mcp.exe --call bench_design "@$env:RUNNER_TEMP\bench.json"
+          if ($LASTEXITCODE -ne 0) { throw 'bench_design failed on the demo.' }
 
       - name: Package
         shell: powershell

@@ -118,11 +118,13 @@ namespace IsvsMcp
                               "the job's named result cells in the spreadsheet as it runs (read='grid', the default): again nothing is saved and no dialog opens. " +
                               "Results and one screenshot per image are recorded for the report, which document_job writes once when the job is final. Only read='copy' " +
                               "saves a copy per image (unsaved changes are first saved over the job file, with a backup, or the run stops so the user saves them). Always " +
-                              "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task).",
+                              "report PASS/FAIL counts per set and the inspection time. Takes about 3-15 s per image; a long run returns a task id (call wait_for_task). " +
+                              "Tune on the bench (bench_design) and come here to verify: after a run of a design the bench predicted, the result says how many images decided as predicted.",
                 InputSchema = S.Object(S.Props(
                     "images", S.StrArray("'train', 'test' or 'all' (the job's image sets), or image files / a folder."),
                     "playback", S.Bool("Show the images from the Record/Playback filmstrip, stepped with its First/Next buttons (default true; a filmstrip that already holds them is used as it is). false = File > Open Image per image."),
-                    "read", S.Enum("Where each image's results come from when the job keeps no CSV log: 'grid' (default) reads the job's named result cells from the spreadsheet as it runs - nothing is saved, no dialog opens, the job stays open and the user can keep working on the PC; 'copy' saves a copy of the job per image (slower, opens Save As each time).", "grid", "copy"),
+                    "read", S.Enum("Where each image's results come from when the job keeps no CSV log: 'grid' (default) reads the job's named result cells from the spreadsheet as it runs - nothing is saved, no dialog opens, the job stays open and the user can keep working on the PC; 'copy' saves a copy of the job per image (slower, opens Save As each time) and records every cell for the bench.", "grid", "copy"),
+                    "record", S.Bool("Record every cell's value on each image for bench_design (a saved copy per image, about 13 s each, also for a job that keeps a CSV log). Once per tool configuration: afterwards bench_design replays Cognex's own tool results and works out only what changed, on this PC."),
                     "frames", S.StrArray("Filmstrip frames to run instead: labels, e.g. ['0012','0013'], or positions, e.g. ['#12'] (the 12th frame; labels repeat when two files share a number). Default: every frame in the filmstrip. Frames that hold every training image (by file name) count as images='train' for the plan."),
                     "job_file", S.Str("The .jobx that is open in Vision Suite (default: found by the open job's name in the workspace)."),
                     "screenshots", S.Enum("Screenshots returned in the chat (all are kept in the report): all, fails (default for more than 8 images: the first image plus every FAIL/#ERR), none.", "all", "fails", "none"),
@@ -266,69 +268,7 @@ namespace IsvsMcp
             if (layout == null) return args;
             int w = 0, h = 0;
             if (args.Has("image")) { try { var set = Setup.Images(ResolveInProject(args.Str("image"))); w = set.Width; h = set.Height; } catch (ToolException) { } }
-            var lay = JobLayout.Expand(layout, w, h);
-            var raw = (args.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
-            JobLayout.ResolveCells(raw, lay);
-            var rawAddrs = new HashSet<string>(raw.OfType<JsonObject>().Select(c => CellAddr.Normalize(c.Str("cell"))), StringComparer.OrdinalIgnoreCase);
-            // a hand-placed cell on the helper of an 'enable' expression would silently become that enable
-            var onHelper = lay.EnableHelpers.Where(rawAddrs.Contains).ToList();
-            if (onHelper.Count > 0)
-                throw new ToolException("Hand-placed cell(s) " + string.Join(", ", onHelper.ToArray()) + " sit where the layout put the helper cell of an 'enable' expression " +
-                                        "(right after a step row's formulas, or right of a table): move them, or give that row or column room.");
-            var merged = new List<object>();
-            int replaced = 0;
-            foreach (var c in lay.Cells.OfType<JsonObject>())
-            {
-                if (rawAddrs.Contains(CellAddr.Normalize(c.Str("cell")))) { replaced++; continue; }
-                merged.Add(c);
-            }
-            merged.AddRange(raw);
-            var copy = new JsonObject();
-            foreach (var kv in args) if (kv.Key != "layout") copy[kv.Key] = kv.Value;
-            copy["cells"] = merged;
-            var then = new List<object>(lay.Then);
-            foreach (var st in (args.Arr("then") ?? new List<object>()).OfType<JsonObject>())
-            {
-                var stc = (st.Arr("cells") ?? new List<object>()).OfType<JsonObject>().Select(c => { var x = new JsonObject(); foreach (var kv in c) x[kv.Key] = kv.Value; return (object)x; }).ToList();
-                JobLayout.ResolveCells(stc, lay);
-                var st2 = new JsonObject(); foreach (var kv in st) if (kv.Key != "press") st2[kv.Key] = kv.Value; st2["cells"] = stc;
-                var press = st.Str("press");
-                if (press != null)
-                {
-                    // press a Train button on its own image: its build switch stays 0 in the first paste, goes to 1 with
-                    // this step's image shown (the pattern trains as the job runs on it) and back to 0
-                    if (press.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase)) press = press.Substring(8);
-                    string sw;
-                    if (!lay.Names.TryGetValue("Setting_" + press + "OnBuild", out sw))
-                        throw new ToolException("then.press '" + press + "': the layout has no button setting '" + press + "' with \"build_trigger\": true.");
-                    if (!st.Has("frame") && !st.Has("image"))
-                        throw new ToolException("then.press '" + press + "' needs the image to train on: \"frame\" (a Record/Playback frame) or \"image\" (an image file).");
-                    var addr = CellAddr.Normalize(sw.Replace("$", ""));
-                    var tpl = merged.OfType<JsonObject>().FirstOrDefault(c => CellAddr.Normalize(c.Str("cell")) == addr);
-                    if (tpl == null || !(tpl["state"] is JsonObject)) throw new ToolException("then.press '" + press + "': its switch " + addr + " is not in the design.");
-                    Func<long, JsonObject> at = val => { var c = (JsonObject)Json.Parse(Json.Write(tpl)); ((JsonObject)c["state"])["value"] = JsonNumber.From(val); return c; };
-                    ((JsonObject)tpl["state"])["value"] = JsonNumber.From(0L);
-                    stc.Add(at(1));
-                    if (!st2.Has("note")) st2["note"] = "press " + press + " on " + (st.Str("frame") != null ? "frame " + st.Str("frame") : Path.GetFileName(st.Str("image")));
-                    then.Add(st2);
-                    then.Add(Json.Obj("note", "release " + press, "cells", new List<object> { at(0) }, "wait_ms", 300));
-                    continue;
-                }
-                then.Add(st2);
-            }
-            copy["then"] = then;
-            var v = copy.Obj("verify");
-            if (v != null)
-            {
-                // verify may name layout items too, e.g. trained_cell: "{Model_Trained}"
-                var v2 = new JsonObject();
-                foreach (var kv in v) v2[kv.Key] = kv.Value is string && ((string)kv.Value).IndexOf('{') >= 0 ? JobLayout.ResolveText((string)kv.Value, lay) : kv.Value;
-                copy["verify"] = v2;
-            }
-            notes.Add("Layout template: " + string.Join("; ", lay.Map.ToArray()) + "." + (replaced > 0 ? " " + replaced + " layout cell(s) replaced by hand-placed cells." : ""));
-            notes.Add("Named cells: " + string.Join(", ", lay.Names.Where(kv => kv.Key.Contains("_") || !lay.Names.ContainsKey("Setting_" + kv.Key) && !lay.Names.ContainsKey("Result_" + kv.Key))
-                                                                    .Select(kv => kv.Key + "=" + kv.Value.Replace("$", "")).Take(80).ToArray()));
-            return copy;
+            return JobLayout.ExpandDesign(args, w, h, notes);
         }
 
         /// <summary>
@@ -412,23 +352,9 @@ namespace IsvsMcp
         {
             args = WithSpecFile(args);
             var layoutNotes = new List<string>();
-            args = ExpandDesign(args, layoutNotes);
-            var cells = args.Arr("cells") ?? new List<object>();
-            var thenSteps = (args.Arr("then") ?? new List<object>()).OfType<JsonObject>().ToList();
-            Sheet sheet;
-            if (args.Str("start_from") == "blank" || !args.Has("base_job"))
-                sheet = JobBuilder.BuildBlank(Json.Obj("cells", cells, "then", thenSteps.Cast<object>().ToList()), null, null).Sheet;
-            else
-            {
-                // as the build does: the paste block is cleared, then the cells and the 'then' cells are written
-                var all = new List<object>(cells);
-                foreach (var st in thenSteps) all.AddRange(st.Arr("cells") ?? new List<object>());
-                var spec = Json.Obj("cells", all);
-                var block = PasteRange(args, cells);
-                if (block != null) spec["delete"] = block;
-                sheet = JobBuilder.Build(Cfg.Resolve(args.Str("base_job")), spec, null, null).Sheet;
-            }
-            var designHash = DesignHashOf(sheet, cells, thenSteps);
+            string designHash;
+            // as the build does: a blank job, or base_job with the paste block cleared, then the cells and the 'then' cells
+            var sheet = DesignSheet(args, layoutNotes, out designHash);
             var lastRow = sheet.Cells.Select(c => c.Row).DefaultIfEmpty(0).Max();
             var rows = (args.Str("rows") ?? ("0-" + Math.Min(lastRow, 45))).Split('-');
             var cols = (args.Str("cols") ?? "A-X").Split('-');
@@ -564,10 +490,12 @@ namespace IsvsMcp
                 ToolResult done;
                 try
                 {
-                    if (log != null) done = RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, emulator, records);
+                    // a recording for the bench needs every cell of every image: a saved copy each, even for a job with a log
+                    bool record = args.Bool("record") || string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase);
+                    if (log != null && !record) done = RunImagesLogged(main, jobFile, log, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, emulator, records);
                     // no log: read each image's results from the spreadsheet as the job runs (nothing saved, no dialogs, no focus
                     // needed); a saved copy per image only when asked
-                    else if (!string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase))
+                    else if (!record)
                         done = RunImagesGrid(main, jobFile, list, byFile, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, emulator, records);
                     else
                     {
@@ -581,6 +509,12 @@ namespace IsvsMcp
                 if (matched != null && done != null && done.Evidence != null) TagFrameSets(done, matched, sets);
                 // where the times come from: the emulator on this PC times nothing a camera does, so the plan only reports them
                 if (done != null && done.Evidence != null) done.Evidence["emulator"] = emulator;
+                // what the bench predicted for this design, against what Vision Suite decided
+                if (done != null && done.Evidence != null)
+                {
+                    try { var cmp = BenchRecordings.CompareWithPrediction(jobFile, done.Evidence); if (cmp != null) done.Text(cmp); }
+                    catch (Exception ex) { Log.Write("Could not compare the run with the bench: " + ex.Message); }
+                }
                 return done;
             });
         }
@@ -1518,7 +1452,7 @@ namespace IsvsMcp
             var result = new ToolResult();
             if (savedNote != null) sb.AppendLine(savedNote);
             sb.AppendLine("Job: " + Cfg.Display(jobFile) + " - " + frames.Count + " image(s)" + (setName != null ? " (" + setName + " set)" : "") +
-                          (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards).");
+                          (frameFiles != null ? ", played back from the Record/Playback filmstrip" : "") + ". Each image's results are read from a copy Vision Suite saves after running on it (deleted afterwards); every cell's value is recorded for the bench (bench_design).");
             var swAll = System.Diagnostics.Stopwatch.StartNew();
             int idx = 0, passes = 0, fails = 0, shotsSent = 0, withErrors = 0, resultErrors = 0;
             var times = new List<double>();
@@ -1578,6 +1512,8 @@ namespace IsvsMcp
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 records.Add(() => JobPackage.RecordRun(jobFile, label, named, png, set, design));
+                // every cell's value on this image, by content, for the bench to replay
+                records.Add(() => BenchRecordings.Record(jobFile, label, sh, design, set));
                 if (errs > 0) withErrors++;
                 if (resErrs > 0) resultErrors++;
                 var values = new JsonObject();

@@ -31,7 +31,7 @@ namespace IsvsMcp
                     "Suite run that recorded every cell (vision_suite_run_images record=true), matched by content, so a moved row still matches and a " +
                     "changed tool, region or setting is worked out again. Without a recording the bench runs its own approximate versions of the tools " +
                     "the user's jobs use most: TrainPatMaxRedLine/FindPatMaxRedLine (a template match trained on the design's training image, over the " +
-                    "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (21 of its types), ExtractHistogram and the Hist* " +
+                    "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (every documented type), ExtractHistogram and the Hist* " +
                     "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
                     "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (Sort By 4), " +
                     "GetPixelValue and ExtractColorHistogram (colour images keep their colour). Count, CountPassFail, Accumulate, ShiftRegister, " +
@@ -50,7 +50,8 @@ namespace IsvsMcp
                     "base_job", S.Str("The .jobx a design edits (start_from 'open'), as for import_to_vision_suite."),
                     "image", S.Str("The design's training image: sets the layout's image size, and the bench trains patterns on it as the build does."),
                     "images", S.StrArray("'train' (default: the job's training set), or image files / a folder that are not held-back test images."),
-                    "settings", S.FreeObject("Setting values to try, by setting or cell name: {\"FailBelowPct\": 35, \"ShowSlices\": 0}. The design itself is not changed."),
+                    "settings", S.FreeObject("Setting values to try, by setting or cell name: {\"FailBelowPct\": 35, \"ShowSlices\": 0}; an EditRegion takes " +
+                                             "{\"x\", \"y\", \"w\", \"h\", \"angle\", \"curve\"} and an EditPoint {\"x\", \"y\"}, relative to its fixture. The design itself is not changed."),
                     "sweep", S.FreeObject("Values to try for up to 3 settings, every combination (at most " + MaxSweepRuns + " runs): {\"FailBelowPct\": [30, 35, 40, 45]}."),
                     "stand_ins", S.FreeObject("Locators to stand in for, by cell name: {\"FindParts\": {\"rings\": {\"radius\": 96}}}, " +
                                               "{\"blobs\": {\"threshold\": 90, \"dark\": false, \"min_area\": 500}} or {\"found\": [[x, y, angle, score], ...]} " +
@@ -99,8 +100,15 @@ namespace IsvsMcp
             sb.AppendLine("Validation (the dry run's checks on the cells that get pasted" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : ", for an " + Cfg.DefaultModel) + "): " +
                           errors.Count + " error(s), " + warnings.Count + " warning(s); design hash " + designHash + " (the dry run and the build give the same)." +
                           (errors.Count > 0 ? " import_to_vision_suite refuses the design until the errors are fixed." : ""));
-            foreach (var i in errors.Concat(warnings).Take(max)) sb.AppendLine("  " + i);
-            if (errors.Count + warnings.Count > max) sb.AppendLine("  ... " + (errors.Count + warnings.Count - max) + " more (import_to_vision_suite dry_run=true lists them all).");
+            // the same message on many cells is one line, errors first
+            var groups = errors.Concat(warnings).GroupBy(i => i.Severity + "|" + i.Message).ToList();
+            foreach (var gr in groups.Take(max))
+            {
+                var first = gr.First();
+                var cells = gr.Select(i => i.Cell).Distinct().ToList();
+                sb.AppendLine("  " + first.Severity.ToUpperInvariant() + " " + string.Join(", ", cells.Take(4).ToArray()) + (cells.Count > 4 ? " +" + (cells.Count - 4) : "") + ": " + first.Message);
+            }
+            if (groups.Count > max) sb.AppendLine("  ... " + (groups.Count - max) + " more kind(s) (import_to_vision_suite dry_run=true lists them all).");
         }
 
         static BVal InputValue(object v, string name)
@@ -112,6 +120,19 @@ namespace IsvsMcp
 
         static BVal SettingValue(object v, string name)
         {
+            var o = v as JsonObject;
+            if (o != null)
+            {
+                // a region or a point the engineer would drag, in the control's fixture: {x, y[, w, h, angle, curve]}
+                Func<string, double> num = k => o.Has(k) ? Json.AsDouble(o[k], double.NaN) : 0;
+                if (!o.Has("x") || !o.Has("y") || o.Keys.Any(k => !new[] { "x", "y", "w", "h", "angle", "curve" }.Contains(k)))
+                    throw new ToolException("Setting '" + name + "': a region is {\"x\", \"y\", \"w\", \"h\", \"angle\", \"curve\"} and a point {\"x\", \"y\"}, relative to the control's fixture.");
+                var shape = o.Has("w") || o.Has("h")
+                    ? new BStruct { Type = "Region", X = num("x"), Y = num("y"), W = num("w"), H = num("h"), Angle = num("angle"), Curve = num("curve") }
+                    : new BStruct { Type = "Point", X = num("x"), Y = num("y") };
+                if (new[] { shape.X, shape.Y, shape.W, shape.H, shape.Angle, shape.Curve }.Any(double.IsNaN)) throw new ToolException("Setting '" + name + "': the region's values must be numbers.");
+                return BVal.S(shape);
+            }
             if (v is JsonNumber) return BVal.N(((JsonNumber)v).Value);
             if (v is bool) return BVal.B((bool)v);
             var s = v as string;
@@ -181,10 +202,28 @@ namespace IsvsMcp
                 if (a == null) throw new ToolException("No setting or cell named '" + name + "' in the design.");
                 var c = bs.CellAt(a);
                 var fn = c == null ? null : Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault();
-                if (fn == null || !Bench.IsControl(fn)) throw new ToolException("'" + name + "' (" + a + ") is not a setting: only controls the operator sets (EditInt, EditFloat, CheckBox, ListBox, EditString) take a value on the bench.");
+                if (fn == null || !Bench.IsControl(fn)) throw new ToolException("'" + name + "' (" + a + ") is not a setting: only controls the operator sets (EditInt, EditFloat, CheckBox, ListBox, EditString, EditRegion, EditPoint) take a value on the bench.");
                 return a;
             };
-            if (settings != null) foreach (var kv in settings) fixedSettings.Add(new KeyValuePair<string, BVal>(settingCell(kv.Key), SettingValue(kv.Value, kv.Key)));
+            Action<string, BVal> shapeFits = (a, v) =>
+            {
+                var c = bs.CellAt(a);
+                var fn = Formula.FunctionNames(Formula.Body(c.Expression)).First();
+                bool shape = v.Kind == BKind.Struct, wantShape = fn.Equals("EditRegion", StringComparison.OrdinalIgnoreCase) || fn.Equals("EditPoint", StringComparison.OrdinalIgnoreCase);
+                if (fn.Equals("EditCompositeRegion", StringComparison.OrdinalIgnoreCase))
+                    throw new ToolException("'" + a + "' is an EditCompositeRegion: change its shapes in the design (composite_region) and bench it again.");
+                if (shape != wantShape || (shape && (v.Obj.Type == "Point") != fn.Equals("EditPoint", StringComparison.OrdinalIgnoreCase)))
+                    throw new ToolException("'" + a + "' is " + fn + ": " + (fn.Equals("EditRegion", StringComparison.OrdinalIgnoreCase) ? "give a region {\"x\", \"y\", \"w\", \"h\", \"angle\", \"curve\"}" :
+                                            fn.Equals("EditPoint", StringComparison.OrdinalIgnoreCase) ? "give a point {\"x\", \"y\"}" : "give a number, true/false or a text") + ".");
+            };
+            if (settings != null)
+                foreach (var kv in settings)
+                {
+                    var a = settingCell(kv.Key);
+                    var v = SettingValue(kv.Value, kv.Key);
+                    shapeFits(a, v);
+                    fixedSettings.Add(new KeyValuePair<string, BVal>(a, v));
+                }
             var sweepAxes = new List<KeyValuePair<string, List<BVal>>>();
             var sweepNames = new List<string>();
             var sweep = args.Obj("sweep");
@@ -195,7 +234,10 @@ namespace IsvsMcp
                 {
                     var list = kv.Value as List<object>;
                     if (list == null || list.Count == 0) throw new ToolException("sweep '" + kv.Key + "': give a list of values, e.g. [30, 35, 40].");
-                    sweepAxes.Add(new KeyValuePair<string, List<BVal>>(settingCell(kv.Key), list.Select(x => SettingValue(x, kv.Key)).ToList()));
+                    var sa = settingCell(kv.Key);
+                    var values = list.Select(x => SettingValue(x, kv.Key)).ToList();
+                    foreach (var v in values) shapeFits(sa, v);
+                    sweepAxes.Add(new KeyValuePair<string, List<BVal>>(sa, values));
                     sweepNames.Add(kv.Key);
                 }
             }
@@ -296,9 +338,8 @@ namespace IsvsMcp
             sb.AppendLine("Bench (on this PC, nothing sent to Vision Suite): " + (design.Str("save_as") != null ? Path.GetFileNameWithoutExtension(design.Str("save_as")) + " design, " : "") +
                           bs.Cells.Count() + " cells, on " + images.Count + " image(s)" + (asked.Count == 1 && asked[0] == "train" ? " (the training set)" : "") +
                           ", " + runs.Count + " run(s) in " + (ms / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
-            ValidationLines(sb, issues, designHash, 12);
-            foreach (var n in notes) sb.AppendLine(n);
-            if (fixedSettings.Count > 0) sb.AppendLine("Settings tried (the design is unchanged): " + string.Join(", ", fixedSettings.Select(kv => Short(bs, kv.Key) + " = " + kv.Value.Show()).ToArray()) + ".");
+            ValidationLines(sb, issues, designHash, 8);
+            if (fixedSettings.Count > 0) sb.AppendLine("Settings tried (the design is unchanged): " + string.Join(", ", fixedSettings.Select(kv => Short(bs, kv.Key) + " = " + SettingText(kv.Value)).ToArray()) + ".");
             sb.AppendLine(recordedImages > 0
                 ? "Vision Suite recordings: " + recordedImages + " of " + images.Count + " image(s) (" + recInfo + "); " + recordedUsed + " cell value(s) replayed from Cognex's own results" +
                   (measured > 0 ? ", " + measured + " measured locally (approximate)" : "") + "."
@@ -450,7 +491,17 @@ namespace IsvsMcp
 
         static string Combo(BenchSheet bs, List<KeyValuePair<string, BVal>> settings)
         {
-            return settings.Count == 0 ? "the design's values" : string.Join(", ", settings.Select(kv => Short(bs, kv.Key) + " " + kv.Value.Show()).ToArray());
+            return settings.Count == 0 ? "the design's values" : string.Join(", ", settings.Select(kv => Short(bs, kv.Key) + " " + SettingText(kv.Value)).ToArray());
+        }
+
+        /// <summary>A setting as the engineer would read it: a number or text, or a region / point's numbers.</summary>
+        static string SettingText(BVal v)
+        {
+            if (v.Kind != BKind.Struct) return v.Show();
+            var o = v.Obj;
+            if (o.Type == "Point") return "(" + Bench.Fmt(o.X) + ", " + Bench.Fmt(o.Y) + ")";
+            return "(" + Bench.Fmt(o.X) + ", " + Bench.Fmt(o.Y) + ", " + Bench.Fmt(o.W) + " x " + Bench.Fmt(o.H) +
+                   (o.Angle != 0 ? ", angle " + Bench.Fmt(o.Angle) : "") + (o.Curve != 0 ? ", curve " + Bench.Fmt(o.Curve) : "") + ")";
         }
 
         sealed class ImageRun

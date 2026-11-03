@@ -65,9 +65,11 @@ namespace IsvsMcp
             return b;
         }
 
+        /// <summary>A tool's pixels: a straight region in its own frame (X along Width), any other shape (a circle, an
+        /// annulus, a composite, a bent region) as the pixels of its bounding box that lie inside it.</summary>
         internal static Grid GridOf(GrayImage g, BStruct r)
         {
-            if (r.Type == "Region")
+            if (r.Type == "Region" && !IsCurved(r))
             {
                 int w = Math.Max(0, (int)Math.Round(r.W)), h = Math.Max(0, (int)Math.Round(r.H));
                 double t = Rad(r.Angle), cos = Math.Cos(t), sin = Math.Sin(t);
@@ -639,11 +641,12 @@ namespace IsvsMcp
         /// the region's height, and a line fitted through them runs along region Y, its ends spanning the region's height,
         /// tilted at most Angle Range degrees.
         /// </summary>
-        static BVal FindLine(BVal[] av)
+        static BVal FindLine(BVal[] av, BenchEval ev)
         {
             var g = ImageOf(av.Length > 0 ? av[0] : null);
             if (g == null) return BVal.E("FindLine: no image");
             var r = ToolRegion(av, 1, 4, true, -1);
+            if (IsCurved(r)) return ev.NeedsVisionSuite("FindLine in a bent region (Curve " + Fmt(r.Curve) + ")");
             var gr = GridOf(g, r);
             int polarity = (int)Arg(av, 10, 2), findBy = (int)Arg(av, 11, 0), ew = (int)Arg(av, 15, 1);
             double accept = Arg(av, 12, 25), range = Arg(av, 14, 0);
@@ -1047,8 +1050,10 @@ namespace IsvsMcp
         /// <summary>
         /// Filter(Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Filter Type, Kernel Rows, Kernel Columns,
         /// Auto Threshold, Threshold, Min, Max, Gain, Smoothness, Show): a new image, the region filtered and the rest as it
-        /// was. Kernel Rows is the height, Kernel Columns the width. Types 8, 9, 13, 18 and 22 (fill holes, greyscale distance,
-        /// median normalisation, optical density) are not modelled and need Vision Suite.
+        /// was. Kernel Rows is the height, Kernel Columns the width. Every documented type (0-15, 17-26): fill holes reach
+        /// back from the region's edge, Greyscale Distance is |pixel - level| with GetThresh the level, Local Median
+        /// Normalization subtracts the local median around 128 (as High Pass does the local mean), Optical Density maps
+        /// -log10 of the transmitted fraction to 0-255. Cognex's own details (edge handling, scaling) are its own.
         /// </summary>
         static BVal FilterImage(BVal[] av, BenchEval ev)
         {
@@ -1059,8 +1064,8 @@ namespace IsvsMcp
             int kr = Math.Max(1, Math.Min(25, (int)Arg(av, 10, 3))) | 1, kc = Math.Max(1, Math.Min(25, (int)Arg(av, 11, 3))) | 1;
             bool auto = Arg(av, 12, 0) != 0;
             double thr = Arg(av, 13, 128), mn = Arg(av, 14, 0), mx = Arg(av, 15, 255), gain = Arg(av, 16, 1);
-            var known = new HashSet<int> { 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 14, 15, 17, 19, 20, 21, 23, 24, 25, 26 };
-            if (!known.Contains(type)) return ev.NeedsVisionSuite("Filter type " + type);
+            // every documented type (function catalog): 0-15 and 17-26, there is no 16
+            if (type < 0 || type > 26 || type == 16) return BVal.E("Input argument is out of range: Filter type " + type + " (0-15 or 17-26; there is no 16)");
             var b = Bounds(r);
             int pad = Math.Max(kr, kc) * 2 + 2;
             int x0 = Math.Max(0, (int)Math.Floor(b[0]) - pad), y0 = Math.Max(0, (int)Math.Floor(b[1]) - pad);
@@ -1105,12 +1110,31 @@ namespace IsvsMcp
                         break;
                     }
                 case 7: dst = MinMax(src, w, h, kr, kc, false); break;
+                case 8: dst = FillHoles(src, inside, w, h, true); break;
+                case 9: dst = FillHoles(src, inside, w, h, false); break;
+                case 13:
+                    {
+                        // Greyscale Distance: how far each pixel is from a grey level (the threshold, or the region's own
+                        // level with Auto Threshold); GetThresh reads the level used
+                        usedThr = auto ? ImageTools.Otsu(hist) : thr;
+                        var level = usedThr;
+                        dst = src.Select(v => (float)Math.Abs(v - level)).ToArray();
+                        break;
+                    }
                 case 14: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => v - lp[k] + 128).ToArray(); break; }
                 case 15: dst = src.Select(v => 255 - v).ToArray(); break;
                 case 17: dst = Median(src, w, h, kr, kc); break;
+                case 18: { var med = Median(src, w, h, kr, kc); dst = src.Select((v, k) => v - med[k] + 128).ToArray(); break; }
                 case 19: dst = Box(src, w, h, kr, kc); break;
                 case 20: { var top = Sub(src, Open(src, w, h, kr, kc)); var bot = Sub(Close(src, w, h, kr, kc), src); dst = top.Select((v, k) => Math.Max(v, bot[k])).ToArray(); break; }
                 case 21: dst = Open(src, w, h, kr, kc); break;
+                case 22:
+                    {
+                        // Optical Density: -log10 of the transmitted fraction, 0 (white) to 255 (black)
+                        double full = Math.Log10(255);
+                        dst = src.Select(v => (float)(255 * Math.Log10(255 / Math.Max(1.0, v)) / full)).ToArray();
+                        break;
+                    }
                 case 23: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => (float)(v + Math.Max(0, gain) * (v - lp[k]))).ToArray(); break; }
                 case 24:
                     {
@@ -1133,6 +1157,51 @@ namespace IsvsMcp
             var res = new BStruct { Type = "Image", Image = outImg, F = new Dictionary<string, double>() };
             if (!double.IsNaN(usedThr)) res.F["thresh"] = usedThr;
             return BVal.S(res);
+        }
+
+        /// <summary>Fill Dark Holes (dark = true) or Fill Light Holes: a hole is a darker (lighter) area that does not
+        /// reach the edge of the filter region; it is raised (lowered) to the level around it. A grey reconstruction from
+        /// the region's edge, in forward and backward passes until nothing changes.</summary>
+        static float[] FillHoles(float[] s, bool[] inside, int w, int h, bool dark)
+        {
+            var src = dark ? s : s.Select(v => 255f - v).ToArray();
+            var m = new float[src.Length];
+            Func<int, int, bool> edge = (x, y) => x == 0 || y == 0 || x == w - 1 || y == h - 1 ||
+                                                  !inside[y * w + x - 1] || !inside[y * w + x + 1] || !inside[(y - 1) * w + x] || !inside[(y + 1) * w + x];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int k = y * w + x;
+                    m[k] = !inside[k] || edge(x, y) ? src[k] : 255f;
+                }
+            for (int pass = 0; pass < 500; pass++)
+            {
+                bool changed = false;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int k = y * w + x;
+                        if (!inside[k]) continue;
+                        float v = m[k];
+                        if (x > 0 && inside[k - 1]) v = Math.Min(v, m[k - 1]);
+                        if (y > 0 && inside[k - w]) v = Math.Min(v, m[k - w]);
+                        v = Math.Max(v, src[k]);
+                        if (v != m[k]) { m[k] = v; changed = true; }
+                    }
+                for (int y = h - 1; y >= 0; y--)
+                    for (int x = w - 1; x >= 0; x--)
+                    {
+                        int k = y * w + x;
+                        if (!inside[k]) continue;
+                        float v = m[k];
+                        if (x < w - 1 && inside[k + 1]) v = Math.Min(v, m[k + 1]);
+                        if (y < h - 1 && inside[k + w]) v = Math.Min(v, m[k + w]);
+                        v = Math.Max(v, src[k]);
+                        if (v != m[k]) { m[k] = v; changed = true; }
+                    }
+                if (!changed) break;
+            }
+            return dark ? m : m.Select(v => 255f - v).ToArray();
         }
 
         static float[] Sub(float[] a, float[] b) { var r = new float[a.Length]; for (int k = 0; k < a.Length; k++) r[k] = a[k] - b[k]; return r; }

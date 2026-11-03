@@ -126,6 +126,11 @@ out on the training images on this PC instead, in a second or two per image, and
 decide against your labels. Thresholds are swept (*"try FailBelowPct from 30 to 50"*): the bench names the values that
 decide every labelled image as labelled, and Claude picks one with margin.
 
+What the bench works out is what gets pasted: it builds the design exactly as the import does and runs the dry run's
+validation on it (argument counts against the documented signatures, communication codes, names), with the same
+design hash. Only In-Sight's operators are accepted (`+ - * /`, `= == <> != > < >= <=`, `! && ||`); a `%` or a `^` is
+an error that names the function to use instead (`Mod`, `Power`).
+
 It does not try to be an In-Sight clone. A job has three layers: Cognex's tools turn pixels into numbers, getters read
 those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the pass cell) turns them into PASS/FAIL.
 
@@ -137,16 +142,25 @@ those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the 
   replayed too, so the rules around it are tuned without Vision Suite.
 - **Before anything is recorded**, the bench runs its own versions of the Cognex tools your jobs use most, with the same
   arguments: PatMax RedLine (a template match trained on the design's training image, as the build trains it),
-  DetectBlobs, FindLine, FindCircle, Filter (21 of its types), ExtractHistogram and the Hist* getters, and the point,
+  DetectBlobs, FindLine, FindCircle, Filter (every documented type), ExtractHistogram and the Hist* getters, and the point,
   line and circle fits and measures. They are approximate (Cognex's algorithms are its own), so the result names
   every tool it ran itself, and a recording replaces them. Edge AI, ID and OCR readers, InspectEdge, Caliper and the
   colour tools are named as needing Vision Suite.
 
-Counters, shift registers and running statistics (Count, CountPassFail, ShiftRegister, ComputeStats, OneShot, Latch)
-run image after image in the order of the run, as the filmstrip plays them. Colour images keep their colour for
-ExtractColorHistogram.
+Counters, shift registers and running statistics (Count, CountPassFail, ShiftRegister, ComputeStats, OneShot, Latch,
+ClockedSum, Maximum, Minimum) run image after image in the order of the run, as the filmstrip plays them. Repeat and
+RepeatUntil loops run their cells pass by pass, with GetLoopCount, GetLoopReset and StoreData. Regions are placed as
+In-Sight places them: through their fixture, bent by their Curve (360 closes a rectangle into a ring), and
+EditRegion, EditCompositeRegion (Add and Subtract in order) and EditPoint from their saved state. Colour images keep
+their colour for ExtractColorHistogram.
 
-Timing, training and outputs are never run on the bench, it never runs the held-back test images, and its results never
+**Events and communications** run as on a camera that is Online. `$A$0` and Event(1) fire on every image and Event(35)
+before the first; inputs, external events and buttons fire where `inputs=` says. The bench sends nothing. For every
+image it shows what the camera would send: the discrete output lines, the PLC result buffer field by field (a fraction
+dropped by a `d`, a text cut by an `s8`), the file names of WriteImage and WriteData, and the TCP and serial strings.
+Reads of PLC data, input bits and TCP or serial text take their values from `inputs=`.
+
+Timing and training are never run on the bench, it never runs the held-back test images, and its results never
 count as a run in the plan: they are predictions. The next Vision Suite run of the same design says how many images
 decided as the bench predicted.
 

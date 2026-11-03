@@ -17,17 +17,41 @@
   recording, the bench runs its own approximate versions of the Cognex tools the user's jobs use most, with their
   In-Sight arguments: TrainPatMaxRedLine/FindPatMaxRedLine (a normalised-correlation template match on an image pyramid,
   trained on the design's training image, over the angle range), DetectBlobs and BoundingRectangle, FindLine and
-  FindCircle, Filter (21 of its 26 types), ExtractHistogram and the Hist* getters, LineFromNPoints, CircleFromNPoints,
+  FindCircle, Filter (every documented type), ExtractHistogram and the Hist* getters, LineFromNPoints, CircleFromNPoints,
   LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines; the result names every tool it ran itself. A locator
   can also be stood in for by the ring finder, the blob finder or positions measured with `analyze_image`
   (`stand_ins`). Edge AI, ID and OCR readers, InspectEdge, Caliper, bead and colour tools are listed as needing Vision
-  Suite; timing, outputs and other training are never run on the bench. The demo benches with no stand-in at all: the
+  Suite; timing and other training are never run on the bench. The demo benches with no stand-in at all: the
   bench's PatMax finds the 24 rings (23 where one is missing) and every image decides as the README says.
 - **Values kept between images on the bench.** Count, CountPassFail, Accumulate, ShiftRegister (GetValue and its
   statistics), ComputeStats, OneShot, Latch and LatchString run image after image in the order of the run, each sweep
   combination with its own history, so a previous-against-current check, a counter or a rolling limit is benched too.
   Also Fixtures, SortBlobs (Sort By 4), GetPixelValue, and colour: colour images keep their R, G, B planes and
   ExtractColorHistogram gives the R, G, B, H, S, I channels to the Hist* getters.
+- **What is benched is what gets pasted.** The bench builds a design exactly as `import_to_vision_suite` does (layout,
+  button presses, blank or base job, then steps) and runs the dry run's validation on it: argument counts against the
+  documented signatures, communication codes and names, with the same design hash. `preview_sheet` reports the same
+  validation. Only In-Sight's operators are accepted (`+ - * /`, `= == <> != > < >= <=`, `! && ||`): the build's
+  validation now makes `%`, `^`, `&`, `|`, `<<`, `>>` and `~` in a written cell an error that names the function to use
+  (Mod, Power, BitAnd, BitOr, Concatenate).
+- **Events and communications on the bench, as on a camera that is Online.** `$A$0` and Event(1) fire on every image,
+  Event(35) before the first; discrete inputs, external events and buttons fire where `inputs=` says. The output cells
+  are worked out to what the camera would send, per image, and nothing is sent: WriteDiscrete's lines,
+  FormatOutputBuffer and CombineOutputBuffers fields packed by their types (a fraction dropped by `d`, a text cut by
+  `sN`, out-of-range values named), WriteResultsBuffer's protocol and byte order, WriteImage and WriteData file names
+  and folders in both argument forms, WriteDevice (TCPClient, TCPServer) and WriteSerial strings with their terminator,
+  and the events SetEvent queues. ReadDiscrete, ReadUserDataBuffer (in its FormatInputBuffer's types, read with
+  GetBufferData), ReadDevice and ReadSerial take `inputs=`.
+- **Loops and the clocked registers.** Repeat and RepeatUntil run their cells pass by pass (Iterations + 1 passes,
+  GetLoopCount from 0, GetLoopReset in the first pass), StoreData keeps each pass, newest first, and ClockedSum,
+  Maximum and Minimum show the value before this image's, as the events card describes.
+- **Filters and regions one to one.** The five Filter types the bench lacked (8 Fill Dark Holes, 9 Fill Light Holes,
+  13 Greyscale Distance, 18 Local Median Normalization, 22 Optical Density) run on it, and type 16 is refused as In-Sight
+  has none. A Curve bends a region: its centre line, Width long, becomes an arc of Curve degrees with Height across it,
+  and +/-360 closes it into a ring; the user's own ring cells come out centred on their fixtures this way. EditPoint is
+  read from its saved state where that matches EditRegion's layout (marked approximate), and a Polygon subregion of a
+  composite is named instead of misread. `settings=` takes a region `{x, y, w, h, angle, curve}` for an EditRegion and a
+  point `{x, y}` for an EditPoint.
 - **A camera as the verification target.** `workspace_setup action='connect' device=<name or IP>` connects the
   spreadsheet editor to a camera from Vision Suite's device list (an unknown or ambiguous name is refused with the
   devices listed). Runs there read the grid, say the times are the camera's (the plan holds them to the budget) and

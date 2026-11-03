@@ -45,19 +45,27 @@ Vision Suite is slow to iterate in: a paste, a filmstrip run and a screenshot pe
 train and verify. It is deliberately not an In-Sight clone:
 
 ```
-design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes) --> BenchSheet
+design --JobLayout.ExpandDesign + PressByName + JobBuilder (+ the dry run's validation)--> Sheet (the cells a build pastes) --> BenchSheet
    per image:  cell value = stand-in (approximate)            if the cell is a stood-in locator
                           | recorded value (exact)            if a Vision Suite run recorded this content hash
-                          | local function (exact)            decision layer: Bench.ExactFns
+                          | input (exact, given)              inputs=: a read, an Event or a Button cell
+                          | local function (exact)            decision layer: Bench.ExactFns; events and outputs:
+                          |                                   Bench.CommsFns (BenchComms.cs)
                           | local tool (approximate)          Bench.ApproxFns (BenchTools.cs): PatMax train/find,
                           |                                   DetectBlobs, BoundingRectangle, FindLine, FindCircle,
                           |                                   Filter, ExtractHistogram, the fits and measures
                           | "needs Vision Suite"              any other image tool (Edge AI, ID, OCR, InspectEdge ...)
 ```
 
+- **Paste fidelity** (`Toolbox.DesignSheet`): the bench builds the design as `import_to_vision_suite` does and runs the
+  same validation (`JobBuilder.BuildBlank` / `Build` with the known functions, observed arities, documented signatures
+  and the camera model), so the report carries the dry run's errors, warnings and design hash. The bench's parser
+  takes only In-Sight's operators (`Formula.Operators`); `Formula.OperatorIssues` makes any other operator in a cell a
+  build writes an error, with the function to use.
 - **Content hashes** (`BenchSheet.Hashes`): a cell's canonical formula (function names lower case, numbers in one form,
   every operator bracketed) with each reference replaced by the hash of the cell it reads, plus its enable and a
-  control's value. Whitespace, redundant brackets, `0xFF0000` against `16711680` and moved rows do not change it; a
+  control's value; an output cell adds `|online` (the emulator's #ERR is never its value) and an input its given
+  values. Whitespace, redundant brackets, `0xFF0000` against `16711680` and moved rows do not change it; a
   changed tool argument, region or setting changes it and everything downstream.
 - **Recordings** (`BenchRecordings`): `vision_suite_run_images record=true` (or `read='copy'`) saves a copy per image
   and keeps every scalar cell value of it in `Claude-Docs/<Job>/bench-recorded.json`, by hash, merged over runs (up to
@@ -65,8 +73,9 @@ design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes)
   Cognex tool takes the recorded value when its hash matches; the local version, where there is one, is still worked
   out to say how close the bench comes ("Check against the recording").
 - **Only what the job needs**: a run starts from the `Result_*` cells and the cells nothing reads (graphics last), so a
-  tool whose readers are all recorded is never needed itself. Timing, training, outputs and values kept between images
-  are never run (`Bench.SkipReason`).
+  tool whose readers are all recorded is never needed itself. Loops run first (`BenchSheet.TopLoops`), so the cells they
+  repeat hold their last pass. Timing, other training, image latches and ClockedMax/ClockedMin are never run
+  (`Bench.SkipReason`); a read without an input is listed as one.
 - **Semantics**: errors spread to every dependent cell (also through `If`), except `ErrFree` and `CountError`; a
   disabled cell is an error on the bench (on the camera it keeps its last value); angles are clockwise on screen.
 - **Local tools** (`BenchTools.cs`) take the In-Sight 26.2 arguments (function-catalog card) and the measured
@@ -76,11 +85,24 @@ design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes)
   100; scale is not searched. DetectBlobs: the region sampled on its own grid, 8-connected blobs, holes and boundary
   blobs, largest first. FindLine: edges along the region's X axis in bands across its height, a line fitted through them
   (Angle Range limits its tilt). FindCircle: edges on rays from the inner to the outer radius, a circle fitted through
-  them. Filter: a copy of the image with the region filtered (kernel rows = height); five types need Vision Suite.
+  them. Filter: a copy of the image with the region filtered (kernel rows = height), every documented type (0-15, 17-26).
+- **Regions**: a fixture moves and turns a shape (`Place`); a Curve bends a region (`IsCurved`, `CurvedFrame`): its
+  centre line, Width long, is an arc of Curve degrees, Height across it, the arc's centre on the +Y side for a
+  positive Curve; +/-360 closes it into a ring. Curved regions and composites are sampled as the pixels of their
+  bounding box inside the shape (`GridOf`, `Inside`); FindLine in a bent region needs Vision Suite. EditRegion and
+  EditCompositeRegion read the relative set of their saved state (Y before X) and place it by their fixture arguments;
+  EditPoint is read only when its state has the same layout (approximate); a Polygon subregion is not decoded.
 - **Values kept between images** (`BenchState.cs`): Count, CountPassFail, Accumulate, ShiftRegister, ComputeStats,
-  OneShot and Latch hold their state per run sequence (`BenchSheet.Run(..., sequence)`; bench_design gives each sweep
+  OneShot, Latch, ClockedSum, Maximum, Minimum and StoreData hold their state per run sequence (`BenchSheet.Run(..., sequence)`; bench_design gives each sweep
   combination its own) and update once per image, in the order of the run. A cell that depends on them
-  (`DependsOnState`) is never replayed from a recording, cached or compared.
+  (`DependsOnState`) is never replayed from a recording, cached or compared. `Repeat` / `RepeatUntil` (`Bench.Loop`)
+  forget and work out their range again per pass, with the pass's index and reset in `BenchEval.ActiveLoops`.
+- **Events and communications** (`BenchComms.cs`): `Event(code)` is a structure that fires on this image (1 always,
+  35 on the first image of a run sequence, the rest only from `inputs=`); `Fires` reads it. Output functions fire on
+  their event and record what they would send in `BenchResult.Outputs` (nothing is sent): WriteDiscrete's lines,
+  FormatOutputBuffer fields packed by type (`BenchField`), CombineOutputBuffers (128 elements, 4,000 bytes),
+  WriteResultsBuffer, WriteImage/WriteData in both argument forms, TCPClient/TCPServer and WriteDevice, WriteSerial,
+  SetEvent. Reads take `BenchSheet.Input` values, ReadUserDataBuffer in its FormatInputBuffer's types.
 - **Colour**: `ImageTools.LoadGray(path, keepColor: true)` keeps a colour image's R, G and B planes (the other tools load
   grey only); ExtractColorHistogram builds R, G, B, H, S and I histograms (HSI on 0-255) read by the Hist* getters'
   channel argument.

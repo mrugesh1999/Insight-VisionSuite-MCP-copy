@@ -188,6 +188,7 @@ namespace IsvsMcp
                     return GetString(args, ev);
                 case "editregion":
                 case "editcompositeregion":
+                case "editpoint":
                     return EditRegionValue(fn, args, ev);
             }
             if (IsControl(name))
@@ -448,7 +449,7 @@ namespace IsvsMcp
                 case "findpatmaxredline": return FindPattern(av, ev);
                 case "detectblobs": return DetectBlobs(av, ev);
                 case "boundingrectangle": return BoundingRectangle(av);
-                case "findline": return FindLine(av);
+                case "findline": return FindLine(av, ev);
                 case "findcircle": return FindCircle(av);
                 case "filter": return FilterImage(av, ev);
                 case "linefromnpoints": return LineFromPoints(av);
@@ -514,8 +515,33 @@ namespace IsvsMcp
                         var rel = DecodeRegion(fn, StateBytes(st), false);
                         return rel == null ? null : BVal.S(rel);
                     }
+                case "editpoint":
+                    {
+                        var call = SafeNode(bs, c) as CallNode;
+                        var nameArg = call != null && call.Args.Count > 5 ? call.Args[5] as StrNode : null;
+                        var p = DecodePoint(StateBytes(st), nameArg == null ? null : nameArg.V);
+                        return p == null ? null : BVal.S(p);
+                    }
             }
             return null;
+        }
+
+        /// <summary>
+        /// An EditPoint state, read only when it has exactly the layout of an EditRegion's with two floats a set: Y, X
+        /// relative to the fixture, Y, X in the image, int32 name length, the name the formula gives, int32 0. The
+        /// playbook decodes EditRegion and EditCompositeRegion states, not EditPoint's, so the point is marked
+        /// approximate (Note) until a Vision Suite recording confirms it; any other layout is not read.
+        /// </summary>
+        internal static BStruct DecodePoint(byte[] b, string name)
+        {
+            if (b == null || b.Length < 24 || name == null) return null;
+            int n = BitConverter.ToInt32(b, 16);
+            var nb = Encoding.UTF8.GetBytes(name);
+            if (n != nb.Length || b.Length != 24 + n || BitConverter.ToInt32(b, 20 + n) != 0) return null;
+            for (int i = 0; i < n; i++) if (b[20 + i] != nb[i]) return null;
+            double y = BitConverter.ToSingle(b, 0), x = BitConverter.ToSingle(b, 4);
+            if (double.IsNaN(x) || double.IsNaN(y) || Math.Abs(x) > 1e6 || Math.Abs(y) > 1e6) return null;
+            return new BStruct { Type = "Point", X = x, Y = y, Note = "EditPoint state read like EditRegion's (Y before X; unverified)" };
         }
 
         static byte[] StateBytes(JsonObject st)
@@ -548,6 +574,8 @@ namespace IsvsMcp
                     {
                         bool add = b[p++] != 0;
                         int type = b[p++];
+                        // 1 Region, 3 Circle, 4 Annulus; a Polygon (probably 2, with a point list) is not decoded
+                        if (type != 1 && type != 3 && type != 4) return new BStruct { Type = "Unsupported", Note = "a subregion of type " + type + " (a Polygon?)" };
                         int nf = type == 3 ? 3 : type == 4 ? 4 : 6;
                         var v = new double[nf];
                         for (int q = 0; q < nf; q++) { v[q] = BitConverter.ToSingle(b, p); p += 4; }
@@ -573,8 +601,12 @@ namespace IsvsMcp
             if (rel == null)
             {
                 var v = ControlValue(ev.Sheet, ev.Sheet.CellAt(addr), fn);
-                if (v == null) return BVal.E(fn == "editregion" ? "EditRegion: no saved region" : "EditCompositeRegion: no saved region");
+                if (v == null)
+                    return fn == "editpoint" ? ev.NeedsVisionSuite("EditPoint (its saved position is not read on the bench: give it with settings={\"<name>\": {\"x\": .., \"y\": ..}})")
+                         : BVal.E(fn == "editregion" ? "EditRegion: no saved region" : "EditCompositeRegion: no saved region");
                 rel = v.Obj;
+                if (rel.Type == "Unsupported") return ev.NeedsVisionSuite("EditCompositeRegion with " + rel.Note);
+                if (rel.Note != null) ev.Raise(BenchSheet.Approx);
             }
             // EditRegion(Image, X, Y, Theta, ...): the region follows its fixture on every image
             var av = new BVal[Math.Min(4, args.Count)];
@@ -737,12 +769,28 @@ namespace IsvsMcp
             return BVal.S(new BStruct { Type = "Histogram", Hist = hist, Count = n });
         }
 
+        /// <summary>The pixels whose centres lie inside a shape (a bent region), into the histogram.</summary>
+        static long SampleMasked(GrayImage g, BStruct r, int[] hist)
+        {
+            var b = Bounds(r);
+            long n = 0;
+            for (int y = Math.Max(0, (int)Math.Floor(b[1])); y <= Math.Min(g.Height - 1, (int)Math.Ceiling(b[3])); y++)
+                for (int x = Math.Max(0, (int)Math.Floor(b[0])); x <= Math.Min(g.Width - 1, (int)Math.Ceiling(b[2])); x++)
+                {
+                    if (!Inside(r, x + 0.5, y + 0.5)) continue;
+                    hist[g.Px[y * g.Width + x]]++;
+                    n++;
+                }
+            return n;
+        }
+
         static long Sample(GrayImage g, BStruct r, int[] hist)
         {
             switch (r.Type)
             {
                 case "Region":
                     {
+                        if (IsCurved(r)) return SampleMasked(g, r, hist);
                         int w = (int)Math.Round(r.W), h = (int)Math.Round(r.H);
                         if (w <= 0 || h <= 0) return 0;
                         double t = Rad(r.Angle), cos = Math.Cos(t), sin = Math.Sin(t);
@@ -800,8 +848,66 @@ namespace IsvsMcp
             return 0;
         }
 
+        /// <summary>A region with a Curve is bent (spreadsheet playbook, Full rings with Curve +/-360): its centre line,
+        /// Width long, becomes an arc of Curve degrees, Height across it, the arc's centre on the region's +Y side for a
+        /// positive Curve and its -Y side for a negative one; +/-360 closes it into a ring of centre-line radius
+        /// Width / 2 pi and width Height. The user's ring cells (ExtractHistogram Curve 360, InspectEdge Curve -360) put
+        /// that centre within 2 px of their fixture, which the other readings miss by 4-6 px.</summary>
+        internal static bool IsCurved(BStruct s) { return s.Type == "Region" && Math.Abs(s.Curve) > 1e-6 && s.W > 0; }
+
+        /// <summary>A bent region's arc centre (cx, cy), centre-line radius, the bend's sign and the start direction from
+        /// the centre (dx, dy).</summary>
+        internal static void CurvedFrame(BStruct s, out double cx, out double cy, out double radius, out int sign, out double dx, out double dy)
+        {
+            double t = Rad(s.Angle), ux = Math.Cos(t), uy = Math.Sin(t), vx = -uy, vy = ux;
+            double theta = Rad(Math.Max(-360, Math.Min(360, s.Curve)));
+            sign = theta > 0 ? 1 : -1;
+            radius = s.W / Math.Abs(theta);
+            double off = s.H / 2 + sign * radius;
+            cx = s.X + off * vx; cy = s.Y + off * vy;
+            dx = -sign * vx; dy = -sign * vy;
+        }
+
+        /// <summary>Image coordinates of the point (u along Width, v across Height) of a bent region.</summary>
+        internal static void CurvedPoint(BStruct s, double u, double v, out double x, out double y)
+        {
+            double cx, cy, radius, dx, dy;
+            int sign;
+            CurvedFrame(s, out cx, out cy, out radius, out sign, out dx, out dy);
+            double a = sign * u / radius, r = Math.Max(0, radius - sign * (v - s.H / 2));
+            double c = Math.Cos(a), sn = Math.Sin(a);
+            x = cx + r * (dx * c - dy * sn);
+            y = cy + r * (dx * sn + dy * c);
+        }
+
+        static bool InsideCurved(BStruct s, double x, double y)
+        {
+            double cx, cy, radius, dx, dy;
+            int sign;
+            CurvedFrame(s, out cx, out cy, out radius, out sign, out dx, out dy);
+            double qx = x - cx, qy = y - cy, r = Math.Sqrt(qx * qx + qy * qy);
+            double v = s.H / 2 + sign * (radius - r);
+            if (v < 0 || v > s.H) return false;
+            double b = Math.Atan2(dx * qy - dy * qx, dx * qx + dy * qy) * sign;
+            if (b < 0) b += 2 * Math.PI;
+            return b * radius <= s.W + 1e-9;
+        }
+
         static double[] Bounds(BStruct s)
         {
+            if (IsCurved(s))
+            {
+                double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+                const int steps = 96;
+                for (int i = 0; i <= steps; i++)
+                    foreach (var v in new[] { 0.0, s.H })
+                    {
+                        double x, y;
+                        CurvedPoint(s, s.W * i / steps, v, out x, out y);
+                        x0 = Math.Min(x0, x); y0 = Math.Min(y0, y); x1 = Math.Max(x1, x); y1 = Math.Max(y1, y);
+                    }
+                return new[] { x0 - 1, y0 - 1, x1 + 1, y1 + 1 };
+            }
             if (s.Type == "Region")
             {
                 double t = Rad(s.Angle), cos = Math.Cos(t), sin = Math.Sin(t);
@@ -814,6 +920,7 @@ namespace IsvsMcp
 
         static bool Inside(BStruct s, double x, double y)
         {
+            if (IsCurved(s)) return InsideCurved(s, x, y);
             if (s.Type == "Region")
             {
                 double t = Rad(s.Angle), dx = x - s.X, dy = y - s.Y;

@@ -1081,7 +1081,7 @@ namespace IsvsMcp
             "Code", "Concatenate", "Exact", "Find", "FormatString", "Stringf", "Left", "Right", "Len", "Lower", "Upper", "Mid",
             "Replace", "Strtol", "Substitute", "Token", "Trim", "Value",
             // controls
-            "EditInt", "EditFloat", "CheckBox", "ListBox", "Button", "EditString", "EditRegion", "EditCompositeRegion",
+            "EditInt", "EditFloat", "CheckBox", "ListBox", "Button", "EditString", "EditRegion", "EditCompositeRegion", "EditPoint",
             // structures and geometry from numbers
             "Region", "Annulus", "Circle", "Point", "Line", "Fixture", "Cross",
             "PointToPointDistance", "PointToPointAngle", "PointToPoint", "PointToCircle", "CircleToCircle", "PointToLine",
@@ -1131,7 +1131,7 @@ namespace IsvsMcp
 
         static readonly HashSet<string> ControlFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "EditInt", "EditFloat", "CheckBox", "ListBox", "Button", "EditString", "EditRegion", "EditCompositeRegion"
+            "EditInt", "EditFloat", "CheckBox", "ListBox", "Button", "EditString", "EditRegion", "EditCompositeRegion", "EditPoint"
         };
 
         public static int FunctionClass(string name)

@@ -663,36 +663,86 @@ namespace IsvsMcp
         /// </summary>
         public static string ConnectSpreadsheet(Action<string> say, out string firmware)
         {
+            return ConnectSpreadsheet(say, out firmware, null);
+        }
+
+        /// <summary>A device of Vision Suite's Home page list matches what the user named: its name, IP address or a part of
+        /// either, on letters and digits only (case, spaces, dashes and dots ignored).</summary>
+        public static bool DeviceMatches(string itemText, string wanted)
+        {
+            if (string.IsNullOrWhiteSpace(itemText) || string.IsNullOrWhiteSpace(wanted)) return false;
+            Func<string, string> squash = x => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            if (squash(wanted).Length == 0) return false;
+            return squash(itemText).Contains(squash(wanted));
+        }
+
+        /// <summary>The one device of a list the user named; null with why when none or several match.</summary>
+        public static string PickDevice(IList<string> items, string wanted, out string why)
+        {
+            why = null;
+            var hits = items.Where(i => DeviceMatches(i, wanted)).Distinct().ToList();
+            if (hits.Count == 1) return hits[0];
+            var exact = hits.Where(h => string.Equals(h.Trim(), wanted.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (exact.Count == 1) return exact[0];
+            why = hits.Count == 0 ? "no device named '" + wanted + "' is listed (" + (items.Count == 0 ? "the list is empty" : "listed: " + string.Join(", ", items.Take(8).ToArray())) + ")"
+                                  : "'" + wanted + "' fits " + hits.Count + " devices (" + string.Join(", ", hits.Take(6).ToArray()) + "): name it fully or give its IP address";
+            return null;
+        }
+
+        /// <summary>
+        /// Connects Vision Suite's spreadsheet editor to <paramref name="device"/> (a camera's name or IP address as the Home
+        /// page lists it), or to the running emulator when it is null. A job tab already open on another device is left
+        /// alone: the user closes it first (the job stays where it is).
+        /// </summary>
+        public static string ConnectSpreadsheet(Action<string> say, out string firmware, string device)
+        {
             firmware = null;
             var main = VisionSuiteUi.MainWindow();
             var docs = DocumentTabs(main);
             if (docs.Count > 0 && VisionSuiteUi.Locate(main, "Root", required: false) != null)
             {
                 SelectTab(docs[0]);
-                return "The spreadsheet editor was already open: " + ConnectedJob(main) + ".";
+                var job = ConnectedJob(main) ?? "";
+                if (device != null && !DeviceMatches(job.Substring(job.IndexOf('@') + 1), device))
+                    throw new ToolException("The spreadsheet editor is connected to " + job + ". Close that job tab in Vision Suite (the job stays where it is), then connect to " + device + " again.");
+                if (device == null && job.Contains("@") && !VisionSuiteImport.OnEmulator(job))
+                    return "The spreadsheet editor is connected to the camera: " + job + ". For the emulator, close that job tab in Vision Suite, then connect again.";
+                return "The spreadsheet editor was already open: " + job + ".";
             }
             var hv = HomeView(main);
             VisionSuiteUi.BringToFront(main);
-            AutomationElement device = null;
             var sw = Stopwatch.StartNew();
             bool refreshed = false;
-            say("Waiting for the emulator to appear in Vision Suite's device list");
-            while (sw.ElapsedMilliseconds < 90000)
+            say(device == null ? "Waiting for the emulator to appear in Vision Suite's device list" : "Looking for " + device + " in Vision Suite's device list");
+            AutomationElement found = null;
+            string pickWhy = null;
+            while (sw.ElapsedMilliseconds < (device == null ? 90000 : 45000))
             {
                 try
                 {
                     hv = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "HomeViewUserControl")) ?? HomeView(main);
                     var list = hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "ExplorerMain_DeviceList"));
+                    var items = new List<AutomationElement>();
                     if (list != null)
                         foreach (AutomationElement g in list.FindAll(TreeScope.Children, Condition.TrueCondition))
                         {
-                            if ((g.Current.Name ?? "").IndexOf("Emulator", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            bool emulators = (g.Current.Name ?? "").IndexOf("Emulator", StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (device == null && !emulators) continue;
                             foreach (AutomationElement it in g.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)))
-                                if (device == null || ItemText(it).IndexOf("This PC", StringComparison.OrdinalIgnoreCase) >= 0) device = it;
+                            {
+                                if (device == null) { if (found == null || ItemText(it).IndexOf("This PC", StringComparison.OrdinalIgnoreCase) >= 0) found = it; }
+                                else items.Add(it);
+                            }
                         }
+                    if (device != null && items.Count > 0)
+                    {
+                        var texts = items.Select(ItemText).ToList();
+                        var pick = PickDevice(texts, device, out pickWhy);
+                        if (pick != null) found = items[texts.IndexOf(pick)];
+                    }
                 }
-                catch (ElementNotAvailableException) { device = null; }
-                if (device != null) break;
+                catch (ElementNotAvailableException) { found = null; }
+                if (found != null) break;
                 if (!refreshed && sw.ElapsedMilliseconds > 15000)
                 {
                     var r = hv == null ? null : hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "RefreshMenu"));
@@ -700,10 +750,12 @@ namespace IsvsMcp
                 }
                 Thread.Sleep(1500);
             }
-            if (device == null) throw new ToolException("No emulator is listed on Vision Suite's Home page. Start the emulator first.");
-            var name = ItemText(device);
+            if (found == null)
+                throw new ToolException(device == null ? "No emulator is listed on Vision Suite's Home page. Start the emulator first."
+                                                       : "Vision Suite's Home page: " + (pickWhy ?? "no device named '" + device + "' is listed") + ". Check that the camera is on the network and Vision Suite lists it (Refresh).");
+            var name = ItemText(found);
             object sp;
-            if (device.TryGetCurrentPattern(SelectionItemPattern.Pattern, out sp)) ((SelectionItemPattern)sp).Select();
+            if (found.TryGetCurrentPattern(SelectionItemPattern.Pattern, out sp)) ((SelectionItemPattern)sp).Select();
             AutomationElement info = null;
             VisionSuiteImport.WaitFor(8000, () => (info = hv.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "TargetConfigurationView"))) != null);
             if (info != null)

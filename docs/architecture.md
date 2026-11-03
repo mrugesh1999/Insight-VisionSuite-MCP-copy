@@ -77,11 +77,28 @@ design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes)
   blobs, largest first. FindLine: edges along the region's X axis in bands across its height, a line fitted through them
   (Angle Range limits its tilt). FindCircle: edges on rays from the inner to the outer radius, a circle fitted through
   them. Filter: a copy of the image with the region filtered (kernel rows = height); five types need Vision Suite.
+- **Values kept between images** (`BenchState.cs`): Count, CountPassFail, Accumulate, ShiftRegister, ComputeStats,
+  OneShot and Latch hold their state per run sequence (`BenchSheet.Run(..., sequence)`; bench_design gives each sweep
+  combination its own) and update once per image, in the order of the run. A cell that depends on them
+  (`DependsOnState`) is never replayed from a recording, cached or compared.
+- **Colour**: `ImageTools.LoadGray(path, keepColor: true)` keeps a colour image's R, G and B planes (the other tools load
+  grey only); ExtractColorHistogram builds R, G, B, H, S and I histograms (HSI on 0-255) read by the Hist* getters'
+  channel argument.
 - **Cache**: stand-ins, local tools and image pyramids are kept per image and content hash for the call (trained patterns
   once per call), so a sweep of a threshold costs one evaluation of the sheet per value.
 - **Predictions** (`bench-predicted.json`, and in memory for the session): the per-image `Result_*` values of a design
   as written; the next Vision Suite run of the same design hash appends "Bench check: ... decided N of M images the way
   the bench predicted". The plan records `bench_design` in its ledger but no gate counts it.
+
+## A camera as the verification target
+
+Builds, recordings and Edge AI training run on the emulator; a camera verifies. `workspace_setup action='connect'
+device=...` picks the camera from Vision Suite's Home page list (`Setup.PickDevice`: name or IP address, letters and
+digits only; an ambiguous or unknown name is refused with what is listed) and connects the spreadsheet editor, the same
+way as for the emulator. On a camera, `vision_suite_run_images` reads the grid (the CSV log stays on the camera), refuses
+`record` and `read='copy'`, and adds the device to its evidence; the plan's speed check then holds the times to the
+budget. `import_to_vision_suite` refuses to build on a camera without `on_camera=true`; `edge_ai_train` and
+`prepare_delivery` stay on the emulator (`OpenEmulatorJob`).
 
 ## Application plans and project memory
 

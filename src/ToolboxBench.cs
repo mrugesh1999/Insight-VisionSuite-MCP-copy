@@ -33,8 +33,11 @@ namespace IsvsMcp
                     "the user's jobs use most: TrainPatMaxRedLine/FindPatMaxRedLine (a template match trained on the design's training image, over the " +
                     "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (21 of its types), ExtractHistogram and the Hist* " +
                     "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
-                    "locator with the connector's ring or blob finder or positions measured with analyze_image. Edge AI, ID and OCR readers, InspectEdge, " +
-                    "Caliper and the colour tools need Vision Suite. Timing, other training and outputs are never run here. Never runs the held-back " +
+                    "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (Sort By 4), " +
+                    "GetPixelValue and ExtractColorHistogram (colour images keep their colour). Count, CountPassFail, Accumulate, ShiftRegister, " +
+                    "ComputeStats, OneShot and Latch run image after image in the order given, each sweep combination with its own history. Edge AI, ID " +
+                    "and OCR readers, InspectEdge, Caliper, bead tools and MatchColor need Vision Suite. Timing, other training and outputs are never run " +
+                    "here. Never runs the held-back " +
                     "test images. Results are predictions: the plan still needs the Vision Suite run.",
                 InputSchema = S.Object(S.Props(
                     "spec_file", S.Str("JSON file holding the design (as for import_to_vision_suite); fields passed directly override it."),

@@ -731,6 +731,18 @@ namespace IsvsMcp
             var len = Guides.ServerInstructions.Length;
             check(len <= 1900, "server instructions: " + len.ToString("N0", inv) + " characters (limit 1,900)");
 
+            // a camera named for a verification run: by its name or IP address as Vision Suite's Home page lists it
+            {
+                var devices = new[] { "IS3805M-01 (192.168.0.20)", "IS2802M-Line2 (192.168.0.21)", "Emulator 3805 (This PC)" };
+                string why;
+                check(Setup.PickDevice(devices, "192.168.0.20", out why) == devices[0] && Setup.PickDevice(devices, "is2802m line2", out why) == devices[1],
+                      "a camera is picked from the device list by IP address or by name (case and spaces ignored)");
+                check(Setup.PickDevice(devices, "IS", out why) == null && why != null && why.Contains("fits"), "an ambiguous camera name is refused with the devices it fits: " + why);
+                check(Setup.PickDevice(devices, "IS9999", out why) == null && why.Contains("no device"), "an unknown camera is refused with the devices listed: " + why);
+                check(Toolbox.DeviceOf("Cap-Check@IS3805M-01") == "IS3805M-01" && !VisionSuiteImport.OnEmulator("Cap-Check@IS3805M-01"),
+                      "a job tab on a camera names the camera");
+            }
+
             // optics calculator: golden values worked by hand from the sensor data with FOV = sensor x (WD - f) / f
             Func<JsonObject, string> optics = a =>
             {

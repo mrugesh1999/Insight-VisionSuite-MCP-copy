@@ -142,6 +142,10 @@ those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the 
   every tool it ran itself, and a recording replaces them. Edge AI, ID and OCR readers, InspectEdge, Caliper and the
   colour tools are named as needing Vision Suite.
 
+Counters, shift registers and running statistics (Count, CountPassFail, ShiftRegister, ComputeStats, OneShot, Latch)
+run image after image in the order of the run, as the filmstrip plays them. Colour images keep their colour for
+ExtractColorHistogram.
+
 Timing, training and outputs are never run on the bench, it never runs the held-back test images, and its results never
 count as a run in the plan: they are predictions. The next Vision Suite run of the same design says how many images
 decided as the bench predicted.
@@ -172,6 +176,12 @@ Record/Playback filmstrip (Select directory) and steps through the set's frames 
 result is drawn inside the image at the top-left: PASS/FAIL, the counts and the time.
 
 <p align="center"><img src="docs/images/result-on-image.png" width="640" alt="Result drawn on the image"></p>
+
+**Verifying on the camera.** Jobs are built, recorded and trained on the emulator; a camera verifies them with its
+own acquisition and timing. Ask *"verify it on the IS3805 at 192.168.0.20"*: Claude connects the spreadsheet editor to
+that camera (`workspace_setup action='connect' device=...`) and runs the images there; the result says the times are the
+camera's, and the plan holds them to your time budget. A build never replaces the job a camera runs unless you ask
+Claude to load the job onto that camera.
 
 **6. You get the job and application report**, in the Cognex feasibility-deck style, as a PDF and a web page next
 to the job, listed in the dashboard. Before it, Claude clears the rows that only logged its own test runs on the
@@ -276,16 +286,16 @@ including the signed job, so it's easy to e-mail.
 | Tool | What it does |
 |---|---|
 | `quick_start` | The Quick Start panel: check the PC, choose camera and project, prepare Vision Suite, then the live dashboard (also in the browser pane) with Stop. |
-| `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator). |
+| `workspace_setup` | The same steps without the panel (status, choose, ready, switch emulator); `connect` with `device` connects to a camera for verification runs. |
 | `browse_folders`, `choose_path` | Pick a project folder in the chat, or with the Windows picker. |
 | `image_sets`, `contact_sheet`, `vision_suite_filmstrip` | Training and test sets with a label per image (no copies; images not like the camera's, such as phone photos, are left out and named, `exclude` leaves out others, images added later are flagged), many images at once, loading the Record/Playback filmstrip. |
 | `job_plan`, `job_memory` | The job's application plan (steps checked from real results) and the project memory in the project folder. |
 | `camera_reference`, `search_reference`, `read_reference` | Cognex cameras, lenses, lighting, wiring, protocols, validation, the spreadsheet playbook, every In-Sight function, and your own manuals. |
 | `optics_calculator` | Lens, working distance, field of view, mm per pixel and pixels per feature for a camera. |
 | `report_issue` | Logs a connector problem for the developers instead of guessing. |
-| `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. |
+| `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. On a camera only with `on_camera=true`. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
-| `bench_design` | Works a design out on the training images on this PC, without Vision Suite: results per image against the labels, settings tried and swept, Cognex's recorded tool results replayed, local histograms and locator stand-ins where nothing is recorded. |
+| `bench_design` | Works a design out on the training images on this PC, without Vision Suite: results per image against the labels, settings tried and swept, Cognex's recorded tool results replayed, and its own versions of PatMax, blobs, edges, filters, histograms, fits, counters and registers where nothing is recorded. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots; `record=true` keeps every cell for the bench, and a run of a design the bench predicted says how many images decided as predicted. |
 | `edge_ai_train` | Trains an Edge AI classifier from the labelled training images, one class at a time as you would (filmstrip, in batches for a large class, Collect samples, Ctrl+A, Apply Label, OK), saves and reports the counts and Model Health; `copy_to` copies a trained classifier to other cells with Vision Suite's Copy and Paste instead of training each. |
 | `prepare_delivery` | Clears the emulator-only test log rows of a finished job and saves it, before the report. |

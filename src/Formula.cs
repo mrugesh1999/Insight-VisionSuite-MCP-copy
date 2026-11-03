@@ -552,6 +552,61 @@ namespace IsvsMcp
                 }
             return issues;
         }
+        /// <summary>The operators In-Sight's spreadsheet knows (function catalog, Mathematics - operators). Everything else
+        /// is a function there: Mod, Power, BitAnd/BitOr/BitXor, Concatenate, If.</summary>
+        public static readonly HashSet<string> Operators = new HashSet<string> { "+", "-", "*", "/", "=", "==", "<>", "!=", ">", "<", ">=", "<=", "!", "&&", "||" };
+
+        static readonly Dictionary<string, string> OperatorFunctions = new Dictionary<string, string>
+        {
+            { "%", "Mod(A, B)" }, { "^", "Power(Base, Exp) (or BitXor(A, B) for bits)" }, { "&", "BitAnd(A, B) for bits, Concatenate(A, B) for text" },
+            { "|", "BitOr(A, B)" }, { "~", "BitXor(V, -1)" }, { "<<", "V * Power(2, N)" }, { ">>", "Int(V / Power(2, N))" }, { "?", "If(Condition, A, B)" }
+        };
+
+        /// <summary>The operators of a tokenized expression one by one: the tokenizer joins two operator characters
+        /// (">-" in "x>-1"), which are two operators unless they are one of In-Sight's two-character operators.</summary>
+        public static List<Token> SplitOperators(List<Token> toks)
+        {
+            var res = new List<Token>();
+            foreach (var t in toks)
+            {
+                if (t.Kind == TokKind.Op && t.Text.Length == 2 && !Operators.Contains(t.Text) && t.Text != "<<" && t.Text != ">>")
+                {
+                    res.Add(new Token { Kind = TokKind.Op, Text = t.Text.Substring(0, 1), Pos = t.Pos });
+                    res.Add(new Token { Kind = TokKind.Op, Text = t.Text.Substring(1), Pos = t.Pos + 1 });
+                }
+                else res.Add(t);
+            }
+            return res;
+        }
+
+        /// <summary>Why an operator is not In-Sight's, with the function to use instead; null when it is one.</summary>
+        public static string OperatorProblem(string op)
+        {
+            if (Operators.Contains(op)) return null;
+            string fn;
+            return "'" + op + "' is not an In-Sight operator (only + - * /, = == <> != > < >= <=, ! && ||)" +
+                   (OperatorFunctions.TryGetValue(op, out fn) ? ": use " + fn : "");
+        }
+
+        /// <summary>Errors for cells a build wrote that use an operator In-Sight does not have: Vision Suite would not take
+        /// the formula as written. The job's own cells are left alone (Vision Suite saved them).</summary>
+        public static List<Issue> OperatorIssues(Sheet sheet, IEnumerable<string> touched)
+        {
+            var issues = new List<Issue>();
+            var set = new HashSet<string>(touched ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var c in sheet.Cells.Where(x => set.Contains(x.Address)))
+            {
+                var body = Body(c.Expression);
+                if (body.Length == 0) continue;
+                foreach (var op in SplitOperators(Tokenize(body, null)).Where(t => t.Kind == TokKind.Op).Select(t => t.Text).Distinct())
+                {
+                    var p = OperatorProblem(op);
+                    if (p != null) issues.Add(new Issue { Severity = "error", Cell = c.Address, Message = p });
+                }
+            }
+            return issues;
+        }
+
         // vision-tool syntax lines in the help can leave an argument out that their Inputs table lists (Image, Theta),
         // so going over their maximum is a warning; over the curated counts (Arity) it is an error
         private static readonly Regex VisionSyntaxRx = new Regex("Fixture|Region|Structure|Pattern|Model|Calib", RegexOptions.IgnoreCase);

@@ -13,11 +13,12 @@ namespace IsvsMcp
     /// </summary>
     public static partial class Bench
     {
-        /// <summary>An event fires on every image when it is the acquisition ($A$0), else while its value is not 0.</summary>
+        /// <summary>An event fires on every image when it is the acquisition ($A$0); an Event(code) cell when the bench
+        /// raises that event on this image (BenchComms.cs); a Button or an input while its value is not 0.</summary>
         static bool Fires(BVal e)
         {
             if (e == null || e.IsError) return false;
-            if (e.Kind == BKind.Struct) return true;
+            if (e.Kind == BKind.Struct) return e.Obj.Type != "Event" || e.Obj.Field("fires", 0) != 0;
             return Num(e) != 0;
         }
 
@@ -128,6 +129,57 @@ namespace IsvsMcp
                         }
                         return BVal.S(StatsOf("Stats", st.Item1, st.Item2, st.Item1.Count > 0 ? st.Item1[st.Item1.Count - 1] : double.NaN));
                     }
+                case "clockedsum":
+                    {
+                        // ClockedSum(Event, Value, Reset, Preset): samples before the update, so it shows the sum of the
+                        // values before this one (-9999999 to 9999999); a Reset takes effect at once
+                        double preset = NumOr(av.Length > 3 ? av[3] : null, 0), sum = held is double ? (double)held : preset;
+                        if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) { ev.State[key] = preset; return BVal.N(preset); }
+                        double shown = sum;
+                        if (fires && av.Length > 1 && !av[1].IsError) { sum = Math.Max(-9999999, Math.Min(9999999, sum + NumOr(av[1], 0))); ev.State[key] = sum; }
+                        return BVal.N(shown);
+                    }
+                case "maximum":
+                case "minimum":
+                    {
+                        // Maximum / Minimum(Event, Value, Reset, Preset): running extremes that sample before the update (they
+                        // show the extreme of the values before this one); Maximum's Preset defaults to -9999999
+                        bool max = fn == "maximum";
+                        double preset = NumOr(av.Length > 3 ? av[3] : null, max ? -9999999 : 9999999), ext = held is double ? (double)held : preset;
+                        double shown = ext;
+                        if (fires)
+                        {
+                            if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) { ev.State[key] = preset; return BVal.N(preset); }
+                            if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); ev.State[key] = ext; }
+                        }
+                        return BVal.N(shown);
+                    }
+                case "storedata":
+                    {
+                        // StoreData(Event, Data, Steps 1-5000, Reset): the values stored, newest at index 0; a Reset (GetLoopReset
+                        // in a loop) empties it before this value is stored; emptied on every job load
+                        int steps = (int)Math.Max(1, Math.Min(5000, NumOr(av.Length > 2 ? av[2] : null, 10)));
+                        var list = held as List<BVal> ?? new List<BVal>();
+                        if (fires && av.Length > 1)
+                        {
+                            list = NumOr(av.Length > 3 ? av[3] : null, 0) != 0 ? new List<BVal>() : new List<BVal>(list);
+                            list.Insert(0, av[1]);
+                            if (list.Count > steps) list.RemoveRange(steps, list.Count - steps);
+                            ev.State[key] = list;
+                        }
+                        var st = StatsOf("Store", list.Select(x => x.IsError ? double.NaN : Num(x)).ToList(), list.Count(x => x.IsError), list.Count > 0 && !list[0].IsError ? Num(list[0]) : double.NaN);
+                        st.Held = list;
+                        return BVal.S(st);
+                    }
+                case "getloopcount":
+                case "getloopreset":
+                    {
+                        // GetLoopCount(Loop): this pass's index, from 0; GetLoopReset(Loop): 1 in the first pass
+                        if (av.Length != 1) return BVal.E(name + " takes the Repeat or RepeatUntil cell");
+                        var o = av[0].Kind == BKind.Struct ? av[0].Obj : null;
+                        if (o == null || o.Type != "Loop") return av[0].IsError ? av[0] : BVal.E(name + " reads a Repeat or RepeatUntil cell");
+                        return BVal.N(o.Field(fn == "getloopcount" ? "index" : "reset", 0));
+                    }
                 case "latch":
                 case "latchstring":
                     {
@@ -138,6 +190,82 @@ namespace IsvsMcp
                     }
             }
             return BVal.E(name + " is not modelled on the bench");
+        }
+
+        /// <summary>The range a loop repeats (its last argument): a range, or one cell; null when it is neither.</summary>
+        internal static RangeNode LoopRange(Node n)
+        {
+            var r = n as RangeNode;
+            if (r != null) return r;
+            var c = n as RefNode;
+            if (c == null) return null;
+            int col, row;
+            CellAddr.TryParse(c.Addr, out col, out row);
+            return new RangeNode { C1 = col, R1 = row, C2 = col, R2 = row };
+        }
+
+        internal static bool InRange(RangeNode r, string addr)
+        {
+            int col, row;
+            return CellAddr.TryParse(addr, out col, out row) && col >= r.C1 && col <= r.C2 && row >= r.R1 && row <= r.R2;
+        }
+
+        static BVal LoopValue(int index, int reset, int passes)
+        {
+            return BVal.S(new BStruct
+            {
+                Type = "Loop",
+                F = new Dictionary<string, double> { { "index", index }, { "reset", reset }, { "count", passes }, { "value", passes } }
+            });
+        }
+
+        /// <summary>
+        /// Repeat(Event, Iterations 0-5000, Cells) runs the cells Iterations + 1 times; RepeatUntil(Event, Exit, Max, Cells)
+        /// runs them until the Exit cell is not 0 after a pass, at most Max + 1 times (as Repeat counts; inferred). Each
+        /// pass works out the cells of the range again in address order, with GetLoopCount the pass's index (from 0) and
+        /// GetLoopReset 1 in the first pass; a StoreData or a counter inside keeps what each pass gave it. The cells
+        /// outside read the last pass. The loop cell holds the number of passes run.
+        /// </summary>
+        static BVal Loop(string name, string fn, List<Node> args, BenchEval ev)
+        {
+            bool until = fn == "repeatuntil";
+            int need = until ? 4 : 3;
+            if (args.Count != need)
+                return BVal.E("Error in input arguments: " + (until ? "RepeatUntil takes Event, Exit Condition, Max Iterations, Cells" : "Repeat takes Event, Iterations, Cells"));
+            var range = LoopRange(args[need - 1]);
+            if (range == null) return BVal.E("Error in input arguments: the cells to repeat are a range such as B5:F12");
+            var self = Norm(ev.CurrentAddr ?? "");
+            if (InRange(range, self)) return BVal.E("Error in input arguments: the loop's own cell is inside the range it repeats");
+            var e = Eval(args[0], ev);
+            object held;
+            ev.State.TryGetValue("loop|" + self, out held);
+            if (!Fires(e)) return held as BVal ?? LoopValue(0, 0, 0);
+            var nv = Eval(args[until ? 2 : 1], ev);
+            if (nv.IsError) return nv;
+            double n = Num(nv);
+            if (double.IsNaN(n) || n < 0 || n > 5000) return BVal.E("Input argument is out of range: " + (until ? "Max Iterations " : "Iterations ") + nv.Show() + " (0-5000)");
+            int passes = (int)n + 1, done = 0;
+            var inside = ev.Sheet.Cells.Where(c => !c.IsText && c.Expression.Length > 0 && InRange(range, Norm(c.Address)))
+                                     .OrderBy(c => c.Row).ThenBy(c => c.Col).Select(c => Norm(c.Address)).ToList();
+            try
+            {
+                for (int i = 0; i < passes; i++)
+                {
+                    ev.ActiveLoops[self] = LoopValue(i, i == 0 ? 1 : 0, i + 1);
+                    foreach (var a in inside) ev.Forget(a);
+                    foreach (var a in inside) ev.Value(a);
+                    done = i + 1;
+                    if (until)
+                    {
+                        var x = Eval(args[1], ev);
+                        if (!x.IsError && Num(x) != 0) break;
+                    }
+                }
+            }
+            finally { ev.ActiveLoops.Remove(self); }
+            var res = LoopValue(done - 1, 0, done);
+            ev.State["loop|" + self] = res;
+            return res;
         }
 
         /// <summary>A Delay (ShiftRegister, values newest first) or Stats (ComputeStats) structure with its statistics.</summary>
@@ -165,7 +293,13 @@ namespace IsvsMcp
         /// <summary>The getters of counters, registers and statistics; null when the structure is not one of them.</summary>
         static BVal StateGetter(string name, string fn, BStruct o, BVal[] av)
         {
-            if (o.Type != "Delay" && o.Type != "Stats" && o.Type != "Counts" && o.Type != "Count") return null;
+            if (o.Type != "Delay" && o.Type != "Stats" && o.Type != "Counts" && o.Type != "Count" && o.Type != "Store") return null;
+            if (fn == "getvalue" && o.Held != null)
+            {
+                int j = (int)Arg(av, 1, 0);
+                if (j < 0 || j >= o.Held.Count) return BVal.E(name + ": no value " + j + " (" + o.Held.Count + " stored)");
+                return o.Held[j];
+            }
             if (fn == "getvalue")
             {
                 if (o.Dists == null) return BVal.E(name + " reads a ShiftRegister");

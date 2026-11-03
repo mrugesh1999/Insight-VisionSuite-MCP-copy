@@ -354,8 +354,9 @@ namespace IsvsMcp
             args = WithSpecFile(args);
             var layoutNotes = new List<string>();
             string designHash;
+            List<Issue> issues;
             // as the build does: a blank job, or base_job with the paste block cleared, then the cells and the 'then' cells
-            var sheet = DesignSheet(args, layoutNotes, out designHash);
+            var sheet = DesignSheet(args, layoutNotes, out designHash, out issues);
             var lastRow = sheet.Cells.Select(c => c.Row).DefaultIfEmpty(0).Max();
             var rows = (args.Str("rows") ?? ("0-" + Math.Min(lastRow, 45))).Split('-');
             var cols = (args.Str("cols") ?? "A-X").Split('-');
@@ -365,7 +366,9 @@ namespace IsvsMcp
             var r = new ToolResult().Text("Layout preview, rows " + r0 + "-" + r1 + ", columns " + (char)('A' + c0) + "-" + (char)('A' + c1) +
                                           " (" + sheet.Cells.Count() + " cells in the design, last row " + lastRow + "; formulas show the function they call - values appear once the job runs)." +
                                           (layoutNotes.Count > 0 ? "\n" + string.Join("\n", layoutNotes.ToArray()) : "") +
-                                          "\nDesign hash " + designHash + " (a dry run and a build of this design give the same hash).")
+                                          "\nDesign hash " + designHash + " (a dry run and a build of this design give the same hash); validation: " +
+                                          issues.Count(i => i.Severity == "error") + " error(s), " + issues.Count(i => i.Severity == "warning") + " warning(s)" +
+                                          string.Concat(issues.Where(i => i.Severity == "error").Take(5).Select(i => "\n  " + i).ToArray()))
                                     .Image(png, "image/png");
             r.Evidence = Json.Obj("design", designHash);
             return r;

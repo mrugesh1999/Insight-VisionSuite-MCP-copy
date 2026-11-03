@@ -34,6 +34,8 @@ namespace IsvsMcp
             try { HashesAndRecordings(check); } catch (Exception ex) { fails.Add("hashes and recordings threw: " + ex); }
             try { Tools(check); } catch (Exception ex) { fails.Add("tools threw: " + ex); }
             try { History(check); } catch (Exception ex) { fails.Add("values kept between images threw: " + ex); }
+            try { EventsAndComms(check); } catch (Exception ex) { fails.Add("events and comms threw: " + ex); }
+            try { Loops(check); } catch (Exception ex) { fails.Add("loops threw: " + ex); }
             try { Demo(check, demoFolder, load); } catch (Exception ex) { fails.Add("demo threw: " + ex); }
             foreach (var f in fails) Console.WriteLine("FAIL " + f);
             Console.WriteLine("bench selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
@@ -105,6 +107,28 @@ namespace IsvsMcp
             check(r2.Values["D" + (20 + Array.FindIndex(cases, c => c[0] == "B6*2"))].Num == 70, "a setting override is used");
             check(bs.Resolve("B6") == "B6" && bs.Resolve("$B$6") == "B6", "addresses resolve");
             check(Bench.Printf("%s=%c%c", new List<BVal> { BVal.T("q"), BVal.N(34), BVal.N(65) }).Text == "q=\"A", "Stringf %c of 34 is a double quote");
+
+            // only In-Sight's operators: the bench refuses what Vision Suite would not take, and the build's validation says so
+            foreach (var bad in new[] { "7%3", "2^3", "B1&B2", "B1|B2", "1<<2", "~1" })
+            {
+                string msg = null;
+                try { Bench.Parse(bad); } catch (ToolException ex) { msg = ex.Message; }
+                check(msg != null && msg.Contains("not an In-Sight operator"), "the bench refuses " + bad + ": " + msg);
+            }
+            string modMsg = null;
+            try { Bench.Parse("7%3"); } catch (ToolException ex) { modMsg = ex.Message; }
+            check(modMsg != null && modMsg.Contains("Mod(A, B)"), "a % names Mod as the In-Sight function");
+            foreach (var ok in new[] { "2>-1", "1<=-2", "!(1==2)", "3*-2", "1<>2", "1>=1&&!0||0" })
+            {
+                bool parsed = true;
+                try { Bench.Parse(ok); } catch (ToolException) { parsed = false; }
+                check(parsed, "In-Sight operators parse: " + ok);
+            }
+            var opSheet = NewSheet("B1", "4", "B2", "Mod(7,3)", "B3", "7%3", "B4", "B1>-1");
+            var opIssues = Formula.OperatorIssues(opSheet, new[] { "B1", "B2", "B3", "B4" });
+            check(opIssues.Count == 1 && opIssues[0].Cell == "B3" && opIssues[0].Severity == "error", "the build's validation flags 7%3 and only that: " +
+                  string.Join("; ", opIssues.Select(i => i.ToString()).ToArray()));
+            check(Formula.OperatorIssues(opSheet, new[] { "B1" }).Count == 0, "a job's own cells are not checked, only the cells a build writes");
         }
 
         static void Histograms(Action<bool, string> check)
@@ -293,6 +317,115 @@ namespace IsvsMcp
         }
 
         /// <summary>Counters, registers and statistics over a sequence of images (levels 10, 20, 30, 5).</summary>
+        static void Loops(Action<bool, string> check)
+        {
+            var sh = NewSheet(
+                "B1", "Repeat($A$0,4,C1:E3)",
+                "C1", "GetLoopCount($B$1)", "C2", "C1*10", "C3", "StoreData($A$0,$C$2,100,GetLoopReset($B$1))",
+                "D1", "GetLoopReset($B$1)", "D2", "Count($A$0,9999999,0,0)",
+                "F1", "GetCount($C$3)", "F2", "GetValue($C$3,0)", "F3", "GetValue($C$3,4)", "F4", "GetSum($C$3)", "F5", "C2", "F6", "B1+0",
+                "B5", "RepeatUntil($A$0,$C$6,100,C5:C6)", "C5", "GetLoopCount($B$5)", "C6", "C5>=3",
+                "F7", "B5+0", "F8", "GetLoopCount($B$5)",
+                "G2", "Count($A$0,9999999,0,0)", "G1", "ClockedSum($A$0,$G$2,0,0)", "G3", "Maximum($A$0,$G$2,0,-9999999)", "G4", "Minimum($A$0,$G$2,0,9999999)",
+                "G5", "Repeat($A$0,5001,H1:H1)", "G6", "Repeat($A$0,2,G6:G7)", "H1", "1");
+            var img = Image(8, 8, (x, y) => 0);
+            var bs = new BenchSheet(sh);
+            var runs = new[] { bs.Run("i1", img, null, true, "L"), bs.Run("i2", img, null, true, "L"), bs.Run("i3", img, null, true, "L") };
+            Func<int, string, double> n = (k, a) => runs[k].Values[a].IsError ? double.NaN : Bench.Num(runs[k].Values[a]);
+            check(n(0, "F6") == 5 && n(0, "F1") == 5, "Repeat with Iterations 4 runs its cells 5 times: " + n(0, "F6") + " passes, " + n(0, "F1") + " stored");
+            check(n(0, "F2") == 40 && n(0, "F3") == 0 && n(0, "F4") == 100, "StoreData keeps each pass, newest at index 0: " + n(0, "F2") + " " + n(0, "F3") + " " + n(0, "F4"));
+            check(n(0, "F5") == 40, "cells outside the loop read its last pass");
+            check(n(1, "F1") == 5 && n(1, "F4") == 100, "GetLoopReset empties the StoreData at the first pass of every image");
+            check(n(0, "D2") == 5 && n(1, "D2") == 10, "a counter inside the loop counts every pass: " + n(0, "D2") + " " + n(1, "D2"));
+            check(n(0, "D1") == 0, "GetLoopReset is 0 after the first pass");
+            check(n(0, "F7") == 4 && n(0, "F8") == 3, "RepeatUntil stops after the pass whose exit cell is not 0: " + n(0, "F7") + " passes, last index " + n(0, "F8"));
+            check(n(0, "G1") == 0 && n(1, "G1") == 1 && n(2, "G1") == 3, "ClockedSum samples before the update: " + n(0, "G1") + " " + n(1, "G1") + " " + n(2, "G1"));
+            check(n(0, "G3") == -9999999 && n(1, "G3") == 1 && n(2, "G3") == 2, "Maximum shows the largest value before this one");
+            check(n(0, "G4") == 9999999 && n(2, "G4") == 1, "Minimum shows the smallest value before this one");
+            check(runs[0].Values["G5"].IsError && runs[0].Values["G5"].Text.Contains("0-5000"), "Repeat takes 0-5000 iterations");
+            check(runs[0].Values["G6"].IsError && runs[0].Values["G6"].Text.Contains("own cell"), "a loop cannot repeat its own cell");
+            check(bs.DependsOnState("C2"), "a cell that reads the loop index is never replayed from a recording");
+        }
+
+        static void EventsAndComms(Action<bool, string> check)
+        {
+            var sh = NewSheet(
+                "B1", "Event(1)", "B2", "Event(35)", "B3", "Event(101)",
+                "B4", "Count($B$2,9999999,0,0)", "B5", "Count($B$1,9999999,0,0)", "B6", "Count($B$3,9999999,0,0)",
+                "C1", "5",
+                "C2", "WriteDiscrete($A$0,0,4,$C$1)",
+                "C3", "WriteDiscrete($B$3,0,1,1)",
+                "C4", "FormatOutputBuffer(0,\"b:d:f:s4\",1,343.42,0.5,\"abcdef\")",
+                "C5", "FormatOutputBuffer(0,\"\",0)",
+                "C6", "CombineOutputBuffers($C$4:$C$5)",
+                "C7", "WriteResultsBuffer($A$0,$A$0,$C$6,1,1,100)",
+                "C8", "FormatOutputBuffer(0,\"d:d\",1)",
+                "C9", "FormatInputBuffer(\"d:f\")",
+                "C10", "ReadUserDataBuffer($A$0,$C$9,100,1,100)",
+                "C11", "GetBufferData($C$10,1)", "C12", "GetBufferData($C$10,0)",
+                "C13", "ReadDiscrete($A$0,1,3)",
+                "C14", "TCPClient(\"10.0.0.5\",3000,0,1000,0,1024)",
+                "C15", "FormatString(\"%d,%.2f\",$C$1,2.5)",
+                "C16", "WriteDevice($A$0,$C$14,$C$15)",
+                "C17", "WriteImage($A$0,$A$0,1,\"ftp.example\",\"u\",\"p\",\"imgs\",\"part1\",2,-1,0,1)",
+                "C18", "WriteData($C$15,$A$0,1,\"ftp.example\",\"u\",\"p\",\"logs\",\"log\",3,1)",
+                "C19", "SetEvent(200)",
+                "C20", "WriteSerial($A$0,$C$15,0)",
+                "C21", "TCPClient(\"\",3000,0,1000,0,1024)",
+                "C22", "WriteDiscrete($A$0,0,4,1/0)",
+                "C23", "Event(5)",
+                "C24", "CountError($C$16)",
+                "C25", "WriteResultsBuffer($A$0,$A$0,$C$4,0,7,100)",
+                "C26", "WriteImage($A$0,$A$0,1,\"h\",\"u\",\"p\",\"imgs\",\"a:b\",2,-1,0,0)");
+            var img = Image(8, 8, (x, y) => 0);
+            var bs = new BenchSheet(sh);
+            var r1 = bs.Run("img1", img, null, true, "s");
+            var r2 = bs.Run("img2", img, null, true, "s");
+            Func<BenchResult, string, string> outp = (r, a) => { string o; return r.Outputs.TryGetValue(a, out o) ? o : ""; };
+            Func<BenchResult, string, double> num = (r, a) => r.Values[a].IsError ? double.NaN : Bench.Num(r.Values[a]);
+            check(num(r1, "B4") == 1 && num(r2, "B4") == 1, "Event(35) Job Load Complete fires once, before the first image: " + num(r1, "B4") + " " + num(r2, "B4"));
+            check(num(r1, "B5") == 1 && num(r2, "B5") == 2, "Event(1) Job Complete fires on every image");
+            check(num(r2, "B6") == 0, "a discrete input event does not fire without inputs=");
+            check(outp(r1, "C2").Contains("OUT0=1 OUT1=0 OUT2=1 OUT3=0 (value 5)"), "WriteDiscrete writes the bits of its value: " + outp(r1, "C2"));
+            check(outp(r1, "C3").EndsWith(": -"), "an output on an event that does not fire sends nothing: " + outp(r1, "C3"));
+            var buf = r1.Values["C4"];
+            check(buf.Kind == BKind.Struct && buf.Obj.Fields.Count == 4 && buf.Obj.Fields[1].Num == 343 && buf.Obj.Fields[1].Note.Contains("fraction") &&
+                  buf.Obj.Fields[2].Offset == 5 && buf.Obj.Fields[3].Text == "abcd" && buf.Obj.Field("bytes", 0) == 13,
+                  "FormatOutputBuffer packs each value as its type (d drops the fraction, s4 cuts the text, offsets follow the sizes)");
+            check(outp(r1, "C7").Contains("to EtherNet/IP, result code 1, 13 bytes, little endian (EtherNet/IP default)") && outp(r1, "C7").Contains("1:d=343"),
+                  "WriteResultsBuffer shows what the PLC receives: " + outp(r1, "C7"));
+            check(r1.Values["C8"].IsError, "a format with more types than values is an argument error");
+            check(r1.Values["C11"].IsError && r1.Skipped.ContainsKey("C10") && r1.Skipped["C10"].Contains("inputs="), "a read without inputs= is not worked out, and says how to give it");
+            check(r1.Skipped.ContainsKey("C13"), "ReadDiscrete without an input is not worked out");
+            check(outp(r1, "C16") == "WriteDevice: TCP client to 10.0.0.5:3000: \"5,2.50\" + CR+LF", "WriteDevice sends the string with the packet terminator: " + outp(r1, "C16"));
+            check(outp(r1, "C17") == "WriteImage: part1.png to FTP ftp.example, folder imgs, graphics as an SVG file", "WriteImage's file, storage and overlay: " + outp(r1, "C17"));
+            check(outp(r1, "C18") == "WriteData: appends \"5,2.50\" to log.csv on FTP ftp.example, folder logs", "WriteData's data, file and format: " + outp(r1, "C18"));
+            check(outp(r1, "C19").Contains("queues External 0 (Event(200)) after this image"), "SetEvent queues its event after the job: " + outp(r1, "C19"));
+            check(outp(r1, "C20").Contains("\"5,2.50\" + the output terminator (UTF-8)"), "WriteSerial: " + outp(r1, "C20"));
+            check(r1.Values["C21"].IsError && r1.Values["C21"].Text.Contains("host is empty"), "TCPClient with an empty host is #ERR");
+            check(r1.Values["C22"].IsError && outp(r1, "C22").Contains("nothing sent"), "an output whose value is #ERR sends nothing");
+            check(r1.Values["C23"].IsError, "Event(5) is not an event code");
+            check(num(r1, "C24") == 0, "an output that sends is not #ERR on the bench (the camera Online)");
+            check(r1.Values["C25"].IsError && r1.Values["C25"].Text.Contains("protocol"), "WriteResultsBuffer protocol 7 is out of range");
+            check(r1.Values["C26"].IsError && r1.Values["C26"].Text.Contains("file name"), "a ':' in WriteImage's file name is refused");
+
+            // inputs=: the PLC's user data, the input bits, a discrete input edge on one image
+            var before = bs.Hashes["C11"];
+            bs.Input("C10", new Dictionary<string, BVal> { { "*", BVal.L(new List<BVal> { BVal.N(12.7), BVal.N(3.25) }) } });
+            bs.Input("C13", new Dictionary<string, BVal> { { "*", BVal.N(5) } });
+            bs.Input("B3", new Dictionary<string, BVal> { { "img2", BVal.N(1) } });
+            check(bs.Hashes["C11"] != before, "an input changes the content hash of what reads it (a recording without it is not replayed)");
+            bs.ResetState();
+            var q1 = bs.Run("img1", img, null, true, "t");
+            var q2 = bs.Run("img2", img, null, true, "t");
+            check(num(q1, "C11") == 3.25 && num(q1, "C12") == 12, "GetBufferData reads the user data in the FormatInputBuffer's types: " + num(q1, "C11") + " " + num(q1, "C12"));
+            check(num(q1, "C13") == 5, "ReadDiscrete takes its word from inputs=");
+            check(num(q1, "B6") == 0 && num(q2, "B6") == 1 && outp(q1, "C3").EndsWith(": -") && outp(q2, "C3").Contains("OUT0=1"),
+                  "an input edge on one image fires the cells on that event on that image only");
+            bs.Input("C13", new Dictionary<string, BVal> { { "*", BVal.N(9) } });
+            check(bs.Run("img3", img, null, true, "u").Values["C13"].IsError, "an input word wider than the bits read is refused");
+        }
+
         static void History(Action<bool, string> check)
         {
             var sh = NewSheet(

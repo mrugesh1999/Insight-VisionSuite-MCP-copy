@@ -1050,10 +1050,13 @@ namespace IsvsMcp
         /// <summary>
         /// Filter(Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Filter Type, Kernel Rows, Kernel Columns,
         /// Auto Threshold, Threshold, Min, Max, Gain, Smoothness, Show): a new image, the region filtered and the rest as it
-        /// was. Kernel Rows is the height, Kernel Columns the width. Every documented type (0-15, 17-26): fill holes reach
-        /// back from the region's edge, Greyscale Distance is |pixel - level| with GetThresh the level, Local Median
-        /// Normalization subtracts the local median around 128 (as High Pass does the local mean), Optical Density maps
-        /// -log10 of the transmitted fraction to 0-255. Cognex's own details (edge handling, scaling) are its own.
+        /// was. Kernel Rows is the height, Kernel Columns the width. Every documented type (0-15, 17-26), as the Filter help
+        /// words them: Fill Dark (Light) Holes turn dark (light) pixels surrounded by lighter (darker) ones into the level
+        /// around them, reaching back from the region's edge; Greyscale Distance is the distance from the threshold level
+        /// (the region's mean with Auto Threshold; GetThresh reads it); Local Median Normalization is (pixel - local
+        /// median) shifted right by one, plus 128; Optical Density inverts the pixel values on a logarithmic scale; Sharpen
+        /// adds Gain times the difference from a Gaussian of width Smoothness. Cognex's own details (edge handling, the
+        /// Gaussian's exact width, the auto Binarize threshold) are its own.
         /// </summary>
         static BVal FilterImage(BVal[] av, BenchEval ev)
         {
@@ -1114,9 +1117,15 @@ namespace IsvsMcp
                 case 9: dst = FillHoles(src, inside, w, h, false); break;
                 case 13:
                     {
-                        // Greyscale Distance: how far each pixel is from a grey level (the threshold, or the region's own
-                        // level with Auto Threshold); GetThresh reads the level used
-                        usedThr = auto ? ImageTools.Otsu(hist) : thr;
+                        // Greyscale Distance: each pixel's distance from the threshold level (the help's example: 100 at
+                        // threshold 25 gives 75); Auto Threshold takes the region's mean grey level; GetThresh reads it
+                        if (auto)
+                        {
+                            double n = 0, sum = 0;
+                            for (int k = 0; k < 256; k++) { n += hist[k]; sum += (double)k * hist[k]; }
+                            usedThr = n > 0 ? Math.Round(sum / n) : thr;
+                        }
+                        else usedThr = thr;
                         var level = usedThr;
                         dst = src.Select(v => (float)Math.Abs(v - level)).ToArray();
                         break;
@@ -1124,7 +1133,8 @@ namespace IsvsMcp
                 case 14: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => v - lp[k] + 128).ToArray(); break; }
                 case 15: dst = src.Select(v => 255 - v).ToArray(); break;
                 case 17: dst = Median(src, w, h, kr, kc); break;
-                case 18: { var med = Median(src, w, h, kr, kc); dst = src.Select((v, k) => v - med[k] + 128).ToArray(); break; }
+                // Local Median Normalization: the local median subtracted, the difference shifted right by one, plus 128
+                case 18: { var med = Median(src, w, h, kr, kc); dst = src.Select((v, k) => (float)(Math.Floor((v - med[k]) / 2.0) + 128)).ToArray(); break; }
                 case 19: dst = Box(src, w, h, kr, kc); break;
                 case 20: { var top = Sub(src, Open(src, w, h, kr, kc)); var bot = Sub(Close(src, w, h, kr, kc), src); dst = top.Select((v, k) => Math.Max(v, bot[k])).ToArray(); break; }
                 case 21: dst = Open(src, w, h, kr, kc); break;
@@ -1135,7 +1145,16 @@ namespace IsvsMcp
                         dst = src.Select(v => (float)(255 * Math.Log10(255 / Math.Max(1.0, v)) / full)).ToArray();
                         break;
                     }
-                case 23: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => (float)(v + Math.Max(0, gain) * (v - lp[k]))).ToArray(); break; }
+                case 23:
+                    {
+                        // Sharpen: Gain 0-10 (default 1) times the difference from a Gaussian smoothing whose width
+                        // Smoothness 1-4 (default 1) sets; the bench takes the Gaussian's sigma as Smoothness pixels
+                        double smooth = Math.Max(1, Math.Min(4, Arg(av, 17, 1)));
+                        var lp = Gauss(src, w, h, smooth);
+                        double gn = Math.Max(0, Math.Min(10, gain));
+                        dst = src.Select((v, k) => (float)(v + gn * (v - lp[k]))).ToArray();
+                        break;
+                    }
                 case 24:
                     {
                         double lo = auto ? rmin : mn, hi = auto ? rmax : mx;
@@ -1202,6 +1221,33 @@ namespace IsvsMcp
                 if (!changed) break;
             }
             return dark ? m : m.Select(v => 255f - v).ToArray();
+        }
+
+        /// <summary>A Gaussian smoothing of standard deviation sigma (pixels), in two passes, edges repeated.</summary>
+        static float[] Gauss(float[] s, int w, int h, double sigma)
+        {
+            int r = (int)Math.Ceiling(3 * sigma);
+            var k = new double[2 * r + 1];
+            double total = 0;
+            for (int i = -r; i <= r; i++) { k[i + r] = Math.Exp(-i * i / (2 * sigma * sigma)); total += k[i + r]; }
+            for (int i = 0; i < k.Length; i++) k[i] /= total;
+            var t = new float[s.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double a = 0;
+                    for (int i = -r; i <= r; i++) a += k[i + r] * s[y * w + Math.Max(0, Math.Min(w - 1, x + i))];
+                    t[y * w + x] = (float)a;
+                }
+            var o = new float[s.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double a = 0;
+                    for (int i = -r; i <= r; i++) a += k[i + r] * t[Math.Max(0, Math.Min(h - 1, y + i)) * w + x];
+                    o[y * w + x] = (float)a;
+                }
+            return o;
         }
 
         static float[] Sub(float[] a, float[] b) { var r = new float[a.Length]; for (int k = 0; k < a.Length; k++) r[k] = a[k] - b[k]; return r; }

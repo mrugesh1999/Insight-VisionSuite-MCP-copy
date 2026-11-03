@@ -2,7 +2,7 @@
 id: function-catalog
 title: In-Sight 26.2 spreadsheet function catalog
 covers: all spreadsheet functions by category
-sources: installed In-Sight 26.2 help (Help_InSight revision 26.2.0.88 and Help_InSight3D); the user's job library
+sources: Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (Filter types and parameters); installed In-Sight 26.2 help (Help_InSight revision 26.2.0.88 and Help_InSight3D); the user's job library
 ---
 # In-Sight 26.2 spreadsheet function catalog
 
@@ -162,7 +162,7 @@ Argument lists used in real jobs (the legacy ViDiEL names take the same argument
 
 ## Vision tools - edge
 
-- Caliper - finds single edges or edge pairs across a rectangle (widths, positions, spacing) with scoring rules.
+- Caliper - finds single edges or edge pairs across a rectangle (widths, positions, spacing) with scoring rules. Syntax (help): Image, Fixture(3), Region(6, with Curve), Edge Mode, Number to Find (default 1), Minimum Contrast, Thresh: Accept, Edge Width, Edge: First, Edge: Second, Edge: Distance, Show (19 arguments); Edge Mode with Edge: First, Second and Distance is the edge model (polarity, position, spacing). Its scan direction is not measured yet (function-notes card): the bench leaves it to a Vision Suite recording.
 - FindCircle - finds one circular edge in an annulus (centre and radius). Syntax: Image, Fixture(3), Annulus(X, Y, Inner, Outer), Polarity, Find By, Accept Thresh, Normalize Score, Edge Width, Show.
 - FindCircleMinMax - measures circularity of a circular edge (min, max and sdev of radii); not for locating.
 - FindCurve - finds one circular arc edge in a curved region.
@@ -238,7 +238,7 @@ Argument lists used in real jobs (the legacy ViDiEL names take the same argument
 
 ## Vision tools - image (filters and image processing)
 
-- Filter - image enhancement in a region; returns a new image. Syntax seen in all user jobs (19 arguments): Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Filter Type, Kernel Rows, Kernel Columns, Auto Threshold, Threshold, Min, Max, Gain, Smoothness, Show. Filter types: 0 Binarize, 1 Bottom Hat, 2 Clip, 3 Close, 4 Dilate, 5 Edge Magnitude, 6 Equalize, 7 Erode, 8 Fill Dark Holes, 9 Fill Light Holes, 10 Gradient Full, 11 Gradient Horizontal, 12 Gradient Vertical, 13 Greyscale Distance, 14 High Pass, 15 Invert, 17 Local Median, 18 Local Median Normalization, 19 Low Pass, 20 Max (Top Hat/Bottom Hat), 21 Open, 22 Optical Density, 23 Sharpen, 24 Stretch, 25 Threshold Range, 26 Top Hat. Kernels 1-25, odd, unweighted. When the type comes from a ListBox, map the list index to the type code with Switch, because there is no type 16: `Switch(idx,0,0,0,1,1,...,15,15,16,17,...,25,26)` (Vision Suite "Filter an Image" snippet).
+- Filter - image enhancement in a region; returns a new image. Syntax seen in all user jobs (19 arguments): Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Filter Type, Kernel Rows, Kernel Columns, Auto Threshold, Threshold, Min, Max, Gain, Smoothness, Show. Filter types: 0 Binarize, 1 Bottom Hat, 2 Clip, 3 Close, 4 Dilate, 5 Edge Magnitude, 6 Equalize, 7 Erode, 8 Fill Dark Holes, 9 Fill Light Holes, 10 Gradient Full, 11 Gradient Horizontal, 12 Gradient Vertical, 13 Greyscale Distance, 14 High Pass, 15 Invert, 17 Local Median, 18 Local Median Normalization, 19 Low Pass, 20 Max (Top Hat/Bottom Hat), 21 Open, 22 Optical Density, 23 Sharpen, 24 Stretch, 25 Threshold Range, 26 Top Hat. Kernels 1-25, odd, unweighted. From the Filter help: Binarize with Auto Threshold computes the level from the region's grey values (pixels at or above it are white); Greyscale Distance outputs each pixel's distance from the threshold (100 at threshold 25 gives 75) and its Auto Threshold is the region's mean; Fill Dark Holes turns dark pixels surrounded by light ones light (Fill Light Holes the reverse); Local Median Normalization subtracts the local median, shifts the result right by one and adds 128; Optical Density inverts the pixel values on a logarithmic scale; Gain (0-10, default 1) and Smoothness (1-4, default 1, the width of a Gaussian) apply to Sharpen only; Threshold, Min and Max default to 128. When the type comes from a ListBox, map the list index to the type code with Switch, because there is no type 16: `Switch(idx,0,0,0,1,1,...,15,15,16,17,...,25,26)` (Vision Suite "Filter an Image" snippet).
 - ColorToGreyscaleFilter - colour to greyscale by one colour channel (colour systems only).
 - CompareImage - golden-template comparison: white pixels where the region differs from a trained template.
 - ComputeImageSharpness - relative focus measure for focusing a lens.

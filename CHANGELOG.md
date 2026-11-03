@@ -40,14 +40,16 @@
   FormatOutputBuffer and CombineOutputBuffers fields packed by their types (a fraction dropped by `d`, a text cut by
   `sN`, out-of-range values named), WriteResultsBuffer's protocol and byte order, WriteImage and WriteData file names
   and folders in both argument forms, WriteDevice (TCPClient, TCPServer) and WriteSerial strings with their terminator,
-  and the events SetEvent queues. ReadDiscrete, ReadUserDataBuffer (in its FormatInputBuffer's types, read with
+  and the events SetEvent queues. FormatOutputBuffer's WithErr and WriteDiscrete's value follow the help (WithErr 0
+  still sends the buffer when a value is #ERR; WriteDiscrete holds the value it wrote). ReadDiscrete, ReadUserDataBuffer (in its FormatInputBuffer's types, read with
   GetBufferData), ReadDevice and ReadSerial take `inputs=`.
 - **Loops and the clocked registers.** Repeat and RepeatUntil run their cells pass by pass (Iterations + 1 passes,
-  GetLoopCount from 0, GetLoopReset in the first pass), StoreData keeps each pass, newest first, and ClockedSum,
-  Maximum and Minimum show the value before this image's, as the events card describes.
+  GetLoopCount from 0, GetLoopReset in the first pass), StoreData keeps each pass, newest first, ClockedSum,
+  Maximum and Minimum show the value before this image's, and ClockedMax and ClockedMin the value after it, as the
+  Vision Suite help describes them.
 - **Filters and regions one to one.** The five Filter types the bench lacked (8 Fill Dark Holes, 9 Fill Light Holes,
-  13 Greyscale Distance, 18 Local Median Normalization, 22 Optical Density) run on it, and type 16 is refused as In-Sight
-  has none. A Curve bends a region: its centre line, Width long, becomes an arc of Curve degrees with Height across it,
+  13 Greyscale Distance, 18 Local Median Normalization, 22 Optical Density) run on it as the Filter help describes them,
+  Sharpen takes Gain and Smoothness (a Gaussian) as the help says, and type 16 is refused as In-Sight has none. A Curve bends a region: its centre line, Width long, becomes an arc of Curve degrees with Height across it,
   and +/-360 closes it into a ring; the user's own ring cells come out centred on their fixtures this way. EditPoint is
   read from its saved state where that matches EditRegion's layout (marked approximate), and a Polygon subregion of a
   composite is named instead of misread. `settings=` takes a region `{x, y, w, h, angle, curve}` for an EditRegion and a

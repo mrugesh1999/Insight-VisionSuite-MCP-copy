@@ -139,6 +139,23 @@ namespace IsvsMcp
                         if (fires && av.Length > 1 && !av[1].IsError) { sum = Math.Max(-9999999, Math.Min(9999999, sum + NumOr(av[1], 0))); ev.State[key] = sum; }
                         return BVal.N(shown);
                     }
+                case "clockedmax":
+                case "clockedmin":
+                    {
+                        // ClockedMax / ClockedMin(Event, Value, Reset, Preset): running extremes that sample the value after it
+                        // is updated (unlike Maximum and Minimum), so they include this image's; Reset forces the register
+                        // back to Preset (-16777216 to 16777216; the help gives -16777216 as the default of both)
+                        bool max = fn == "clockedmax";
+                        double preset = NumOr(av.Length > 3 ? av[3] : null, -16777216), ext = held is double ? (double)held : preset;
+                        if (fires)
+                        {
+                            if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) ext = preset;
+                            else if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); }
+                            ext = Math.Max(-16777216, Math.Min(16777216, ext));
+                            ev.State[key] = ext;
+                        }
+                        return BVal.N(ext);
+                    }
                 case "maximum":
                 case "minimum":
                     {
@@ -221,7 +238,8 @@ namespace IsvsMcp
 
         /// <summary>
         /// Repeat(Event, Iterations 0-5000, Cells) runs the cells Iterations + 1 times; RepeatUntil(Event, Exit, Max, Cells)
-        /// runs them until the Exit cell is not 0 after a pass, at most Max + 1 times (as Repeat counts; inferred). Each
+        /// runs them until the Exit cell is not 0 after a pass, at most Max + 1 times (the help: the iterations are the
+        /// repetitions after the first execution). Each
         /// pass works out the cells of the range again in address order, with GetLoopCount the pass's index (from 0) and
         /// GetLoopReset 1 in the first pass; a StoreData or a counter inside keeps what each pass gave it. The cells
         /// outside read the last pass. The loop cell holds the number of passes run.

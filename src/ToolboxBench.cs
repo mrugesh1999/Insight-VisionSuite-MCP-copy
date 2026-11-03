@@ -101,7 +101,7 @@ namespace IsvsMcp
                 try
                 {
                     var tf = ResolveInProject(design.Str("image"));
-                    bs.TrainingImage = ImageTools.LoadGray(tf);
+                    bs.TrainingImage = ImageTools.LoadGray(tf, true);
                     bs.TrainingImageName = Path.GetFileName(tf);
                 }
                 catch (Exception ex) { trainNote = "the training image " + design.Str("image") + " could not be read (" + ex.Message + "): patterns are trained on each image itself"; }
@@ -204,7 +204,7 @@ namespace IsvsMcp
             {
                 var name = Path.GetFileNameWithoutExtension(file);
                 GrayImage g;
-                try { g = ImageTools.LoadGray(file); }
+                try { g = ImageTools.LoadGray(file, true); }
                 catch (Exception ex) { throw new ToolException("Could not read " + Cfg.Display(file) + ": " + ex.Message); }
                 Dictionary<string, BVal> rec;
                 recorded.TryGetValue(name, out rec);
@@ -217,7 +217,8 @@ namespace IsvsMcp
                 {
                     bs.ClearOverrides();
                     foreach (var kv in fixedSettings.Concat(runs[k].Settings)) bs.Override(kv.Key, kv.Value);
-                    var r = bs.Run(name, g, rec, k == 0);
+                    // each combination is its own run sequence: counters and registers build up image after image
+                    var r = bs.Run(name, g, rec, k == 0, k.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     if (k == 0)
                     {
                         foreach (var kv in r.Missing) missing[kv.Key] = kv.Value;

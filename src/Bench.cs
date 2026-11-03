@@ -102,6 +102,8 @@ namespace IsvsMcp
         public List<double[]> Found;
         /// <summary>A composite region's shapes: true adds, false subtracts.</summary>
         public List<KeyValuePair<bool, BStruct>> Shapes;
+        /// <summary>A colour histogram's channels: R, G, B, H, S, I.</summary>
+        public int[][] Channels;
         public string Text;
         public GrayImage Image;
         /// <summary>Where a stand-in came from, for the report ("rings stand-in").</summary>
@@ -439,9 +441,10 @@ namespace IsvsMcp
 
         /// <summary>Works out every cell on one image. <paramref name="recorded"/>: what a Vision Suite run recorded on this
         /// image, by content hash (null when there is none).</summary>
-        public BenchResult Run(string imageName, GrayImage image, Dictionary<string, BVal> recorded, bool compare = true)
+        public BenchResult Run(string imageName, GrayImage image, Dictionary<string, BVal> recorded, bool compare = true, string sequence = "")
         {
             var run = new BenchEval(this, imageName, image, recorded, compare);
+            run.State = StateOf(sequence ?? "");
             // from what the job decides: the Result_* cells and the cells nothing reads; a tool whose readers all come
             // from the recording is never needed itself. Graphics come last and only draw: what they lack is not listed
             var all = Roots();
@@ -499,6 +502,46 @@ namespace IsvsMcp
         /// local measurements, by image and content hash, with their quality.</summary>
         internal readonly Dictionary<string, KeyValuePair<BVal, int>> Cache = new Dictionary<string, KeyValuePair<BVal, int>>(StringComparer.Ordinal);
 
+        // what counters, registers and statistics hold, per run sequence (one per sweep combination), by cell
+        readonly Dictionary<string, Dictionary<string, object>> states = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+
+        internal Dictionary<string, object> StateOf(string sequence)
+        {
+            Dictionary<string, object> st;
+            if (!states.TryGetValue(sequence, out st)) { st = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase); states[sequence] = st; }
+            return st;
+        }
+
+        /// <summary>Starts every counter, register and statistic afresh (as a job load does).</summary>
+        public void ResetState() { states.Clear(); }
+
+        readonly Dictionary<string, bool> dependsOnState = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The cell or something it reads keeps values between images: its value depends on the images before.</summary>
+        public bool DependsOnState(string addr)
+        {
+            return DependsOnState(Bench.Norm(addr), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        bool DependsOnState(string addr, HashSet<string> visiting)
+        {
+            bool d;
+            if (dependsOnState.TryGetValue(addr, out d)) return d;
+            Cell c;
+            if (!cells.TryGetValue(addr, out c) || c.IsText || c.Expression.Length == 0 || !visiting.Add(addr)) return false;
+            d = Formula.FunctionNames(Formula.Body(c.Expression)).Any(Bench.IsStateful);
+            if (!d)
+            {
+                var refs = new List<string>();
+                try { var n = FormulaNode(c); if (n != null) Bench.Refs(n, refs); var en = EnableNode(c); if (en != null) Bench.Refs(en, refs); }
+                catch (ToolException) { }
+                d = refs.Any(r => DependsOnState(r, visiting));
+            }
+            visiting.Remove(addr);
+            dependsOnState[addr] = d;
+            return d;
+        }
+
         internal BenchStandIn StandInOf(string addr)
         {
             BenchStandIn s;
@@ -531,6 +574,8 @@ namespace IsvsMcp
 
         public GrayImage Image { get { return image; } }
         public BenchSheet Sheet { get { return bs; } }
+        /// <summary>What the counters and registers of this run sequence hold, by cell.</summary>
+        public Dictionary<string, object> State;
         /// <summary>The cell being worked out (a control reads its own state).</summary>
         public string CurrentAddr { get; private set; }
 
@@ -615,7 +660,8 @@ namespace IsvsMcp
             if (recorded != null && hash != null) recorded.TryGetValue(hash, out rec);
             int tc = bs.TClass(addr);
             int own = bs.OwnClass(c);
-            if (rec != null && tc != BenchSheet.Exact)
+            bool history = bs.DependsOnState(addr);
+            if (rec != null && tc != BenchSheet.Exact && !history)
             {
                 // Cognex's own value for the same content; the local version (when there is one) is worked out only to
                 // say how close the bench comes
@@ -653,7 +699,7 @@ namespace IsvsMcp
                 var tool = Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault(f => Bench.FunctionClass(f) == BenchSheet.Approx);
                 if (tool != null) { int cnt; Result.LocalTools.TryGetValue(tool, out cnt); Result.LocalTools[tool] = cnt + 1; }
             }
-            if (own == BenchSheet.Approx && hash != null)
+            if (own == BenchSheet.Approx && hash != null && !history)
             {
                 // a local measurement: the same content on the same image measures the same, whatever else a sweep changes
                 KeyValuePair<BVal, int> hit;
@@ -664,7 +710,7 @@ namespace IsvsMcp
             }
             else v = Bench.Eval(bs.FormulaNode(c), this);
             if (own == BenchSheet.Approx) Raise(BenchSheet.Approx);
-            if (rec != null && compare && (v.IsNumber || v.Kind == BKind.Text || v.IsError)) AddAgreement(addr, c, v, rec, curQ >= BenchSheet.Approx);
+            if (rec != null && compare && !history && (v.IsNumber || v.Kind == BKind.Text || v.IsError)) AddAgreement(addr, c, v, rec, curQ >= BenchSheet.Approx);
             return v;
         }
 
@@ -983,6 +1029,10 @@ namespace IsvsMcp
             "HistTailPercentage", "HistThresh", "HistContrast", "HistSum", "HistSumSquare",
             "GetTrained", "GetPerimeter", "GetElongation", "GetHoles", "GetColor", "GetMinX", "GetMaxX", "GetMinY", "GetMaxY",
             "GetThresh", "GetChi2", "GetSigma", "GetNPointsUsed", "GetNPointUsed", "GetMaxDist", "GetMaxDistIndex", "GetContrast",
+            // values kept between images (run in image order) and their getters
+            "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString",
+            "GetValue", "GetLatest", "GetMean", "GetMin", "GetMax", "GetSum", "GetSDev", "GetRange", "GetVariance", "GetNumSamples",
+            "GetErrorCount", "GetPassCount", "GetFailCount", "GetTotalCount",
             // graphics and displays: they draw, nothing reads their value
             "PlotArc", "PlotCircle", "PlotCross", "PlotLine", "PlotPoint", "PlotRegion", "PlotString", "PlotCompositeRegion",
             "PlotGraphics", "Status", "MultiStatus", "ColorLabel", "Jump",
@@ -1004,6 +1054,8 @@ namespace IsvsMcp
             "Filter",
             // geometry fits and measures
             "LineFromNPoints", "CircleFromNPoints", "LineToLine", "LineToCircle", "MidLineToMidLine", "SegmentFromLines",
+            // fixtures, sorting, pixels and colour
+            "Fixtures", "SortBlobs", "GetPixelValue", "ExtractColorHistogram",
         };
 
         /// <summary>A cell whose value is a trained model: the same on every image, so it is worked out once per call.</summary>
@@ -1039,10 +1091,22 @@ namespace IsvsMcp
             "GetExposureTimestamp", "Now", "GetClock", "Rand"
         };
 
+        /// <summary>Values kept between images the bench does not model (loops, image latches, the clocked extremes no field
+        /// job uses).</summary>
         static readonly HashSet<string> StateFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "CountPassFail", "ComputeStats", "OneShot", "ShiftRegister", "GetPassCount", "GetFailCount", "GetErrorCount", "GetTotalCount", "LatchImage"
+            "LatchImage", "ClockedMax", "ClockedMin", "ClockedSum", "Maximum", "Minimum", "StoreData", "Repeat", "RepeatUntil", "GetLoopCount", "GetLoopReset"
         };
+
+        /// <summary>Functions that keep values between images, which the bench runs image after image in the order of the
+        /// run (events-registers card): their values depend on the images before, so they are never replayed from a
+        /// recording (Vision Suite's history is not the bench's) or cached.</summary>
+        static readonly HashSet<string> StatefulFns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "OneShot", "Count", "CountPassFail", "Accumulate", "ShiftRegister", "ComputeStats", "Latch", "LatchString"
+        };
+
+        public static bool IsStateful(string name) { return StatefulFns.Contains(name); }
 
         /// <summary>Why the bench does not run a function at all, or null: timing (measured in Vision Suite and on the
         /// camera), training (patterns and classifiers are trained in Vision Suite), outputs (I/O, PLC, files, network) and

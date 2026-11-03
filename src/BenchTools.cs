@@ -925,6 +925,123 @@ namespace IsvsMcp
             return BVal.S(new BStruct { Type = "Line", X = (a.X + bx0) / 2, Y = (a.Y + by0) / 2, X1 = (a.X1 + bx1) / 2, Y1 = (a.Y1 + by1) / 2 });
         }
 
+        // ================================================================= fixtures, sorting, pixels, colour
+
+        /// <summary>Fixtures(Cell0, Cell1, ...): a list of fixtures, the first result of each cell (a match, a blob, a point,
+        /// a region or a fixture); GetNFound / GetX / GetY / GetAngle read it.</summary>
+        static BVal FixturesOf(BVal[] av)
+        {
+            var found = new List<double[]>();
+            foreach (var v in av)
+            {
+                if (v.Kind != BKind.Struct) return BVal.E("Fixtures takes tool results (cells), not " + v.Show());
+                var o = v.Obj;
+                if (o.Found != null) { if (o.Found.Count == 0) return BVal.E("Fixtures: a pattern cell found nothing"); found.Add(new[] { o.Found[0][0], o.Found[0][1], o.Found[0][2], o.Found[0][3], 1 }); }
+                else if (o.Items != null) { if (o.Items.Count == 0) return BVal.E("Fixtures: a blob cell found nothing"); found.Add(new[] { o.Items[0]["x"], o.Items[0]["y"], o.Items[0]["angle"], 100, 1 }); }
+                else if (o.Type == "Line") found.Add(new[] { o.X, o.Y, Deg(Math.Atan2(o.Y1 - o.Y, o.X1 - o.X)), 100, 1 });
+                else found.Add(new[] { o.X, o.Y, o.Angle, 100, 1 });
+            }
+            return BVal.S(new BStruct { Type = "Fixtures", Found = found });
+        }
+
+        /// <summary>SortBlobs(Blobs, Number to Sort, Sort By, Fixture, Show): Sort By 4 sorts by distance from the fixture's
+        /// origin, nearest first (spreadsheet-playbook card). The other Sort By codes are not documented here: they need
+        /// Vision Suite.</summary>
+        static BVal SortBlobs(BVal[] av, BenchEval ev)
+        {
+            if (av.Length < 1 || av[0].Kind != BKind.Struct || av[0].Obj.Items == null) return BVal.E("SortBlobs needs Blobs");
+            int by = (int)Arg(av, 2, 0);
+            if (by != 4) return ev.NeedsVisionSuite("SortBlobs Sort By " + by);
+            var b = av[0].Obj;
+            double fx = 0, fy = 0;
+            if (av.Length > 3 && av[3].Kind == BKind.Struct) { fx = av[3].Obj.X; fy = av[3].Obj.Y; }
+            int n = (int)Arg(av, 1, 0);
+            var order = Enumerable.Range(0, b.Items.Count).OrderBy(i => Sq(b.Items[i]["x"] - fx) + Sq(b.Items[i]["y"] - fy)).ToList();
+            if (n > 0) order = order.Take(n).ToList();
+            return BVal.S(new BStruct { Type = "Blobs", Items = order.Select(i => b.Items[i]).ToList(), Outlines = order.Select(i => b.Outlines[i]).ToList(), F = b.F });
+        }
+
+        /// <summary>GetPixelValue(Image, Fixture, Point): the grey level of the pixel under the point.</summary>
+        static BVal PixelValue(BVal[] av)
+        {
+            var g = ImageOf(av.Length > 0 ? av[0] : null);
+            if (g == null) return BVal.E("GetPixelValue: no image");
+            var p = av.Length > 2 && av[2].Kind == BKind.Struct ? av[2].Obj : null;
+            if (p == null) return BVal.E("GetPixelValue needs a Point");
+            double x = p.X, y = p.Y;
+            if (av[1].Kind == BKind.Struct && p.Type != "Point") { var f = av[1].Obj; var q = Place(new BStruct { Type = "Point", X = x, Y = y }, new[] { f.X, f.Y, f.Angle }); x = q.X; y = q.Y; }
+            int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y);
+            if (ix < 0 || iy < 0 || ix >= g.Width || iy >= g.Height) return BVal.E("GetPixelValue: the point is off the image");
+            return BVal.N(g.Px[iy * g.Width + ix]);
+        }
+
+        /// <summary>The sample points of a region in image coordinates: a rectangle on its own grid, other shapes on the
+        /// image's pixels inside them.</summary>
+        static void Visit(GrayImage g, BStruct r, Action<double, double> at)
+        {
+            if (r.Type == "Region")
+            {
+                int w = (int)Math.Round(r.W), h = (int)Math.Round(r.H);
+                double t = Rad(r.Angle), cos = Math.Cos(t), sin = Math.Sin(t);
+                for (int v = 0; v < h; v++)
+                    for (int u = 0; u < w; u++)
+                    {
+                        double px = r.X + (u + 0.5) * cos - (v + 0.5) * sin, py = r.Y + (u + 0.5) * sin + (v + 0.5) * cos;
+                        if (px < 0 || py < 0 || px > g.Width || py > g.Height) continue;
+                        at(px, py);
+                    }
+                return;
+            }
+            var b = BoundsAny(r);
+            for (int y = Math.Max(0, (int)Math.Floor(b[1])); y <= Math.Min(g.Height - 1, (int)Math.Ceiling(b[3])); y++)
+                for (int x = Math.Max(0, (int)Math.Floor(b[0])); x <= Math.Min(g.Width - 1, (int)Math.Ceiling(b[2])); x++)
+                    if (InsideAny(r, x + 0.5, y + 0.5)) at(x + 0.5, y + 0.5);
+        }
+
+        /// <summary>
+        /// ExtractColorHistogram(Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Curve, External Region, Show):
+        /// histograms of R, G, B, H, S and I (channels 0-5) over the region, HSI on a 0-255 scale; HistMean(H, First, Last,
+        /// Channel) and the other Hist* getters read one channel. A grey image counts as R = G = B.
+        /// </summary>
+        static BVal ExtractColorHistogram(BVal[] av)
+        {
+            var g = ImageOf(av.Length > 0 ? av[0] : null);
+            if (g == null) return BVal.E("ExtractColorHistogram: no image");
+            BStruct region;
+            if (av.Length > 10 && av[10].Kind == BKind.Struct) region = av[10].Obj;
+            else region = Place(new BStruct { Type = "Region", X = Arg(av, 4, 0), Y = Arg(av, 5, 0), W = Arg(av, 6, 0), H = Arg(av, 7, 0), Angle = Arg(av, 8, 0), Curve = Arg(av, 9, 0) }, FixtureOf(av, 1));
+            var pr = new GrayImage { Width = g.Width, Height = g.Height, Px = g.R ?? g.Px };
+            var pg = new GrayImage { Width = g.Width, Height = g.Height, Px = g.G ?? g.Px };
+            var pb = new GrayImage { Width = g.Width, Height = g.Height, Px = g.B ?? g.Px };
+            var ch = new int[6][];
+            for (int k = 0; k < 6; k++) ch[k] = new int[256];
+            long n = 0;
+            Visit(g, region, (x, y) =>
+            {
+                int r = Bilinear(pr, x - 0.5, y - 0.5), gg = Bilinear(pg, x - 0.5, y - 0.5), b = Bilinear(pb, x - 0.5, y - 0.5);
+                if (r < 0 || gg < 0 || b < 0) return;
+                int hue, sat, inten;
+                Hsi(r, gg, b, out hue, out sat, out inten);
+                ch[0][r]++; ch[1][gg]++; ch[2][b]++; ch[3][hue]++; ch[4][sat]++; ch[5][inten]++;
+                n++;
+            });
+            if (n == 0) return BVal.E("ExtractColorHistogram: the region holds no pixels of the image");
+            return BVal.S(new BStruct { Type = "Histogram", Hist = ch[5], Channels = ch, Count = n });
+        }
+
+        /// <summary>Hue, saturation and intensity on 0-255 (hue: 0-360 degrees scaled to 0-255).</summary>
+        internal static void Hsi(int r, int g, int b, out int h, out int s, out int i)
+        {
+            double sum = r + g + b, ii = sum / 3, mn = Math.Min(r, Math.Min(g, b));
+            i = (int)Math.Round(ii);
+            s = sum <= 0 ? 0 : (int)Math.Round(255 * (1 - 3 * mn / sum));
+            double num = 0.5 * ((r - g) + (r - b)), den = Math.Sqrt((double)(r - g) * (r - g) + (double)(r - b) * (g - b));
+            if (den < 1e-9) { h = 0; return; }
+            double th = Deg(Math.Acos(Math.Max(-1, Math.Min(1, num / den))));
+            if (b > g) th = 360 - th;
+            h = (int)Math.Round(th / 360 * 255) % 256;
+        }
+
         // ================================================================= image filters
 
         /// <summary>

@@ -16,6 +16,8 @@ namespace IsvsMcp
         public byte[] Px;
         public bool WasColor;
         public string Format;
+        /// <summary>The colour planes of a colour image, when loaded with keepColor (the bench's colour tools); else null.</summary>
+        public byte[] R, G, B;
 
         public byte At(int x, int y) { return Px[y * Width + x]; }
     }
@@ -47,6 +49,12 @@ namespace IsvsMcp
 
         public static GrayImage LoadGray(string path)
         {
+            return LoadGray(path, false);
+        }
+
+        /// <summary>The image in grey levels; with <paramref name="keepColor"/>, a colour image keeps its R, G and B planes too.</summary>
+        public static GrayImage LoadGray(string path, bool keepColor)
+        {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var img = Image.FromStream(fs, false, false))
             {
@@ -69,6 +77,8 @@ namespace IsvsMcp
                         else lut[k] = (byte)k;
                     }
                     g.WasColor = !gray;
+                    bool planes = keepColor && !gray;
+                    if (planes) { g.R = new byte[g.Px.Length]; g.G = new byte[g.Px.Length]; g.B = new byte[g.Px.Length]; }
                     var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format8bppIndexed);
                     try
                     {
@@ -77,7 +87,11 @@ namespace IsvsMcp
                         {
                             Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, data.Stride);
                             int o = y * bmp.Width;
-                            for (int x = 0; x < bmp.Width; x++) g.Px[o + x] = lut[row[x]];
+                            for (int x = 0; x < bmp.Width; x++)
+                            {
+                                g.Px[o + x] = lut[row[x]];
+                                if (planes && row[x] < pal.Length) { var c = pal[row[x]]; g.R[o + x] = c.R; g.G[o + x] = c.G; g.B[o + x] = c.B; }
+                            }
                         }
                     }
                     finally { bmp.UnlockBits(data); }
@@ -89,6 +103,7 @@ namespace IsvsMcp
                     {
                         var row = new byte[data.Stride];
                         bool color = false;
+                        if (keepColor) { g.R = new byte[g.Px.Length]; g.G = new byte[g.Px.Length]; g.B = new byte[g.Px.Length]; }
                         for (int y = 0; y < bmp.Height; y++)
                         {
                             Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, data.Stride);
@@ -98,9 +113,11 @@ namespace IsvsMcp
                                 byte b = row[x * 4], gg = row[x * 4 + 1], r = row[x * 4 + 2];
                                 if (!color && (b != gg || gg != r)) color = true;
                                 g.Px[o + x] = (byte)((299 * r + 587 * gg + 114 * b + 500) / 1000);
+                                if (keepColor) { g.R[o + x] = r; g.G[o + x] = gg; g.B[o + x] = b; }
                             }
                         }
                         g.WasColor = color;
+                        if (!color) g.R = g.G = g.B = null;
                     }
                     finally { bmp.UnlockBits(data); }
                 }

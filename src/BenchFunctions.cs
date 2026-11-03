@@ -426,9 +426,26 @@ namespace IsvsMcp
                 // ---- getters
                 case "getx": case "gety": case "getangle": case "getwidth": case "getheight": case "getcurve": case "getradius":
                 case "getnfound": case "getscore": case "getscale": case "getdistance": case "getarea": case "getcount": case "getnsubregions":
+                case "gettrained": case "getperimeter": case "getelongation": case "getholes": case "getcolor": case "getminx": case "getmaxx":
+                case "getminy": case "getmaxy": case "getthresh": case "getchi2": case "getsigma": case "getnpointsused": case "getnpointused":
+                case "getmaxdist": case "getmaxdistindex": case "getcontrast":
                     return Getter(name, fn, av);
                 case "extracthistogram":
                     return ExtractHistogram(av, ev);
+                // ---- the bench's own versions of Cognex tools (BenchTools.cs)
+                case "trainpatmaxredline": return TrainPattern(av, ev);
+                case "findpatmaxredline": return FindPattern(av, ev);
+                case "detectblobs": return DetectBlobs(av, ev);
+                case "boundingrectangle": return BoundingRectangle(av);
+                case "findline": return FindLine(av);
+                case "findcircle": return FindCircle(av);
+                case "filter": return FilterImage(av, ev);
+                case "linefromnpoints": return LineFromPoints(av);
+                case "circlefromnpoints": return CircleFromPoints(av);
+                case "linetoline": return LineToLine(av);
+                case "linetocircle": return LineToCircle(av);
+                case "midlinetomidline": return MidLineToMidLine(av);
+                case "segmentfromlines": return SegmentFromLines(av);
             }
             if (fn.StartsWith("hist")) return HistFunction(name, fn, av);
             return BVal.E("needs Vision Suite: " + name);
@@ -616,6 +633,36 @@ namespace IsvsMcp
             if (av[0].Kind != BKind.Struct) return BVal.E(name + ": '" + av[0].Show() + "' is not a structure");
             var o = av[0].Obj;
             int i = (int)Arg(av, 1, 0);
+            if (fn == "gettrained") return o.Type == "Pattern" ? BVal.N(o.Field("trained", 1)) : BVal.E(name + " does not read a " + o.Type);
+            if (o.Items != null)
+            {
+                // blobs: one item each, largest first
+                if (fn == "getnfound") return BVal.N(o.Items.Count);
+                if (fn == "getthresh") return BVal.N(o.Field("thresh", -1));
+                if (i < 0 || i >= o.Items.Count) return BVal.E(name + ": no blob " + i + " (" + o.Items.Count + " found)");
+                var key = fn.Substring(3);
+                double bv;
+                if (o.Items[i].TryGetValue(key, out bv)) return BVal.N(bv);
+                return BVal.E(name + " is not modelled for blobs on the bench");
+            }
+            switch (fn)
+            {
+                case "getthresh": if (o.F != null && o.F.ContainsKey("thresh")) return BVal.N(o.F["thresh"]); break;
+                case "getchi2": if (o.F != null && o.F.ContainsKey("chi2")) return BVal.N(o.F["chi2"]); break;
+                case "getsigma": if (o.F != null && o.F.ContainsKey("sigma")) return BVal.N(o.F["sigma"]); break;
+                case "getnpointsused":
+                case "getnpointused": if (o.F != null && o.F.ContainsKey("npoints")) return BVal.N(o.F["npoints"]); break;
+                case "getmaxdist": if (o.F != null && o.F.ContainsKey("maxdist")) return BVal.N(o.F["maxdist"]); break;
+                case "getmaxdistindex": if (o.F != null && o.F.ContainsKey("maxdistindex")) return BVal.N(o.F["maxdistindex"]); break;
+                case "getcontrast": if (o.F != null && o.F.ContainsKey("contrast")) return BVal.N(o.F["contrast"]); break;
+                case "getdistance":
+                    if (o.Dists != null && av.Length > 1)
+                        return i >= 0 && i < o.Dists.Length ? BVal.N(o.Dists[i]) : BVal.E(name + ": no point " + i);
+                    break;
+                case "getscore": if (o.Found == null && o.F != null && o.F.ContainsKey("score")) return BVal.N(o.F["score"]); break;
+                case "getwidth": if (o.Type == "Image" && o.Image != null) return BVal.N(o.Image.Width); break;
+                case "getheight": if (o.Type == "Image" && o.Image != null) return BVal.N(o.Image.Height); break;
+            }
             if (o.Found != null)
             {
                 if (fn == "getnfound") return BVal.N(o.Found.Count);

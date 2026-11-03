@@ -49,8 +49,10 @@ design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes)
    per image:  cell value = stand-in (approximate)            if the cell is a stood-in locator
                           | recorded value (exact)            if a Vision Suite run recorded this content hash
                           | local function (exact)            decision layer: Bench.ExactFns
-                          | local measurement (approximate)   ExtractHistogram + Hist*
-                          | "needs Vision Suite"              any other image tool
+                          | local tool (approximate)          Bench.ApproxFns (BenchTools.cs): PatMax train/find,
+                          |                                   DetectBlobs, BoundingRectangle, FindLine, FindCircle,
+                          |                                   Filter, ExtractHistogram, the fits and measures
+                          | "needs Vision Suite"              any other image tool (Edge AI, ID, OCR, InspectEdge ...)
 ```
 
 - **Content hashes** (`BenchSheet.Hashes`): a cell's canonical formula (function names lower case, numbers in one form,
@@ -67,8 +69,16 @@ design --JobLayout.ExpandDesign + JobBuilder--> Sheet (the cells a build pastes)
   are never run (`Bench.SkipReason`).
 - **Semantics**: errors spread to every dependent cell (also through `If`), except `ErrFree` and `CountError`; a
   disabled cell is an error on the bench (on the camera it keeps its last value); angles are clockwise on screen.
-- **Cache**: stand-ins and local measurements are kept per image and content hash for the call, so a sweep of a
-  threshold costs one evaluation of the sheet per value.
+- **Local tools** (`BenchTools.cs`) take the In-Sight 26.2 arguments (function-catalog card) and the measured
+  conventions (function-notes card). PatMax: the training region's grey levels on the design's training image, found by
+  masked normalised correlation coarse to fine on a box-filtered pyramid (about 16 px of template at the coarsest
+  level), over the angle range, sub-pixel by parabola, overlapping matches merged by XY Overlap; score = correlation x
+  100; scale is not searched. DetectBlobs: the region sampled on its own grid, 8-connected blobs, holes and boundary
+  blobs, largest first. FindLine: edges along the region's X axis in bands across its height, a line fitted through them
+  (Angle Range limits its tilt). FindCircle: edges on rays from the inner to the outer radius, a circle fitted through
+  them. Filter: a copy of the image with the region filtered (kernel rows = height); five types need Vision Suite.
+- **Cache**: stand-ins, local tools and image pyramids are kept per image and content hash for the call (trained patterns
+  once per call), so a sweep of a threshold costs one evaluation of the sheet per value.
 - **Predictions** (`bench-predicted.json`, and in memory for the session): the per-image `Result_*` values of a design
   as written; the next Vision Suite run of the same design hash appends "Bench check: ... decided N of M images the way
   the bench predicted". The plan records `bench_design` in its ledger but no gate counts it.
@@ -196,7 +206,7 @@ Claude's next call is refused with STOPPED once (kept three minutes), unless a w
 |---|---|
 | `isvs-mcp.exe --selftest` | Decodes and re-encodes every job in the workspace; the bytes must round-trip exactly. |
 | `isvs-mcp.exe --selftest knowledge` | The knowledge built into the exe: reference cards, data, resources, instructions length, optics (CI). |
-| `isvs-mcp.exe --selftest bench [demo folder]` | The bench (CI): formulas and their error rules, local histograms on synthetic images, content hashes against a reformatted and moved copy, recordings, overrides, stand-ins, predictions, and the demo design benched on its ten images with the ring stand-in (the README's verdicts), then replayed from a simulated recording at two thresholds. |
+| `isvs-mcp.exe --selftest bench [demo folder]` | The bench (CI): formulas and their error rules, local histograms on synthetic images, content hashes against a reformatted and moved copy, recordings, overrides, stand-ins, predictions, each local Cognex tool on synthetic images with known answers, and the demo design benched on its ten images with the bench's own PatMax and with the ring stand-in (the README's verdicts both ways), then replayed from a simulated recording at two thresholds. |
 | `isvs-mcp.exe --selftest plans [folder]` | The application plans (CI): graph schema and references, functions against the catalogue, every starter fragment compiled at 2448x2048 and 1920x1200, the router's golden cases (`tests/plans/routing.json`, 95 % and every ambiguous case flagged), the plan replays (`tests/plans/replay`, each design scenario tagged `case`), project memory cases (`tests/plans/memory.json`), a privacy scan of the embedded content (`ISVS_MCP_PRIVACY_TERMS` may name a local list of names to keep out) and graph version discipline (`tests/plans/graph-hashes.txt`: change a graph only with a version bump). It never uses the user's config or job library. Outside the repo it uses the copy of the test data built into the exe. |
 | `isvs-mcp.exe --plan-replay <file.jsonl>` | One replay script with its full output (see `tests/plans/replay/README.md`). |
 | `isvs-mcp.exe --doctor` | The quick-start checklist. |

@@ -9,14 +9,20 @@
   value without changing the design; `sweep=` tries every combination of up to three settings (60 runs) and names the
   values that decide every labelled image as labelled.
 - **Not an In-Sight clone.** The decision layer (math, logic, lookup, text, statistics, trigonometry, controls and their
-  saved values, Region/Annulus/Circle/Point/Line/Fixture, geometry from numbers and their getters, about 130 functions)
+  saved values, Region/Annulus/Circle/Point/Line/Fixture, geometry from numbers and their getters, about 145 functions)
   is worked out exactly. Cognex's tools are replayed from Vision Suite: `vision_suite_run_images record=true` (or
   `read='copy'`) now keeps every cell's value of every image's saved copy in `Claude-Docs/<Job>/bench-recorded.json`,
   matched by content (the formula and everything it reads), so a moved row still matches and a changed tool, region or
   setting is worked out again. A trained Edge AI classifier's classes and scores replay the same way. Without a
-  recording, ExtractHistogram and the Hist* getters are measured locally (approximate), and a locator can be stood in
-  for by the ring finder, the blob finder or positions measured with `analyze_image` (`stand_ins`). Anything else is
-  listed as needing Vision Suite; timing, training and outputs are never run on the bench.
+  recording, the bench runs its own approximate versions of the Cognex tools the user's jobs use most, with their
+  In-Sight arguments: TrainPatMaxRedLine/FindPatMaxRedLine (a normalised-correlation template match on an image pyramid,
+  trained on the design's training image, over the angle range), DetectBlobs and BoundingRectangle, FindLine and
+  FindCircle, Filter (21 of its 26 types), ExtractHistogram and the Hist* getters, LineFromNPoints, CircleFromNPoints,
+  LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines; the result names every tool it ran itself. A locator
+  can also be stood in for by the ring finder, the blob finder or positions measured with `analyze_image`
+  (`stand_ins`). Edge AI, ID and OCR readers, InspectEdge, Caliper, bead and colour tools are listed as needing Vision
+  Suite; timing, outputs and other training are never run on the bench. The demo benches with no stand-in at all: the
+  bench's PatMax finds the 24 rings (23 where one is missing) and every image decides as the README says.
 - **Predicted against verified.** The bench never runs the held-back test images, and the plan records its runs but
   counts none: Vision Suite decides. A Vision Suite run of a design the bench predicted ends with *Bench check: Vision
   Suite decided N of M image(s) the way the bench predicted*, naming the ones that differ. On recorded images the bench
@@ -26,9 +32,11 @@
 - `import_to_vision_suite`, `preview_sheet` and `bench_design` compile a design in one place
   (`JobLayout.ExpandDesign`).
 - `--selftest bench` (CI): the formula engine and its error rules, local histograms, content hashes against a
-  reformatted and moved copy of a job, recordings, overrides, stand-ins and predictions, and the demo design benched on
-  its ten images (the README's verdicts) and replayed from a simulated recording at two thresholds. CI also calls
-  `bench_design` on the demo with a sweep.
+  reformatted and moved copy of a job, recordings, overrides, stand-ins and predictions, each local Cognex tool on
+  synthetic images with known answers (a mark found shifted and turned 20 degrees, blobs with a hole and at the border,
+  a slanted edge, a disc, filters feeding a histogram, the fits), and the demo design benched on its ten images with the
+  bench's PatMax and with the ring stand-in (the README's verdicts both ways) and replayed from a simulated recording at
+  two thresholds. CI also calls `bench_design` on the demo with a sweep.
 
 ## 1.2.10 – 2026-10-30
 

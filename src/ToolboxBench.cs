@@ -27,19 +27,22 @@ namespace IsvsMcp
                     "Works out a design's spreadsheet on the training images on this PC, without Vision Suite, in seconds: the result cells per image, " +
                     "PASS/FAIL against the image labels, and what changes when a setting changes (settings=, sweep=). Use it for every round of tuning, " +
                     "and go to Vision Suite (import_to_vision_suite, then vision_suite_run_images) once the design is finished, to build, train and verify. " +
-                    "The decision layer (math, logic, text, statistics, controls, regions, geometry) is exact. Cognex's tools (PatMax, Edge AI, blobs, " +
-                    "edges, ID ...) are replayed from a Vision Suite run that recorded every cell (vision_suite_run_images record=true), matched by " +
-                    "content, so a moved row still matches and a changed tool, region or setting is worked out again. Without a recording, ExtractHistogram " +
-                    "and the Hist* getters are measured locally (approximate), and a locator can be stood in for with stand_ins (the connector's ring or " +
-                    "blob finder, or positions measured with analyze_image); anything else is listed as needing Vision Suite. Timing, training and " +
-                    "outputs are never run here. Never runs the held-back test images. Results are predictions: the plan still needs the Vision Suite run.",
+                    "The decision layer (math, logic, text, statistics, controls, regions, geometry) is exact. Cognex's tools are replayed from a Vision " +
+                    "Suite run that recorded every cell (vision_suite_run_images record=true), matched by content, so a moved row still matches and a " +
+                    "changed tool, region or setting is worked out again. Without a recording the bench runs its own approximate versions of the tools " +
+                    "the user's jobs use most: TrainPatMaxRedLine/FindPatMaxRedLine (a template match trained on the design's training image, over the " +
+                    "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (21 of its types), ExtractHistogram and the Hist* " +
+                    "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
+                    "locator with the connector's ring or blob finder or positions measured with analyze_image. Edge AI, ID and OCR readers, InspectEdge, " +
+                    "Caliper and the colour tools need Vision Suite. Timing, other training and outputs are never run here. Never runs the held-back " +
+                    "test images. Results are predictions: the plan still needs the Vision Suite run.",
                 InputSchema = S.Object(S.Props(
                     "spec_file", S.Str("JSON file holding the design (as for import_to_vision_suite); fields passed directly override it."),
                     "layout", S.FreeObject("The design in the layout template, as for import_to_vision_suite."),
                     "cells", S.Array(S.FreeObject("A cell: {cell, formula | text, name, enable, state}."), "Hand-placed cells, as for import_to_vision_suite."),
                     "start_from", S.Enum("As for import_to_vision_suite: 'blank' or 'open' (base_job + these cells).", "blank", "open"),
                     "base_job", S.Str("The .jobx a design edits (start_from 'open'), as for import_to_vision_suite."),
-                    "image", S.Str("The design's training image (sets the layout's image size)."),
+                    "image", S.Str("The design's training image: sets the layout's image size, and the bench trains patterns on it as the build does."),
                     "images", S.StrArray("'train' (default: the job's training set), or image files / a folder that are not held-back test images."),
                     "settings", S.FreeObject("Setting values to try, by setting or cell name: {\"FailBelowPct\": 35, \"ShowSlices\": 0}. The design itself is not changed."),
                     "sweep", S.FreeObject("Values to try for up to 3 settings, every combination (at most " + MaxSweepRuns + " runs): {\"FailBelowPct\": [30, 35, 40, 45]}."),
@@ -91,6 +94,18 @@ namespace IsvsMcp
             string designHash;
             var sheet = DesignSheet(design, notes, out designHash);
             var bs = new BenchSheet(sheet);
+            // patterns are trained on the design's training image, as the build trains them
+            string trainNote = null;
+            if (design.Str("image") != null)
+            {
+                try
+                {
+                    var tf = ResolveInProject(design.Str("image"));
+                    bs.TrainingImage = ImageTools.LoadGray(tf);
+                    bs.TrainingImageName = Path.GetFileName(tf);
+                }
+                catch (Exception ex) { trainNote = "the training image " + design.Str("image") + " could not be read (" + ex.Message + "): patterns are trained on each image itself"; }
+            }
 
             // ---- images: the training set, never the held-back test images
             var jobFile = args.Has("job_file") ? ResolveInProject(args.Str("job_file")) : (Cfg.DefaultJob != null && File.Exists(Cfg.DefaultJob) ? Cfg.DefaultJob : null);
@@ -183,6 +198,7 @@ namespace IsvsMcp
             var missing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var skipped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var agreement = new List<BenchAgreement>();
+            var localTools = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             int recordedImages = 0, recordedUsed = 0, measured = 0;
             foreach (var file in images)
             {
@@ -209,6 +225,7 @@ namespace IsvsMcp
                         agreement.AddRange(r.Agreement);
                         recordedUsed += r.RecordedUsed;
                         measured += r.LocalMeasured;
+                        foreach (var kv in r.LocalTools) { int c0; localTools.TryGetValue(kv.Key, out c0); localTools[kv.Key] = Math.Max(c0, kv.Value); }
                     }
                     var img = new ImageRun { File = file, Name = name, Label = label, Result = r, ExpectCell = expectCell };
                     if (labelled) img.Want = want;
@@ -232,6 +249,12 @@ namespace IsvsMcp
                   (measured > 0 ? ", " + measured + " measured locally (approximate)" : "") + "."
                 : "Vision Suite recordings: none for these images" + (jobFile == null ? " (no job built yet)" : "") + (measured > 0 ? "; " + measured + " cell value(s) measured locally (approximate)" : "") +
                   ". Record them with one Vision Suite run of the built job: vision_suite_run_images images='train' record=true.");
+            if (localTools.Count > 0)
+                sb.AppendLine("Cognex tools worked out on this PC (approximate, where nothing is recorded): " +
+                              string.Join(", ", localTools.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " " + kv.Value + (kv.Value == 1 ? " cell" : " cells")).ToArray()) +
+                              (localTools.ContainsKey("TrainPatMaxRedLine") || localTools.ContainsKey("FindPatMaxRedLine")
+                                  ? ". PatMax is a template match" + (bs.TrainingImageName != null ? " trained on " + bs.TrainingImageName : "") + ": positions are close, scores are its own" : "") + ".");
+            if (trainNote != null) sb.AppendLine("Note: " + trainNote + ".");
             if (standNotes.Count > 0) sb.AppendLine("Stand-ins (approximate positions): " + string.Join("; ", standNotes.ToArray()) + ".");
             if (missing.Count > 0)
             {

@@ -32,6 +32,7 @@ namespace IsvsMcp
             try { Formulas(check); } catch (Exception ex) { fails.Add("formulas threw: " + ex); }
             try { Histograms(check); } catch (Exception ex) { fails.Add("histograms threw: " + ex); }
             try { HashesAndRecordings(check); } catch (Exception ex) { fails.Add("hashes and recordings threw: " + ex); }
+            try { Tools(check); } catch (Exception ex) { fails.Add("tools threw: " + ex); }
             try { Demo(check, demoFolder, load); } catch (Exception ex) { fails.Add("demo threw: " + ex); }
             foreach (var f in fails) Console.WriteLine("FAIL " + f);
             Console.WriteLine("bench selftest: " + (checks - fails.Count) + " ok, " + fails.Count + " failed");
@@ -163,6 +164,108 @@ namespace IsvsMcp
             check(!br.Values["C1"].IsError && br.Values["C1"].Num == 3 && br.QualityOf("C1") == BenchSheet.Approx, "a blob stand-in finds three parts: " + br.Values["C1"].Show());
         }
 
+        /// <summary>The bench's own versions of Cognex tools, on synthetic images with known answers.</summary>
+        static void Tools(Action<bool, string> check)
+        {
+            Func<BenchResult, string, double> n = (r, a) => { BVal v; return r.Values.TryGetValue(a, out v) && !v.IsError ? Bench.Num(v) : double.NaN; };
+            Func<BenchResult, string, string> why = (r, a) => { BVal v; return r.Values.TryGetValue(a, out v) ? (v.IsError ? "#ERR " + v.Text : v.Show()) : "?"; };
+            Func<double, double, double, bool> near = (a, b, tol) => !double.IsNaN(a) && Math.Abs(a - b) <= tol;
+
+            // ---- PatMax stand-in: an L-shaped mark trained upright, found again shifted and turned 20 degrees
+            Func<double, double, double, Func<int, int, int>> mark = (cx, cy, deg) =>
+            {
+                double t = -deg * Math.PI / 180, c = Math.Cos(t), sn = Math.Sin(t);
+                return (x, y) =>
+                {
+                    double u = (x + 0.5 - cx) * c - (y + 0.5 - cy) * sn, v = (x + 0.5 - cx) * sn + (y + 0.5 - cy) * c;
+                    bool bar = (u >= -30 && u <= -10 && v >= -40 && v <= 40) || (u >= -30 && u <= 35 && v >= 20 && v <= 40);
+                    return bar ? 220 : 40;
+                };
+            };
+            var train = Image(400, 300, mark(150, 150, 0));
+            var test = Image(400, 300, (x, y) => Math.Max(mark(250, 140, 20)(x, y), 0));
+            var pm = NewSheet(
+                "B1", "TrainPatMaxRedLine($A$0,0,0,0,90,90,120,120,0,0,0,0,0,1,1,4,1,20,1,0,0,0)",
+                "B2", "FindPatMaxRedLine($A$0,0,0,0,0,0,400,300,0,0,0,B1,1,50,0,1,0,0,-30,30,100,100,70,0,60,5000,0)",
+                "C1", "GetTrained(B1)", "C2", "GetNFound(B2)", "C3", "GetX(B2,0)", "C4", "GetY(B2,0)", "C5", "GetAngle(B2,0)", "C6", "GetScore(B2,0)");
+            var pb = new BenchSheet(pm) { TrainingImage = train, TrainingImageName = "train" };
+            var pr = pb.Run("test", test, null);
+            check(n(pr, "C1") == 1 && n(pr, "C2") == 1, "the bench's PatMax trains and finds one mark: " + why(pr, "C2"));
+            check(near(n(pr, "C3"), 250, 1.5) && near(n(pr, "C4"), 140, 1.5), "the mark is found where it is (250, 140): " + why(pr, "C3") + ", " + why(pr, "C4"));
+            check(near(n(pr, "C5"), 20, 1.5) && n(pr, "C6") > 80, "turned 20 degrees, a high score: " + why(pr, "C5") + " / " + why(pr, "C6"));
+            check(pr.QualityOf("C3") == BenchSheet.Approx, "the bench's PatMax is approximate");
+            var none = pb.Run("blank", Image(400, 300, (x, y) => 40 + (x * 7 + y * 3) % 5), null);
+            check(n(none, "C2") == 0, "nothing found on an image without the mark: " + why(none, "C2"));
+
+            // ---- blobs: three bright squares (one with a hole, one at the border) on dark
+            var bimg = Image(300, 200, (x, y) =>
+            {
+                if (x >= 20 && x < 60 && y >= 20 && y < 60) return 200;                                    // 40 x 40 = 1600
+                if (x >= 100 && x < 160 && y >= 50 && y < 110) return (x >= 120 && x < 140 && y >= 70 && y < 90) ? 10 : 200;   // 3600 - 400 hole
+                if (x >= 270 && y >= 150) return 200;                                                       // 30 x 50 at the corner
+                return 10;
+            });
+            var bl = NewSheet(
+                "B1", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,-1,0,1,1,0,10,1000000,0)",
+                "B2", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,128,1,0,1,0,10,1000000,0)",
+                "C1", "GetNFound(B1)", "C2", "GetArea(B1,0)", "C3", "GetHoles(B1,0)", "C4", "GetX(B1,0)", "C5", "GetY(B1,0)",
+                "C6", "GetNFound(B2)", "C7", "GetArea(B2,0)", "C8", "GetThresh(B2)",
+                "D1", "BoundingRectangle(B1,1,1,0,0,0,0)", "D2", "GetWidth(D1)", "D3", "GetHeight(D1)", "D4", "GetX(D1)",
+                "E1", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,128,0,1,0,1,10,1000000,0)", "E2", "GetNFound(E1)");
+            var br = new BenchSheet(bl).Run("b", bimg, null);
+            check(n(br, "C1") == 3 && n(br, "C2") == 3200 && n(br, "C3") == 1, "blobs: 3 found, the largest 3200 px with one hole: " + why(br, "C1") + " " + why(br, "C2") + " " + why(br, "C3"));
+            check(near(n(br, "C4"), 130, 0.01) && near(n(br, "C5"), 80, 0.01), "the blob's centre of mass: " + why(br, "C4") + ", " + why(br, "C5"));
+            check(n(br, "C6") == 2 && n(br, "C7") == 3600 && n(br, "C8") == 128, "boundary blobs left out, holes filled, the given threshold: " + why(br, "C6") + " " + why(br, "C7") + " " + why(br, "C8"));
+            check(n(br, "D2") == 40 && n(br, "D3") == 40 && n(br, "D4") == 20, "BoundingRectangle around blob 1 in the image frame: " + why(br, "D2") + " x " + why(br, "D3") + " at " + why(br, "D4"));
+            check(n(br, "E2") == 2, "dark blobs on a white background: the one connected background piece and the hole: " + why(br, "E2"));
+
+            // ---- edges: a slanted dark-to-light edge (x = 150 + 0.1 y) and a bright disc
+            var eimg = Image(300, 200, (x, y) => x + 0.5 < 150 + 0.1 * (y + 0.5) ? 30 : 200);
+            var dimg = Image(300, 200, (x, y) => (x + 0.5 - 120) * (x + 0.5 - 120) + (y + 0.5 - 90) * (y + 0.5 - 90) <= 40 * 40 ? 210 : 30);
+            var ed = NewSheet(
+                "B1", "FindLine($A$0,0,0,0,100,20,120,160,0,0,0,0,25,0,10,1,0)",
+                "C1", "GetX(B1,0)", "C2", "GetY(B1,0)", "C3", "GetX(B1,1)", "C4", "GetAngle(B1)", "C5", "GetScore(B1)",
+                "B2", "FindLine($A$0,0,0,0,100,20,120,160,0,0,1,0,25,0,10,1,0)",
+                "B3", "FindCircle($A$0,0,0,0,120,90,20,60,1,0,25,0,1,0)", "C6", "GetX(B3)", "C7", "GetY(B3)", "C8", "GetRadius(B3)");
+            var er = new BenchSheet(ed).Run("e", eimg, null);
+            check(near(n(er, "C1"), 152, 0.6) && near(n(er, "C2"), 20, 0.01) && near(n(er, "C3"), 168, 0.6), "FindLine follows the slanted edge (x 152 at y 20, 168 at y 180): " + why(er, "C1") + " " + why(er, "C3"));
+            check(near(n(er, "C4"), 84.29, 0.5) && n(er, "C5") > 100, "the line runs along the region's Y axis, tilted: " + why(er, "C4") + ", score " + why(er, "C5"));
+            check(er.Values["B2"].IsError, "a white-to-black search finds no edge on a dark-to-light one");
+            var dr = new BenchSheet(ed).Run("d", dimg, null);
+            check(near(n(dr, "C6"), 120, 0.5) && near(n(dr, "C7"), 90, 0.5) && near(n(dr, "C8"), 40, 0.75), "FindCircle finds the disc's edge: " + why(dr, "C6") + ", " + why(dr, "C7") + " r " + why(dr, "C8"));
+
+            // ---- filters feed the tools after them
+            var noisy = Image(100, 100, (x, y) => (x * 31 + y * 17) % 23 == 0 ? 255 : (x < 50 ? 60 : 160));
+            var fl = NewSheet(
+                "B1", "Filter($A$0,0,0,0,0,0,100,100,0,17,3,3,0,128,0,255,1,1,0)",
+                "B2", "ExtractHistogram(B1,0,0,0,10,10,30,80,0,0,0,0)", "C2", "HistMax(B2,0,255)", "C3", "HistTail(B2,0,255)",
+                "B3", "Filter($A$0,0,0,0,0,0,100,100,0,0,3,3,1,0,0,255,1,1,0)", "B4", "ExtractHistogram(B3,0,0,0,60,10,30,80,0,0,0,0)", "C4", "HistMean(B4,0,255)",
+                "C5", "GetThresh(B3)", "B5", "Filter($A$0,0,0,0,0,0,100,100,0,15,3,3,0,0,0,255,1,1,0)", "B6", "ExtractHistogram(B5,0,0,0,10,10,30,80,0,0,0,0)",
+                "C6", "HistMax(B6,0,255)", "B7", "Filter($A$0,0,0,0,0,0,100,100,0,8,3,3,0,0,0,255,1,1,0)");
+            var fr = new BenchSheet(fl).Run("f", noisy, null);
+            check(n(fr, "C2") == 60 && n(fr, "C3") == 60, "a 3 x 3 median removes the salt noise: " + why(fr, "C2") + " / " + why(fr, "C3"));
+            check(n(fr, "C4") == 255 && n(fr, "C5") > 60 && n(fr, "C5") <= 160, "an automatic binarize makes the bright side white: " + why(fr, "C4") + " at " + why(fr, "C5"));
+            check(n(fr, "C6") == 195, "invert: " + why(fr, "C6"));
+            check(fr.Missing.ContainsKey("B7") && fr.QualityOf("B7") == 2, "a filter type the bench does not model needs Vision Suite: " + string.Join(", ", fr.Missing.Values.ToArray()));
+
+            // ---- fits and measures
+            var fit = NewSheet(
+                "B1", "LineFromNPoints($A$0,0,0,10,10,20,20,30,30,1)", "C1", "GetAngle(B1)", "C2", "GetChi2(B1)", "C3", "GetNPointUsed(B1)",
+                "B2", "CircleFromNPoints($A$0,50,10,60,20,50,30,40,20,1)", "C4", "GetX(B2)", "C5", "GetY(B2)", "C6", "GetRadius(B2)", "C7", "GetSigma(B2)",
+                "B3", "Line($A$0,0,0,0,0,50,100,50,0)", "B4", "Line($A$0,0,0,0,40,0,40,100,0)", "B5", "LineToLine($A$0,B3,B4,0)",
+                "C8", "GetX(B5)", "C9", "GetY(B5)", "C10", "GetAngle(B5)",
+                "B6", "LineToCircle($A$0,0,0,100,0,50,30,10,0)", "C11", "GetDistance(B6)",
+                "B7", "MidLineToMidLine($A$0,B3,B4,0)", "C12", "GetDistance(B7)",
+                "B8", "SegmentFromLines($A$0,B3,Line($A$0,0,0,0,0,70,100,70,0),0)", "C13", "GetY(B8,0)",
+                "B9", "LineFromNPoints($A$0,0,0,B10,10,1)", "B10", "1/0");
+            var fx = new BenchSheet(fit).Run("x", Image(8, 8, (x, y) => 0), null);
+            check(near(n(fx, "C1"), 45, 1e-6) && near(n(fx, "C2"), 0, 1e-9) && n(fx, "C3") == 4, "LineFromNPoints through collinear points: " + why(fx, "C1") + " " + why(fx, "C2"));
+            check(near(n(fx, "C4"), 50, 1e-6) && near(n(fx, "C5"), 20, 1e-6) && near(n(fx, "C6"), 10, 1e-6) && near(n(fx, "C7"), 0, 1e-6), "CircleFromNPoints: " + why(fx, "C4") + ", " + why(fx, "C5") + " r " + why(fx, "C6"));
+            check(near(n(fx, "C8"), 40, 1e-9) && near(n(fx, "C9"), 50, 1e-9) && near(Math.Abs(n(fx, "C10")), 90, 1e-9), "LineToLine: the crossing and the right angle: " + why(fx, "C8") + ", " + why(fx, "C9") + " " + why(fx, "C10"));
+            check(near(n(fx, "C11"), 20, 1e-9) && near(n(fx, "C12"), 10, 1e-9) && near(n(fx, "C13"), 60, 1e-9), "LineToCircle, MidLineToMidLine, SegmentFromLines: " + why(fx, "C11") + " " + why(fx, "C12") + " " + why(fx, "C13"));
+            check(fx.Values["B9"].IsError, "one #ERR point makes the fit #ERR, as in Vision Suite");
+        }
+
         static void HashesAndRecordings(Action<bool, string> check)
         {
             // a design: a locator the bench has no version of, getters, a threshold and the decision
@@ -170,10 +273,10 @@ namespace IsvsMcp
             {
                 var s = NewSheet(
                     "B2", "EditInt(0,100)",
-                    "B3", "FindPatMaxRedLine($A$0,0,0,0,0,0,640,480,0,0,0,B4,1,50,0,1,0,0,0,0,100,100,25,0,60,5000,0)",
-                    "B4", "TrainPatMaxRedLine($A$0,0,0,0,0,0,440,320,0,0,0,0,0,1,1,4,1,20,0,0,0,0)",
+                    "B3", "InspectEdge($A$0,0,0,0,0,0,640,480,0,0,0,5,5,0,50,3,0,0,20,B4)",
+                    "B4", "TrainBead($A$0,0,0,0,0,0,440,320,0,0,0,0,0,1,1,4,1,20,0,0,0,0)",
                     "C3", "GetNFound(B3)", "D3", "GetScore(B3,0)", "E3", "GetX(B3,0)",
-                    "F3", "If(C3>0,D3,0)", "G3", "F3>=B2", "H3", "PlotCircle($A$0,E3,100,10,\"\",0xFF0000,1)", "I3", "GetTrained(B4)");
+                    "F3", "If(C3>0,D3,0)", "G3", "F3>=B2", "H3", "PlotCircle($A$0,E3,100,10,\"\",0xFF0000,1)", "I3", "GetBeadTrained(B4)");
                 s.Get("I3").Name = "Model_Trained";
                 s.Get("B2").State = Json.Obj("max", JsonNumber.From(100L), "min", JsonNumber.From(0L), "value", JsonNumber.From(60L));
                 s.Get("G3").Name = "Result_Pass";
@@ -185,10 +288,10 @@ namespace IsvsMcp
             saved.GetOrCreate("A0").Expression = "AcquireImage()";
             Action<string, string> put = (a, f) => saved.GetOrCreate(a).Expression = f;
             put("B7", "editint(0, 100)");
-            put("B8", "findpatmaxredline($A$0, 0,0,0,0,0,640,480,0,0,0, B9 ,1,50,0,1,0,0,0,0,100,100,25,0,60,5000,0)");
-            put("B9", "TrainPatMaxRedLine($A$0,0,0,0,0,0,440,320,0,0,0,0,0,1,1,4,1,20,0,0,0,0)");
+            put("B8", "inspectedge($A$0, 0,0,0,0,0,640,480,0,0,0,5,5,0,50,3,0,0,20, B9 )");
+            put("B9", "TrainBead($A$0,0,0,0,0,0,440,320,0,0,0,0,0,1,1,4,1,20,0,0,0,0)");
             put("C8", "GetNFound( $B$8 )"); put("D8", "GetScore(B8, 0)"); put("E8", "GetX(B8,0)");
-            put("F8", "If((C8>0),D8,0)"); put("G8", "F8 >= B7"); put("H8", "PlotCircle($A$0,E8,100,10,\"\",16711680,1)");
+            put("F8", "If((C8>0),D8,0)"); put("G8", "F8 >= B7"); put("H8", "PlotCircle($A$0,E8,100,10,\"\",16711680,1)"); put("I8", "GetBeadTrained(B9)");
             saved.Get("B7").State = Json.Obj("max", JsonNumber.From(100L), "min", JsonNumber.From(0L), "value", JsonNumber.From(60L));
             var bsS = new BenchSheet(saved);
             foreach (var pair in new[] { new[] { "B3", "B8" }, new[] { "C3", "C8" }, new[] { "G3", "G8" }, new[] { "H3", "H8" }, new[] { "B2", "B7" } })
@@ -203,6 +306,7 @@ namespace IsvsMcp
                 saved.Get("F8").Result = JsonNumber.From(n > 0 ? score : 0);
                 saved.Get("G8").Result = JsonNumber.From(n > 0 && score >= 60 ? 1L : 0L);
                 saved.Get("B8").Result = Json.Obj("$type", "Patterns");
+                saved.Get("I8").Result = JsonNumber.From(1L);
             };
             var recorded = new Dictionary<string, Dictionary<string, BVal>>();
             foreach (var img in new[] { new object[] { "good", 1.0, 82.5, 320.0 }, new object[] { "weak", 1.0, 55.0, 300.0 }, new object[] { "none", 0.0, 0.0, 0.0 } })
@@ -226,11 +330,11 @@ namespace IsvsMcp
             check(bsA.Hashes["G3"] != bsS.Hashes["G8"] && bsA.Hashes["C3"] == bsS.Hashes["C8"], "the override changes the decision's hash, not the tool's");
             // the locator's own setting changed: its recording no longer applies
             var moved = new BenchSheet(design());
-            moved.Sheet.Get("B3").Expression = moved.Sheet.Get("B3").Expression.Replace(",1,50,", ",1,40,");
+            moved.Sheet.Get("B3").Expression = moved.Sheet.Get("B3").Expression.Replace(",0,50,3,", ",0,40,3,");
             var miss = new BenchSheet(moved.Sheet).Run("good", g, recorded["good"]);
-            check(miss.Missing.ContainsKey("B3") && miss.QualityOf("G3") == 2, "a changed locator needs Vision Suite again");
-            check(miss.Skipped.ContainsKey("I3") && miss.Skipped["I3"] == "training" && !miss.Missing.ContainsKey("I3"), "training is not on the bench, and not an image tool to record: " + string.Join(",", miss.Skipped.Values.ToArray()));
-            check(!miss.Missing.ContainsKey("B4"), "the pattern is not needed while its finder cannot run");
+            check(miss.Missing.ContainsKey("B3") && miss.QualityOf("G3") == 2, "a changed tool the bench has no version of needs Vision Suite again");
+            check(miss.Values["I3"].Num == 1 && miss.QualityOf("I3") == BenchSheet.Exact, "the training's state is replayed: its content did not change");
+            check(!miss.Missing.ContainsKey("B4") || miss.Skipped.ContainsKey("B4"), "the training is not listed as an image tool while its reader cannot run");
             // a stand-in for the locator: given positions
             var si = new BenchSheet(design());
             si.StandIn("B3", BenchStandIn.Parse(Json.Parse("{\"found\": {\"good\": [[320, 100, 0, 90]], \"*\": []}}")));
@@ -286,7 +390,20 @@ namespace IsvsMcp
             var sheet = JobBuilder.BuildBlank(Json.Obj("cells", expanded.Arr("cells"), "then", expanded.Arr("then")), null, null).Sheet;
             var bs = new BenchSheet(sheet);
             var find = bs.Resolve("FindRings");
-            check(find != null && bs.TClass(find) == BenchSheet.Vision, "the demo's PatMax locator needs Vision Suite");
+            check(find != null && bs.TClass(find) == BenchSheet.Approx, "the demo's PatMax locator is worked out on the bench (approximate)");
+            // the bench's own PatMax, trained on the training image as the build trains it: no stand-in at all
+            var local = new BenchSheet(sheet) { TrainingImage = first, TrainingImageName = "demo_01_good.png" };
+            foreach (var f in images)
+            {
+                var name = Path.GetFileNameWithoutExtension(f);
+                int[] want;
+                if (!DemoExpect.TryGetValue(name, out want)) continue;
+                var r = local.Run(name, load(f), null);
+                Func<string, string> v = n => { BVal x; var a = local.Resolve(n); return a != null && r.Values.TryGetValue(a, out x) ? (x.IsError ? "#ERR(" + x.Text + ")" : x.Show()) : "?"; };
+                var got = v("Result_Pass") + "/" + v("Result_RingsFound") + "/" + v("Result_RingsFail");
+                check(got == want[0] + "/" + want[1] + "/" + want[2], "demo " + name + " with the bench's PatMax: expected pass/found/failed " + want[0] + "/" + want[1] + "/" + want[2] + ", the bench says " + got);
+                check(r.Missing.Count == 0, "demo " + name + " with the bench's PatMax: nothing needs Vision Suite (" + string.Join(", ", r.Missing.Values.Distinct().ToArray()) + ")");
+            }
             bs.StandIn(find, BenchStandIn.Parse(Json.Parse("{\"rings\": {\"radius\": 96}}")));
             var pct = bs.Resolve("FailBelowPct");
             check(pct != null, "the demo's FailBelowPct setting resolves");

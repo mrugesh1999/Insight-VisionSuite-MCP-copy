@@ -84,8 +84,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The demo design no longer validates (see the errors above).' }
           .\bin\isvs-mcp.exe --call preview_sheet "@$env:RUNNER_TEMP\preview.json"
           if ($LASTEXITCODE -ne 0) { throw 'preview_sheet failed.' }
-          # the bench: the demo on its ten images, PatMax stood in for by the ring finder, three thresholds
-          Set-Content "$env:RUNNER_TEMP\bench.json" ('{' + $common + ',"images":["demo-ring-check/images"],"stand_ins":{"FindRings":{"rings":{"radius":96}}},"sweep":{"FailBelowPct":[30,40,50]}}')
+          # the bench: the demo on its ten images, the bench's own PatMax trained on the training image, three thresholds
+          Set-Content "$env:RUNNER_TEMP\bench.json" ('{' + $common + ',"images":["demo-ring-check/images"],"sweep":{"FailBelowPct":[30,40,50]}}')
           .\bin\isvs-mcp.exe --call bench_design "@$env:RUNNER_TEMP\bench.json"
           if ($LASTEXITCODE -ne 0) { throw 'bench_design failed on the demo.' }
 

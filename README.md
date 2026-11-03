@@ -130,12 +130,12 @@ It does not try to be an In-Sight clone. A job has three layers: Cognex's tools 
 those numbers, and the decision layer (thresholds, `InRange`, `If`, counts, the pass cell) turns them into PASS/FAIL.
 
 - **The decision layer is worked out exactly**: math, logic, text, statistics, controls and their values, regions and
-  geometry: about 130 functions, getters and graphics included.
+  geometry (about 130 functions, getters and graphics included).
 - **Cognex's tools come from Vision Suite**: one run of the built job with `record=true` keeps every cell's value on
   every image, matched by content, not address. From then on the bench replays Cognex's own PatMax, Edge AI, blob or
   edge results for every unchanged cell and works out only what changed. A trained classifier's classes and scores are
   replayed too, so the rules around it are tuned without Vision Suite.
-- **Before the first build**, histograms are measured locally (approximate), and a locator can be stood in for by the
+- **Before anything is recorded**, histograms are measured locally (approximate), and a locator can be stood in for by the
   connector's ring or blob finder or by positions Claude measured. Anything else is named as needing Vision Suite.
 
 Timing, training and outputs are never run on the bench, it never runs the held-back test images, and its results never

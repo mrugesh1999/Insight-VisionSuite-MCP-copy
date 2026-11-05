@@ -75,6 +75,9 @@ namespace IsvsMcp
                         "wait_ms", S.Int("Wait after the step (default 1500).", 0, 60000))), "Steps after the main paste, in order (e.g. a training trigger set back to 0, or press: 'TrainHinge' with frame: '0041')."),
                     "sheet", S.Str("Sheet name (default 'Inspection')."),
                     "overwrite", S.Bool("Allow replacing an existing save_as file (default false)."),
+                    "job_status", S.FreeObject("The job's Pass/Fail cell (Sensor > Job Status Settings), set before the save: {cell:'T5' or a cell's name or '{Pass}', fail_on:['err','lt0','eq0','gt0']}. " +
+                                               "Default: a blank build sets the design's pass result (a cell named Result_Pass or Job.Pass) with err, lt0, eq0; a job that has one keeps it. {leave:true} = leave it as it is. " +
+                                               "With save_as and no cells it is set on the open job (cell: an address) before it is saved."),
                     "on_camera", S.Bool("Build on the camera Vision Suite is connected to (replaces the job open on it; default false: builds go to the emulator). Only when the user asked to load the job onto that camera."),
                     "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
                                    "save once at the end (an edit with save_as and no cells only saves, and needs no base_job: e.g. a build whose save timed out). " +
@@ -377,6 +380,7 @@ namespace IsvsMcp
         private ToolResult VisionSuiteRunImages(JsonObject args)
         {
             var main = VisionSuiteUi.MainWindow();
+            VisionSuiteUi.ShowEditorTab(main);
             var status = VisionSuiteUi.Status();
             var notOffline = VisionSuiteUi.NotOfflineReason(status);
             if (notOffline != null) throw new ToolException(notOffline);
@@ -513,6 +517,14 @@ namespace IsvsMcp
                         var saved = SaveUnsavedWork(main, jobFile, runDir, title, chosenFile, say);
                         done = RunImages(main, jobFile, list, byFile, runDir, shotMode, maxSize, say, sets, setName, !byFile ? playedFiles : null, saved, emulator, records);
                     }
+                }
+                catch (ToolException ex)
+                {
+                    if (ex.Message.IndexOf("spreadsheet editor is not open", StringComparison.OrdinalIgnoreCase) < 0) throw;
+                    Log.Write("The editor went away during a run on " + title + ": " + VisionSuiteUi.TabsNow(main));
+                    throw new ToolException("The spreadsheet editor's job tab closed during the run (" + VisionSuiteUi.TabsNow(main) + "). The images already run are kept. " +
+                                            (emulator ? "The job is still on the emulator: workspace_setup action='connect' opens it again (unsaved changes are in it), then run the rest."
+                                                      : "The job is still on the camera: open it again in Vision Suite, then run the rest."));
                 }
                 finally { records.Flush(); }
                 if (matched != null && done != null && done.Evidence != null) TagFrameSets(done, matched, sets);
@@ -931,14 +943,14 @@ namespace IsvsMcp
         /// message. Returns the licence message when one shows, else null; <paramref name="read"/> and
         /// <paramref name="errors"/> count the cells read and those in error.
         /// </summary>
-        static string ProbeToolCells(System.Windows.Automation.AutomationElement main, List<string> tools, IDictionary<string, string> scrollVia, out int read, out int errors)
+        static string ProbeToolCells(System.Windows.Automation.AutomationElement main, List<string> tools, IDictionary<string, string> scrollVia, out int read, out int errors, bool gridHidden = false)
         {
             read = errors = 0;
             if (tools == null || tools.Count == 0) return null;
             var texts = new List<string>();
             try
             {
-                var vals = VisionSuiteUi.ReadCells(main, tools, scrollVia);
+                var vals = VisionSuiteUi.ReadCells(main, tools, scrollVia, gridHidden);
                 var display = VisionSuiteUi.Display(main);
                 foreach (var a in tools)
                 {
@@ -1101,6 +1113,7 @@ namespace IsvsMcp
                     var file = byFile ? f : frameFiles != null && i < frameFiles.Count ? frameFiles[i] : null;
                     var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                     say("Image " + (++idx) + " of " + frames.Count + ": " + label);
+                    if (VisionSuiteUi.ShowEditorTab(main)) say("Vision Suite had gone to its Home page: the job tab is back in front");
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     lastLine = null;
                     try
@@ -1359,20 +1372,23 @@ namespace IsvsMcp
             var tools = ImageToolCells(js);
             foreach (var kv in EmptyNeighbours(js, tools)) if (!scrollVia.ContainsKey(kv.Key)) scrollVia[kv.Key] = kv.Value;
             int probes = 0;
-            // the whole image in the pane, with the image toolbar's Zoom to Fit; the grid over the image for the whole run,
-            // so each screenshot only hides the grid (no Change Split per image) and the split is put back once at the end
+            // the whole image in the pane, with the image toolbar's Zoom to Fit; the grid over the image and hidden for the
+            // whole run: its cells still give their values, so nothing changes per image (a run on a 1752-cell job lost its
+            // editor twice on 2026-10-22, when the view changed for every image), and the view is put back once at the end
             VisionSuiteUi.ZoomToFit(main);
             using (VisionSuiteUi.OverlaySplit())
+            using (VisionSuiteUi.ImageOnlyView())
             foreach (var f in frames)
             {
                 var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
                 var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
+                if (VisionSuiteUi.ShowEditorTab(main)) say("Vision Suite had gone to its Home page: the job tab is back in front");
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
                 // the job has run on the new image when the status bar's total time changes (rarely the same twice)
                 lastTotal = VisionSuiteUi.WaitForNewTotal(main, lastTotal, 6000);
-                var vals = VisionSuiteUi.ReadCells(main, addresses, scrollVia);
+                var vals = VisionSuiteUi.ReadCells(main, addresses, scrollVia, true);
                 var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var c in cells)
                 {
@@ -1395,7 +1411,7 @@ namespace IsvsMcp
                 {
                     probes++;
                     int read, errors;
-                    var message = ProbeToolCells(main, tools, scrollVia, out read, out errors);
+                    var message = ProbeToolCells(main, tools, scrollVia, out read, out errors, true);
                     lostWhy = LicenceLost(message, true, read, errors);
                 }
                 if (lostWhy != null)
@@ -1410,18 +1426,19 @@ namespace IsvsMcp
                               (total != null && !isErr(total) ? "total inspection time " + Json.AsDouble(total, 0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms, " : "") +
                               note + ", results read after " + sw.ElapsedMilliseconds + " ms");
                 sb.AppendLine("  " + string.Join(", ", named.Select(kv => kv.Key + "=" + kv.Value).ToArray()) + (errs > 0 ? "   #ERR result cells: " + errs : ""));
-                // the grid now shows the result cells: select a blank one next to them, as a person clicks an empty cell
-                if (idx == 1 && blank != null) VisionSuiteUi.ClickBlankCell(main, blank);
-                // one screenshot per image, always: the report shows every image full size, so the grid is hidden for the
-                // shot (cutting the image pane out of the split or overlay view gave a small picture or a sliver of the
-                // sheet) and shown again, because the next image's results are read from it (Zoom to Fit is only pressed
-                // when it is off)
-                byte[] png = null;
-                using (VisionSuiteUi.ImageOnlyView())
+                // the grid now holds the result cells: a blank one next to them is selected, as a person clicks an empty cell
+                // (selected, not clicked: a click here would land on the image over the hidden grid)
+                if (idx == 1 && blank != null)
                 {
-                    VisionSuiteUi.ZoomToFit(main);
-                    using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
+                    try { VisionSuiteUi.SelectCell(VisionSuiteUi.Display(main), blank); }
+                    catch (ToolException) { }
+                    catch (System.Windows.Automation.ElementNotAvailableException) { }
                 }
+                // one screenshot per image, always: the report shows every image full size, so the grid stays hidden (cutting
+                // the image pane out of the split or overlay view gave a small picture or a sliver of the sheet)
+                byte[] png = null;
+                VisionSuiteUi.ZoomToFit(main);
+                using (var bmp = VisionSuiteUi.CaptureImageOnly()) png = VisionSuiteUi.ToPng(bmp, Math.Max(maxSize, 1600));
                 bool send = shotMode == "all" || (shotMode == "fails" && (pass == false || errs > 0 || idx == 1));
                 if (send && png != null && shotsSent < 12) { result.Image(png.Length > 0 && maxSize < 1600 ? Rescale(png, maxSize) : png, "image/png"); shotsSent++; }
                 records.Add(() => JobPackage.RecordRun(jobFile, label, named, png, set, design));
@@ -1488,6 +1505,7 @@ namespace IsvsMcp
                 var file = byFile ? f : frameFiles != null && idx < frameFiles.Count ? frameFiles[idx] : null;
                 var label = file != null ? Path.GetFileNameWithoutExtension(file) : f;
                 say("Image " + (++idx) + " of " + frames.Count + ": " + label);
+                if (VisionSuiteUi.ShowEditorTab(main)) say("Vision Suite had gone to its Home page: the job tab is back in front");
                 var note = byFile ? VisionSuiteImport.OpenImage(main, f) : VisionSuiteImport.GoToFrame(main, f, ref filmPos);
                 // after a Save As the open job IS that copy, and Vision Suite never rewrites the open job's own file on a
                 // second Save As: the copies alternate, so every image is saved to a file that is not open
@@ -1815,6 +1833,9 @@ namespace IsvsMcp
                           (editBlocks.Count > 1 ? ", then the other " + (editBlocks.Count - 1) + " block(s), one paste each" : "") +
                           (singles.Count > 0 ? ", then the Edge AI tool cell(s) " + string.Join(", ", singles.Select(s => s.Key).ToArray()) + " one by one, " +
                                                (VisionSuiteImport.SingleWaitMs / 1000) + " s apart" : "") + ".");
+            List<string> failOn;
+            var statusCell = JobStatusCell(args, designArgs, sheet, baseSheet, noSave, out failOn);
+            if (statusCell != null) sb.AppendLine("Job Pass/Fail cell: " + statusCell.Address + (statusCell.Name.Length > 0 ? " (" + statusCell.Name + ")" : "") + ", failing on " + string.Join(", ", failOn.ToArray()) + " (Sensor > Job Status Settings, before the save).");
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
@@ -1864,7 +1885,9 @@ namespace IsvsMcp
                 Overwrite = overwrite,
                 FirstCell = probe == null ? null : probe.Address,
                 EditorDir = editorDir,
-                BlockCells = block.Concat(extras).ToList()
+                BlockCells = block.Concat(extras).ToList(),
+                JobStatusCell = statusCell,
+                JobStatusFailOn = failOn
             };
             plan.Chunks.AddRange(chunks);
             if (editBlocks.Count > 0)
@@ -1920,7 +1943,7 @@ namespace IsvsMcp
             if (!string.IsNullOrEmpty(openTitle) && openTitle.Contains("@") && !OnEmulator(openTitle) && !args.Bool("on_camera"))
                 throw new ToolException("Vision Suite's spreadsheet editor is connected to " + DeviceOf(openTitle) + ", a camera: this build would replace the job on the camera. " +
                                         "Build on the emulator (close the camera's job tab in Vision Suite, then workspace_setup action='connect'), or, when the user asked to " +
-                                        "load the job onto this camera, pass on_camera=true (the camera's open job is backed up first, as on the emulator).");
+                                        "load the job onto this camera, pass on_camera=true (it stops at the backup while the camera's own Save Job window opens: nothing is changed then).");
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 plan.OnStep = say;
@@ -1938,14 +1961,20 @@ namespace IsvsMcp
             var output = Path.GetFullPath(bare && Cfg.JobFolder != null && Directory.Exists(Cfg.JobFolder) ? Path.Combine(Cfg.JobFolder, name) : Cfg.Resolve(name, false));
             if (!Cfg.IsInsideRoots(output)) throw new ToolException("save_as must be inside a workspace root: " + output);
             if (File.Exists(output) && !args.Bool("overwrite")) throw new ToolException("Already exists: " + Cfg.Display(output) + " (pass overwrite=true to save over it).");
+            var status = args.Obj("job_status");
+            int col, row;
+            if (status != null && !CellAddr.TryParse(status.Str("cell"), out col, out row))
+                throw new ToolException("job_status.cell must be a cell address here (the open job's names are not known without its file): '" + status.Str("cell") + "'.");
             if (args.Bool("dry_run"))
-                return new ToolResult().Text("Save only: the job open in Vision Suite would be saved to " + Cfg.Display(output) + " (nothing pasted).\nDRY RUN — Vision Suite was not touched.");
+                return new ToolResult().Text("Save only: the job open in Vision Suite would be saved to " + Cfg.Display(output) + " (nothing pasted" + (status != null ? ", Job Pass/Fail cell " + status.Str("cell") : "") + ").\nDRY RUN — Vision Suite was not touched.");
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 var main = VisionSuiteUi.MainWindow();
+                VisionSuiteUi.ShowEditorTab(main);
                 var notOffline = VisionSuiteUi.NotOfflineReason(VisionSuiteUi.Status());
                 if (notOffline != null) throw new ToolException(notOffline);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                if (status != null) say(VisionSuiteImport.SetJobStatus(main, CellAddr.Normalize(status.Str("cell")), null, FailOnOf(status)));
                 VisionSuiteImport.SaveJobAs(main, output, true, say);
                 return new ToolResult().Text("Saved the open job (" + VisionSuiteImport.CurrentJobTitle(main) + ") to " + Cfg.Display(output) + " in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s. Nothing was pasted.");
             });
@@ -2007,7 +2036,7 @@ namespace IsvsMcp
                               "check them on the camera): " + ErrorGroups(savedSheet.Cells.Where(c => expectedErrors.Contains(c.Address))));
             var kpis = NamedResults(savedSheet);
             if (kpis.Length > 0) sb.AppendLine("Named results on that image: " + kpis);
-            var passStep = problems.Any() ? null : PassFailStep(savedSheet, designArgs);
+            var passStep = problems.Any() ? null : PassFailStep(savedSheet, designArgs, plan.JobStatusCell);
             var result = new ToolResult().Text(sb.ToString().TrimEnd());
             result.Evidence = evidence;
             // a build is a spreadsheet step: its picture is the sheet it wrote (runs and image steps show the picture instead)
@@ -2038,22 +2067,65 @@ namespace IsvsMcp
             return result;
         }
 
-        /// <summary>
-        /// The step the user does by hand after a build: the Job Pass/Fail cell is a job setting a paste cannot set (a
-        /// build from a blank job leaves it empty). Points at the design's pass result (layout results, pass: true), else
-        /// a cell named Result_Pass or Job.Pass; null when it is already set to that cell.
-        /// </summary>
-        private static string PassFailStep(Sheet sheet, JsonObject design)
+        /// <summary>The cell that decides the job: the design's pass result (layout results, pass: true), else a cell named
+        /// Result_Pass or Job.Pass; null when there is none.</summary>
+        private static Cell PassCellOf(Sheet sheet, JsonObject design)
         {
             Cell pass = null;
             var layout = design == null ? null : design.Obj("layout");
             var pr = layout == null ? null : (layout.Arr("results") ?? new List<object>()).OfType<JsonObject>().FirstOrDefault(r => r.Bool("pass"));
             if (pr != null && !string.IsNullOrEmpty(pr.Str("name")))
                 pass = sheet.Cells.FirstOrDefault(x => string.Equals(x.Name, "Result_" + pr.Str("name"), StringComparison.OrdinalIgnoreCase));
-            if (pass == null) pass = Formula.PassCell(sheet);
+            return pass ?? Formula.PassCell(sheet);
+        }
+
+        /// <summary>The check boxes of a design's job_status (fail_on), Vision Suite's own defaults when it names none.</summary>
+        private static List<string> FailOnOf(JsonObject status)
+        {
+            var words = status == null ? null : status.Arr("fail_on");
+            if (words == null) return VisionSuiteImport.JobStatusDefault.ToList();
+            var list = words.Select(w => (Json.AsString(w) ?? "").Trim().ToLowerInvariant()).Distinct().ToList();
+            var bad = list.Where(w => !VisionSuiteImport.JobStatusBoxes.Any(b => b.Key == w)).ToList();
+            if (bad.Count > 0) throw new ToolException("job_status.fail_on takes err, lt0, eq0 and gt0, not " + string.Join(", ", bad.ToArray()) + ".");
+            return list;
+        }
+
+        /// <summary>
+        /// The Job Pass/Fail cell this build sets, or null when it leaves the setting alone. job_status names it (a cell's
+        /// address or name), {leave: true} leaves it; without it the job's pass cell is set when the job has none: a blank build
+        /// starts without one, and an edit keeps the one the user chose. An unsaved edit sets only what the design names.
+        /// </summary>
+        internal static Cell JobStatusCell(JsonObject args, JsonObject design, Sheet sheet, Sheet baseSheet, bool noSave, out List<string> failOn)
+        {
+            var status = args.Obj("job_status");
+            failOn = FailOnOf(status);
+            if (args.Has("job_status") && (status == null || status.Bool("leave"))) return null;
+            var named = status == null ? null : status.Str("cell");
+            if (!string.IsNullOrEmpty(named))
+            {
+                int col, row;
+                var c = CellAddr.TryParse(named.Replace("$", ""), out col, out row) ? sheet.Get(CellAddr.Normalize(named.Replace("$", "")))
+                                                                                   : sheet.Cells.FirstOrDefault(x => string.Equals(x.Name, named, StringComparison.OrdinalIgnoreCase));
+                if (c == null) throw new ToolException("job_status.cell: the job has no cell '" + named + "' (an address or a cell's name, or '{Pass}' for a layout's result).");
+                return c;
+            }
+            if (noSave) return null;
+            var kept = (baseSheet.Root.Has("passFailCell") ? Json.AsString(baseSheet.Root["passFailCell"]) : null) ?? "";
+            return kept.Length > 0 ? null : PassCellOf(sheet, design);
+        }
+
+        /// <summary>
+        /// The step the user does by hand after a build: the Job Pass/Fail cell is a job setting a paste cannot set, and
+        /// the build sets it (<see cref="VisionSuiteImport.SetJobStatus"/>); this names what is left when that did not
+        /// happen: the cell the build was to set (<paramref name="wanted"/>), else the job's pass cell. Null when the saved
+        /// job has that cell.
+        /// </summary>
+        private static string PassFailStep(Sheet sheet, JsonObject design, Cell wanted)
+        {
+            var pass = wanted ?? PassCellOf(sheet, design);
             var pf = (sheet.Root.Has("passFailCell") ? Json.AsString(sheet.Root["passFailCell"]) : null) ?? "";
             if (pass != null && string.Equals(pf.Replace("$", ""), pass.Address, StringComparison.OrdinalIgnoreCase)) return null;
-            return "Next step for the user, by hand (the connector does not set it): " +
+            return "Next step for the user, by hand (the build could not set it): " +
                    (pass != null ? "set the Job Pass/Fail cell to " + pass.Address + " (" + pass.Name + ")" : "choose the cell that decides the job as the Job Pass/Fail cell") +
                    " " + Formula.PassFailWhere + ", then save the job." + (pf.Length > 0 ? " It is " + pf + " now." : "") +
                    " A rebuild from a blank job clears it, so do this after the last build.";

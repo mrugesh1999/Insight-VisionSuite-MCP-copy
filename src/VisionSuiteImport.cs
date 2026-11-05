@@ -48,6 +48,10 @@ namespace IsvsMcp
             /// <summary>The cells of the design a saved job file lacks (null: not checked). They are pasted again and the
             /// job saved once more before the checks; still missing after that, the build fails.</summary>
             public Func<string, List<Cell>> Missing;
+            /// <summary>The job's Pass/Fail cell, set in Sensor > Job Status Settings before the save (null: left as it is).
+            /// It is a job setting no paste carries, and a build from a blank job starts without one.</summary>
+            public Cell JobStatusCell;
+            public List<string> JobStatusFailOn;   // what fails it: err, lt0, eq0, gt0
         }
 
         public sealed class ThenStep
@@ -398,10 +402,12 @@ namespace IsvsMcp
             };
 
             var main = VisionSuiteUi.MainWindow();
+            VisionSuiteUi.ShowEditorTab(main);
             var status = VisionSuiteUi.Status();
             if (status.Str("spreadsheetEditor") != "open") throw new ToolException("The Vision Suite spreadsheet editor is not open. Open the emulator or camera in Vision Suite first.");
             var notOffline = VisionSuiteUi.NotOfflineReason(status);
             if (notOffline != null) throw new ToolException(notOffline);
+            CloseHiddenDialogs(step);
             var open = VisionSuiteUi.Dialogs();
             if (open.Count > 0) throw new ToolException("Vision Suite has a dialog open ('" + open[0].Current.Name + "'). Close it and try again.");
             // the paste needs the clipboard: find out now, before a new job clears anything
@@ -506,6 +512,12 @@ namespace IsvsMcp
                 ResetToClean(main, plan, step);
                 throw new ToolException(ex.Message.Replace(" Nothing was saved.", "").Replace(" (dismissed; nothing was saved)", " (dismissed)") + (found ?? "") + " Nothing was saved.");
             }
+            // before the one save, so the file holds it; the build goes on without it (the result then names the step by hand)
+            if (plan.JobStatusCell != null)
+            {
+                try { step(SetJobStatus(main, plan.JobStatusCell.Address, plan.JobStatusCell.Name, plan.JobStatusFailOn)); }
+                catch (ToolException ex) { step("Job Status Settings not set: " + ex.Message); }
+            }
             if (plan.SaveAs == null && plan.Verify == null) { step("Not saved (save: false)"); return; }
             Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
             // One save: the job file itself, checked afterwards. A separate check copy before it cost a second save (each
@@ -554,6 +566,98 @@ namespace IsvsMcp
             }
             if (plan.SaveAs == null) { step("Not saved (save: false); checked on the copy " + Path.GetFileName(target)); return; }
             step("Saved and signed by Vision Suite: " + plan.SaveAs);
+        }
+
+        /// <summary>What can fail the job's Pass/Fail cell: the design's word and the Job Status Settings check box.</summary>
+        public static readonly KeyValuePair<string, string>[] JobStatusBoxes =
+        {
+            new KeyValuePair<string, string>("err", "QueueErrIsFail"), new KeyValuePair<string, string>("lt0", "QueueNegativeIsFail"),
+            new KeyValuePair<string, string>("eq0", "QueueZeroIsFail"), new KeyValuePair<string, string>("gt0", "QueuePositiveIsFail")
+        };
+
+        /// <summary>The check boxes Vision Suite ticks in a new job, and the ones the Job Pass bit wants for a 1 = PASS cell.</summary>
+        public static readonly string[] JobStatusDefault = { "err", "lt0", "eq0" };
+
+        private static AutomationElement JobStatusWindow()
+        {
+            return VisionSuiteUi.Dialogs().FirstOrDefault(d => { try { return d.Current.AutomationId == "JobStatusConfig_Window"; } catch (ElementNotAvailableException) { return false; } });
+        }
+
+        /// <summary>
+        /// Sets the job's Pass/Fail cell in Sensor > Job Status Settings. Its Watch Cell box takes no typing: Select Cell
+        /// closes the window and leaves the sheet picking a cell, and the formula bar's green check hands the picked cell
+        /// back to a new window (Enter starts an edit of the cell instead). The pick starts on the selected cell, or on the
+        /// first cell its formula names when the formula starts with one ($T$6==$I$5 picked T6): a click on the cell, sent
+        /// as a window message (the mouse does not move), puts it there. The window then has to show that cell. Whatever
+        /// goes wrong, the window and the pick are cancelled, so a build can go on. Returns what was done.
+        /// </summary>
+        public static string SetJobStatus(AutomationElement main, string address, string name, IList<string> failOn)
+        {
+            var wanted = failOn ?? JobStatusDefault;
+            VisionSuiteUi.ShowGrid(main);
+            VisionSuiteUi.SelectCell(VisionSuiteUi.Display(main), address);
+            AutomationElement window = null;
+            try
+            {
+                InvokeMenuItem(main, "Sensor", "Menu_InSightRuntime_ShowJobStatusSettings");
+                if (!WaitFor(10000, () => (window = JobStatusWindow()) != null)) throw new ToolException("the window did not open.");
+                if (!VisionSuiteUi.PressButton(window, "Select Cell")) throw new ToolException("its Select Cell button was not found.");
+                AutomationElement accept = null;
+                if (!WaitFor(8000, () =>
+                {
+                    if (JobStatusWindow() != null) return false;
+                    accept = VisionSuiteUi.Locate(main, "AcceptChanges", required: false, nearOnly: true);
+                    return accept != null && accept.Current.IsEnabled;
+                })) throw new ToolException("the sheet did not start picking a cell.");
+                if (!VisionSuiteUi.ClickBlankCell(main, address)) throw new ToolException("cell " + address + " could not be clicked (is it on the screen?).");
+                VisionSuiteUi.Press(accept);
+                window = null;
+                if (!WaitFor(10000, () => (window = JobStatusWindow()) != null)) throw new ToolException("the window did not come back with the cell.");
+                var box = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "QueueWatchCell"));
+                object p;
+                string shown = null;
+                // the window fills its box a moment after it opens
+                WaitFor(3000, () => box != null && box.TryGetCurrentPattern(ValuePattern.Pattern, out p) && (shown = (((ValuePattern)p).Current.Value ?? "").Replace("$", "").Trim()).Length > 0);
+                if (!string.Equals(shown, address, StringComparison.OrdinalIgnoreCase) && !string.Equals(shown, name, StringComparison.OrdinalIgnoreCase))
+                    throw new ToolException("the Watch Cell shows '" + shown + "', not " + address + ".");
+                foreach (var kv in JobStatusBoxes)
+                {
+                    var check = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, kv.Value));
+                    if (check == null || !check.TryGetCurrentPattern(TogglePattern.Pattern, out p)) throw new ToolException("its check box " + kv.Value + " was not found.");
+                    var toggle = (TogglePattern)p;
+                    if ((toggle.Current.ToggleState == ToggleState.On) != wanted.Contains(kv.Key)) toggle.Toggle();
+                }
+                var ok = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "JobStatusConfig_OkButton"));
+                if (ok == null) throw new ToolException("its OK button was not found.");
+                VisionSuiteUi.Press(ok);
+                if (!WaitFor(8000, () => JobStatusWindow() == null)) throw new ToolException("the window did not close on OK.");
+                window = null;
+            }
+            catch (ToolException)
+            {
+                CancelJobStatus(main);
+                throw;
+            }
+            catch (ElementNotAvailableException)
+            {
+                CancelJobStatus(main);
+                throw new ToolException("the window went away while it was being set.");
+            }
+            return "Job Pass/Fail cell set to " + address + (string.IsNullOrEmpty(name) ? "" : " (" + name + ")") + " in Job Status Settings";
+        }
+
+        /// <summary>Leaves Job Status Settings as it was found: its window cancelled, a pick still going cancelled with the
+        /// formula bar's red X.</summary>
+        private static void CancelJobStatus(AutomationElement main)
+        {
+            try
+            {
+                var open = JobStatusWindow();
+                if (open != null) VisionSuiteUi.PressButton(open, "Cancel");
+                else VisionSuiteUi.CancelStrayEdit(main);
+                WaitFor(3000, () => JobStatusWindow() == null);
+            }
+            catch (Exception ex) { Log.Write("Could not cancel Job Status Settings: " + ex.Message); }
         }
 
         /// <summary>A build that stopped (a refused paste can be half-applied) or failed its checks is never left in Vision Suite:
@@ -1193,7 +1297,16 @@ namespace IsvsMcp
                                                               (d.Current.Name ?? "").IndexOf("Save", StringComparison.OrdinalIgnoreCase) >= 0)
                       // its title can still be empty while it builds its controls: then the new file dialog window
                       ?? VisionSuiteUi.WaitForDialog(2000, d => !before.Contains(d.Current.NativeWindowHandle) && d.Current.ClassName == "#32770");
-            if (dlg == null) throw new ToolException("Vision Suite did not show the Save Job As dialog.");
+            if (dlg == null)
+            {
+                // a job on a camera opens the camera's own Save Job window, with no file box: left open it stopped what came next
+                var own = VisionSuiteUi.Dialogs().FirstOrDefault(d => { try { return !before.Contains(d.Current.NativeWindowHandle) && (d.Current.Name ?? "").IndexOf("Save", StringComparison.OrdinalIgnoreCase) >= 0; } catch (ElementNotAvailableException) { return false; } });
+                if (own == null) throw new ToolException("Vision Suite did not show the Save Job As dialog.");
+                var name = own.Current.Name;
+                bool closed = CloseDialog(own);
+                throw new ToolException("Vision Suite opened its own '" + name + "' window instead of the Save Job As file dialog, as it does for a job on a camera: the connector saves jobs to files from the emulator only. " +
+                                        (closed ? "The window was cancelled and nothing was saved." : "It is still open: press Cancel in it."));
+            }
             var oldStamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
             SetFileName(dlg, path);
             if (!VisionSuiteUi.PressButton(dlg, "Save")) throw new ToolException("Save button not found in the Save Job As dialog.");
@@ -1700,6 +1813,29 @@ namespace IsvsMcp
         }
 
         /// <summary>
+        /// Cancels Windows dialogs of Vision Suite's that nobody can see (hidden, or outside every screen): the user cannot
+        /// close what they cannot see, and it may still hold Vision Suite's main window. The 'Select Record/Playback Folder'
+        /// picker goes wherever it is: a cancelled folder load left one behind that stopped every build (2026-10-29), the
+        /// user could not find it, and cancelling it loses nothing. Any other dialog on screen is left to the caller.
+        /// </summary>
+        public static void CloseHiddenDialogs(Action<string> step)
+        {
+            foreach (var d in VisionSuiteUi.Dialogs(true))
+            {
+                string name;
+                try
+                {
+                    name = d.Current.Name ?? "";
+                    if (d.Current.ClassName != "#32770") continue;
+                    if (VisionSuiteUi.OnScreen(d) && name.IndexOf("Record/Playback Folder", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                }
+                catch (ElementNotAvailableException) { continue; }
+                step(CloseDialog(d) ? "Cancelled the '" + name + "' window left open in Vision Suite"
+                                    : "Vision Suite has a '" + name + "' window open that did not close");
+            }
+        }
+
+        /// <summary>
         /// A message a dialog shows over itself, e.g. the folder dialog's "... Path does not exist. Check the path and try
         /// again.": UI Automation puts a window under its owner, so it is not among <see cref="VisionSuiteUi.Dialogs"/>
         /// and was left for the user to answer. Only the dialog's own child windows of the message box class are looked at
@@ -1726,7 +1862,7 @@ namespace IsvsMcp
         private static List<int> Handles()
         {
             var list = new List<int>();
-            foreach (var d in VisionSuiteUi.Dialogs())
+            foreach (var d in VisionSuiteUi.Dialogs(true))
                 try { list.Add(d.Current.NativeWindowHandle); } catch (ElementNotAvailableException) { }
             return list;
         }

@@ -307,7 +307,7 @@ including the signed job, so it's easy to e-mail.
 | `camera_reference`, `search_reference`, `read_reference` | Cognex cameras, lenses, lighting, wiring, protocols, validation, the spreadsheet playbook, every In-Sight function, and your own manuals. |
 | `optics_calculator` | Lens, working distance, field of view, mm per pixel and pixels per feature for a camera. |
 | `report_issue` | Logs a connector problem for the developers instead of guessing. |
-| `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, verify, save (signed), job package. On a camera only with `on_camera=true`. |
+| `import_to_vision_suite` | Builds a design in Vision Suite: backup, blank job, image, paste, train, Job Pass/Fail cell, verify, save (signed), job package. On a camera only with `on_camera=true`. |
 | `preview_sheet` | Picture of a design's sheet before it is built. |
 | `bench_design` | Works a design out on the training images on this PC, without Vision Suite: results per image against the labels, settings tried and swept, Cognex's recorded tool results replayed, and its own versions of PatMax, blobs, edges, filters, histograms, fits, counters and registers where nothing is recorded. |
 | `vision_suite_run_images` | Runs the job on every test image: PASS/FAIL, named results, total inspection time, screenshots; `record=true` keeps every cell for the bench, and a run of a design the bench predicted says how many images decided as predicted. |

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- **Builds set the Job Pass/Fail cell.** It is a job setting no paste carries, so every build from a blank job left
+  Sensor > Job Status Settings > Watch Cell empty and the result named a step for the user. Now the build sets it before
+  its one save, in about 3 s with no mouse or keys: the pass result, failing on #ERR, < 0 and = 0, or what the new design
+  field `job_status` says (`{cell, fail_on}`; `{leave: true}` leaves it). A job that has a cell keeps it, so an edit never
+  moves the user's choice. The Watch Cell box takes no typing: Select Cell closes the window, a click sent as a window
+  message puts the pick on the cell, and the formula bar's green check brings the window back with it; the window has to
+  show that cell or everything is cancelled and the result names the step by hand. An edit with `save_as`, no cells and
+  `job_status` sets it on the open job.
+- **The Home page in front no longer reads as "the spreadsheet editor is not open".** The editor's controls are only in
+  UI Automation's tree while its tab is in front, so a job tab behind the Home page looked closed: a connect left it so
+  once, and runs stopped on it part way. Whatever is about to use the editor now brings the job tab forward (before each
+  image of a run too); a status read leaves the user's view alone and says *the Home page is in front of the job tab*.
+  A job tab that really closes in a run is reported with what is open, that the images run are kept and how to go on.
+- **Grid runs change no view per image.** The grid is hidden once for the whole run, and the results are read from it
+  hidden: its cells keep their values and a cell out of view behaves as with the grid shown. This removes the last Show
+  Grid toggles per image, the likely load behind an editor closing in a long run on a 1752-cell job.
+- **A leftover folder dialog no longer stops every build.** Windows nobody can see (hidden, or outside every screen) no
+  longer count as "a dialog is open", and a Windows dialog left that way is cancelled before a build or Edge AI training,
+  as is a 'Select Record/Playback Folder' picker wherever it is.
+- **Switching to the emulator from a camera.** `switch_emulator` stopped on the camera's own Save Job window, which it
+  left open. A job on a camera is not backed up through Save Job As any more (it stays on the camera), its tab is closed
+  for the switch, and a question about saving it stays the user's. `open_job` on a camera stops with what to do. A build
+  with `on_camera` still stops at that window, now with the window cancelled and nothing changed.
+- `then.press` retraining a PatMax pattern in an open edit is checked live: the pattern trained, the job saved with
+  `GetTrained` = 1 and every ring found.
+- The check for a job newer than the camera names the Firmware Update steps. `--vs selectcell`, `--vs pastecell` and
+  `--vs jobstatus` diagnostics.
+
 ## 1.3.0 – 2026-11-03
 
 - **The bench: tune a design on this PC, go to Vision Suite to build and verify.** Every round of tuning used to be a

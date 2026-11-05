@@ -239,6 +239,31 @@ namespace IsvsMcp
             check(line.StartsWith("Stringf(\"%s,%.0f,%.0f,%s\\r\\n\",", StringComparison.Ordinal) &&
                   System.Text.RegularExpressions.Regex.IsMatch(line, @",Concatenate\(Stringf\(""%c"",34\),\$T\$\d+,Stringf\(""%c"",34\)\)\)$"),
                   "the log prints the code without decimals and text results in double quotes (Concatenate with %c of 34): " + line);
+            // the Job Pass/Fail cell a build sets: the job's pass cell when it has none, what the design names, nothing to keep
+            {
+                var sheet = new Sheet(new JsonObject());
+                var pass = sheet.GetOrCreate("T4"); pass.Expression = "$T$6==$I$5"; pass.Name = "Result_Pass";
+                var other = sheet.GetOrCreate("T6"); other.Expression = "1"; other.Name = "Result_Count";
+                var none = new Sheet(new JsonObject());
+                var kept = new Sheet(Json.Obj("passFailCell", "T6"));
+                List<string> failOn;
+                Func<JsonObject, Sheet, bool, string> pick = (a, b, noSave) => { var c = Toolbox.JobStatusCell(a, null, sheet, b, noSave, out failOn); return c == null ? "-" : c.Address; };
+                check(pick(new JsonObject(), none, false) == "T4", "a blank build sets the job's pass cell as its Job Pass/Fail cell");
+                Toolbox.JobStatusCell(new JsonObject(), null, sheet, none, false, out failOn);
+                check(string.Join(",", failOn.ToArray()) == "err,lt0,eq0", "a Job Pass/Fail cell fails on #ERR, < 0 and = 0 unless the design says otherwise");
+                check(pick(new JsonObject(), kept, false) == "-", "an edit keeps the Job Pass/Fail cell the job has");
+                check(pick(new JsonObject(), none, true) == "-", "an unsaved edit sets no Job Pass/Fail cell of its own accord");
+                check(pick(Json.Obj("job_status", Json.Obj("leave", true)), none, false) == "-", "job_status {leave: true} leaves the setting");
+                check(pick(Json.Obj("job_status", Json.Obj("cell", "$T$6")), kept, true) == "T6" && pick(Json.Obj("job_status", Json.Obj("cell", "Result_Count")), none, false) == "T6",
+                      "job_status names the cell by address or by name, also on a job that has one and in an unsaved edit");
+                var turnedDown = false;
+                try { pick(Json.Obj("job_status", Json.Obj("cell", "Result_Nope")), none, false); } catch (ToolException) { turnedDown = true; }
+                check(turnedDown, "job_status naming a cell the job lacks is turnedDown");
+                turnedDown = false;
+                try { pick(Json.Obj("job_status", Json.Obj("fail_on", new List<object> { "err", "never" })), none, false); } catch (ToolException) { turnedDown = true; }
+                check(turnedDown, "job_status.fail_on takes only err, lt0, eq0 and gt0");
+                check(!VisionSuiteImport.OnEmulator("GRAY-GLUE11.4.26@IS2802M-90a130"), "a camera's job tab is not the emulator's: no backup through Save Job As");
+            }
             check(Toolbox.Unquoted("Concatenate(Stringf(\"%c\",34),$T$9,Stringf(\"%c\",34))") == "$T$9" && Toolbox.Unquoted("$T$9") == "$T$9",
                   "the run names a quoted text column after the cell inside the quotes");
             LogChecks(check, lay, line);
@@ -1020,6 +1045,32 @@ namespace IsvsMcp
                         var cell = VisionSuiteUi.Cell(VisionSuiteUi.Display(main), args[2]);
                         foreach (var line in VisionSuiteUi.DumpRich(cell, 0)) Console.WriteLine(line);
                         Console.WriteLine("help: " + cell.Current.HelpText + "  rect: " + cell.Current.BoundingRectangle);
+                        break;
+                    }
+                case "selectcell":
+                    {
+                        // selects a grid cell through UI Automation (no click): --vs selectcell T5
+                        VisionSuiteUi.SelectCell(VisionSuiteUi.Display(VisionSuiteUi.MainWindow()), args[2]);
+                        Console.WriteLine("selected " + args[2]);
+                        break;
+                    }
+                case "jobstatus":
+                    {
+                        // sets the job's Pass/Fail cell in the open job (nothing saved): --vs jobstatus T4 [cell's name]
+                        Console.WriteLine(VisionSuiteImport.SetJobStatus(VisionSuiteUi.MainWindow(), CellAddr.Normalize(args[2]), args.Length > 3 ? args[3] : null, null));
+                        break;
+                    }
+                case "pastecell":
+                    {
+                        // pastes one cell into the open job (nothing saved): --vs pastecell B2 "1"
+                        var main = VisionSuiteUi.MainWindow();
+                        string how;
+                        var editorDir = VisionSuiteBridge.ResolveEditorDir(CognexInstall.Detect(Config.Load().PreferredVersion), out how);
+                        var c = Cell.Create(CellAddr.Normalize(args[2]), args[3]);
+                        VisionSuiteBridge.PutOnClipboard(editorDir, VisionSuiteBridge.BuildCopyBuffer(new List<Cell> { c }, c.Address), "In-Sight cell " + c.Address);
+                        VisionSuiteUi.SelectCell(VisionSuiteUi.Display(main), c.Address);
+                        VisionSuiteUi.PasteAtSelection(main);
+                        Console.WriteLine("pasted " + c.Address + " = " + args[3]);
                         break;
                     }
                 case "sheet":

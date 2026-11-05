@@ -610,23 +610,41 @@ namespace IsvsMcp
         /// </summary>
         public static string CloseEmulatorJobTab(string checkedTitle, Action<string> say)
         {
+            return CloseJobTab(VisionSuiteImport.OnEmulator, checkedTitle, "the emulator", true, say);
+        }
+
+        /// <summary>
+        /// Closes a job tab connected to a camera, for a switch to the emulator (the 'device' check's advice): the job stays
+        /// on the camera. No backup is made, so a question about saving it stays the user's: it is left open and named. Null
+        /// when no job tab is open on a camera.
+        /// </summary>
+        public static string CloseCameraJobTab(Action<string> say)
+        {
             var main = VisionSuiteUi.MainWindow();
-            Func<List<AutomationElement>> onEmulator = () => DocumentTabs(main).Where(t => VisionSuiteImport.OnEmulator(TabCaption(t))).ToList();
+            var title = DocumentTabs(main).Select(TabCaption).FirstOrDefault(t => !VisionSuiteImport.OnEmulator(t));
+            return title == null ? null : CloseJobTab(t => !VisionSuiteImport.OnEmulator(t), title, "a camera", false, say);
+        }
+
+        private static string CloseJobTab(Func<string, bool> mine, string checkedTitle, string where, bool answerNo, Action<string> say)
+        {
+            var main = VisionSuiteUi.MainWindow();
+            Func<List<AutomationElement>> onEmulator = () => DocumentTabs(main).Where(t => mine(TabCaption(t))).ToList();
             var tabs = onEmulator();
             if (tabs.Count == 0) return null;
             var names = tabs.Select(TabCaption).ToList();
             if (tabs.Count > 1 || names[0] != checkedTitle)
-                throw new ToolException("Vision Suite has " + (tabs.Count > 1 ? tabs.Count + " job tabs" : "a job tab") + " open on the emulator (" + string.Join(", ", names.ToArray()) +
+                throw new ToolException("Vision Suite has " + (tabs.Count > 1 ? tabs.Count + " job tabs" : "a job tab") + " open on " + where + " (" + string.Join(", ", names.ToArray()) +
                                         ") besides the job just checked. Save and close the ones you need in Vision Suite, then run workspace_setup action='switch_emulator' again.");
             var close = tabs[0].FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
             var before = VisionSuiteUi.Dialogs().Select(d => d.Current.NativeWindowHandle).ToList();
             Click(close, "the x on the job tab " + names[0]);
-            say("Closing the job tab " + names[0] + " (its work is in its file or a backup)");
+            var kept = answerNo ? "its work is in its file or a backup" : "the job stays on the camera";
+            say("Closing the job tab " + names[0] + " (" + kept + ")");
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 30000)
             {
                 Thread.Sleep(500);
-                if (onEmulator().Count == 0) return "Closed the job tab " + names[0] + " (its work is in its file or a backup).";
+                if (onEmulator().Count == 0) return "Closed the job tab " + names[0] + " (" + kept + ").";
                 foreach (var d in VisionSuiteUi.Dialogs())
                 {
                     try
@@ -635,7 +653,7 @@ namespace IsvsMcp
                         if (before.Contains(h)) continue;
                         if (VisionSuiteUi.FindButton(d, "OK", "Cancel", "Yes", "No", "Close") == null) continue;   // progress
                         var text = VisionSuiteUi.DialogText(d);
-                        if (text.IndexOf("save", StringComparison.OrdinalIgnoreCase) >= 0 && VisionSuiteUi.PressButton(d, "No"))
+                        if (answerNo && text.IndexOf("save", StringComparison.OrdinalIgnoreCase) >= 0 && VisionSuiteUi.PressButton(d, "No"))
                         {
                             before.Add(h);
                             say("Vision Suite: \"" + text.Trim() + "\" -> No (the job's work is in its file or a backup)");
@@ -647,7 +665,7 @@ namespace IsvsMcp
                     catch (ElementNotAvailableException) { }
                 }
             }
-            throw new ToolException("The job tab " + names[0] + " did not close within 30 s. Close it in Vision Suite (its work is in its file or a backup), then run " +
+            throw new ToolException("The job tab " + names[0] + " did not close within 30 s. Close it in Vision Suite (" + kept + "), then run " +
                                     "workspace_setup action='switch_emulator' again.");
         }
 
@@ -698,6 +716,7 @@ namespace IsvsMcp
         {
             firmware = null;
             var main = VisionSuiteUi.MainWindow();
+            VisionSuiteUi.ShowEditorTab(main);
             var docs = DocumentTabs(main);
             if (docs.Count > 0 && VisionSuiteUi.Locate(main, "Root", required: false) != null)
             {
@@ -787,6 +806,7 @@ namespace IsvsMcp
                 {
                     VisionSuiteImport.WaitFor(30000, () => VisionSuiteUi.Locate(main, "SpreadsheetEditor_StatusBar", required: false) != null);
                     Thread.Sleep(3000);
+                    VisionSuiteUi.ShowEditorTab(main);
                     return "Connected the spreadsheet editor to " + name + " (" + (sw.ElapsedMilliseconds / 1000) + " s): " + ConnectedJob(main) + ".";
                 }
             }

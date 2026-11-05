@@ -53,6 +53,7 @@ stays inside the workspace folders.
 | `cells` | Hand-placed cells, for anything the layout doesn't cover. They win over layout cells at the same address. |
 | `then` | Steps after the paste, e.g. a setting changed back. The layout adds the `after_build` steps itself. |
 | `verify` | Checks on the training image before anything is saved. Nothing is saved if one fails. |
+| `job_status` | The job's Pass/Fail cell, set before the save: `{"cell": "T4", "fail_on": ["err", "lt0", "eq0"]}` (an address, a cell's name, or `{Pass}`). Left out, a build sets the job's pass result when the job has no cell yet; `{"leave": true}` leaves it. |
 | `about`, `maintenance`, `legend`, `title` | Text for the job report. |
 
 ## The layout template
@@ -341,8 +342,8 @@ A log for testing can be left out of the delivered job (build it once more witho
 
 - On the PC there are no output lines, PLC or file partner, so these cells can show #ERR; `verify.max_errors` does
   not count communications cells or the cells that only depend on them. Test the outputs on the camera.
-- After the build, select `Result_Pass` as the Job Pass/Fail cell in Vision Suite (see below), so the protocol Job
-  Pass bit, the result queue and the HMI follow the result.
+- The build selects `Result_Pass` as the Job Pass/Fail cell (see below), so the protocol Job Pass bit, the result
+  queue and the HMI follow the result.
 - Other keys in `outputs` are refused. Not in the block yet, so add them as hand-placed `cells` (recipes in the
   `communications` card): TCP or serial strings, PLC inputs (`ReadUserDataBuffer`), image sequences triggered by a
   discrete input with `Event` (for example a different focus per image), and `ShiftRegister` to compare the previous
@@ -497,11 +498,13 @@ build is kept as `Claude-Runs/<Job>__check.jobx` to look at, and Vision Suite is
   `EdgeAIAnomalyDetect` and `EdgeAIRead`. Older firmware is not a target. 62 of the user's 85 jobs run 24.4-25.3, so
   reading them you meet the pre-26.1 legacy: `ViDiELClassify` / `ViDiELSegment` / `ViDiELRead` (same arguments) and
   timing with `GetTime(<tool cell>)` and `GetAllTime(A0)`. New designs use the 26.2 names.
-- **Job Pass/Fail cell.** The build does not set the sheet's Job Pass/Fail cell, so both connector-built jobs in the
-  user's library have it empty. After the build, select the pass result cell (`Result_Pass`) as the Job Pass/Fail
-  cell in Vision Suite, failing on #ERR, < 0 and = 0 (condition 11, as in the user's jobs). Without it, the Job Pass
-  bit, the result queue and the HMI pass/fail do not follow the result. Re-select it after inserting rows above it:
-  in 19 of the user's jobs it watches an empty cell after the pass cell moved down.
+- **Job Pass/Fail cell.** The build sets it in Sensor > Job Status Settings before its one save: the pass result
+  (`Result_Pass`), failing on #ERR, < 0 and = 0 (condition 11, as in the user's jobs), or what `job_status` says. A job
+  that has one keeps it, so an edit never moves the user's choice. It takes about 3 s, needs no mouse or keys, and if
+  Vision Suite does not take it the build goes on and the result names the step by hand. To set it on an open job
+  without a build: `start_from: "open"`, `save_as`, no cells, `job_status: {"cell": "T4"}`. Without it, the Job Pass
+  bit, the result queue and the HMI pass/fail do not follow the result. Set it again after inserting rows above it: in
+  19 of the user's jobs it watches an empty cell after the pass cell moved down.
 - **Jobs with the Cognex framework in columns S..Z.** These jobs have cells named `Job.Pass` / `Inputs.Line1` and
   `'End` markers in column Z (30 of the user's 85 jobs). The RESULT and SPEED panels use columns L..X and the title
   bands run to X, so a layout built on such a job as `base_job` would overwrite the framework. Use

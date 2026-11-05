@@ -101,6 +101,15 @@ namespace IsvsMcp
                 foreach (var kv in v) v2[kv.Key] = kv.Value is string && ((string)kv.Value).IndexOf('{') >= 0 ? JobLayout.ResolveText((string)kv.Value, lay) : kv.Value;
                 copy["verify"] = v2;
             }
+            var js = copy.Obj("job_status");
+            if (js != null && (js.Str("cell") ?? "").IndexOf('{') >= 0)
+            {
+                // job_status may name a layout item too, e.g. cell: "{Pass}"
+                var js2 = new JsonObject();
+                foreach (var kv in js) js2[kv.Key] = kv.Value;
+                js2["cell"] = JobLayout.ResolveText(js.Str("cell"), lay).Replace("$", "");
+                copy["job_status"] = js2;
+            }
             notes.Add("Layout template: " + string.Join("; ", lay.Map.ToArray()) + "." + (replaced > 0 ? " " + replaced + " layout cell(s) replaced by hand-placed cells." : ""));
             notes.Add("Named cells: " + string.Join(", ", lay.Names.Where(kv => kv.Key.Contains("_") || !lay.Names.ContainsKey("Setting_" + kv.Key) && !lay.Names.ContainsKey("Result_" + kv.Key))
                                                                     .Select(kv => kv.Key + "=" + kv.Value.Replace("$", "")).Take(80).ToArray()));

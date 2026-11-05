@@ -362,6 +362,13 @@ namespace IsvsMcp
             if (main == null) return null;
             var title = VisionSuiteImport.CurrentJobTitle(main) ?? "";
             if (title.Length == 0) return null;
+            // a job on a camera has no Save Job As to a file here (the camera's own Save Job window opens): it stays on the camera
+            if (!VisionSuiteImport.OnEmulator(title))
+            {
+                step("The open job " + title + " is on a camera and stays there: no backup on this PC.");
+                return title;
+            }
+            VisionSuiteUi.ShowEditorTab(main);
             var status = VisionSuiteUi.Status();
             var notOffline = VisionSuiteUi.NotOfflineReason(status);
             if (notOffline != null) throw new ToolException(notOffline);
@@ -383,6 +390,12 @@ namespace IsvsMcp
                 step(Setup.StartVisionSuite(Install, step));
             if (all || action == "start_emulator" || action == "switch_emulator")
             {
+                // the user asked for the emulator: a job tab on a camera would keep the editor there
+                if (action == "switch_emulator")
+                {
+                    var left = Setup.CloseCameraJobTab(step);
+                    if (left != null) step(left);
+                }
                 var running = Setup.RunningEmulators().Where(e => e.FromVisionSuite).ToList();
                 // action 'switch_emulator' always gives a fresh emulator, also of the same model: one that has lost its tool
                 // licence ('Licenses not found') works again only once it is restarted
@@ -418,6 +431,9 @@ namespace IsvsMcp
                 if (title.StartsWith(Path.GetFileNameWithoutExtension(job) + "@", StringComparison.OrdinalIgnoreCase)) step("The job is already open: " + title);
                 else
                 {
+                    if (title.Length > 0 && !VisionSuiteImport.OnEmulator(title))
+                        throw new ToolException("Vision Suite is connected to a camera (" + title + "): opening a job there replaces the job the camera has open. Open it on the emulator " +
+                                                "(workspace_setup action='switch_emulator'), or load it onto the camera by hand.");
                     BackupOpenJob(ch, step);
                     VisionSuiteImport.OpenJob(main, job, true, step);
                     step("Opened " + Cfg.Display(job));
@@ -509,7 +525,7 @@ namespace IsvsMcp
                     add("editor_in_use", "Editor in use is " + mm, Setup.VersionMatches(inUse, ch.Version) ? "ok" : "warn", "In-Sight " + inUse,
                         "Connect to a device or emulator running In-Sight " + mm + ".", null);
                     runMode = status.Str("runMode");
-                    add("offline", "Offline (editing allowed)", string.Equals(runMode, "Offline", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn", runMode ?? "?",
+                    add("offline", "Offline (editing allowed)", string.Equals(runMode, "Offline", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn", runMode ?? status.Str("view") ?? "?",
                         "Put the sensor Offline in Vision Suite before building or changing a job.", null);
                     // the user switched Vision Suite to the real camera (to record images, say): builds, runs and training
                     // go to the emulator on this PC
@@ -565,7 +581,7 @@ namespace IsvsMcp
                         add("job_version", "Job version fits the connected device", "warn",
                             Path.GetFileName(jobFull) + " was saved by In-Sight " + saved + "; the connected device runs In-Sight " + inUse,
                             "A device on an older In-Sight may not load this job: build and test it on the " + mm + " emulator, and update the camera's firmware to " + MajorMinor(saved) +
-                            " before the job goes on it.", null);
+                            " before the job goes on it: by hand in Vision Suite, Home > select the camera > Utilities > Firmware Update, tick Backup, press Update and wait for the restart.", null);
                 }
             }
 

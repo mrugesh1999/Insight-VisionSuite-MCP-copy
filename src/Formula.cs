@@ -1020,7 +1020,7 @@ namespace IsvsMcp
 
         /// <summary>Where the Job Pass/Fail cell is set in Vision Suite 26.2 (help: Menu Bar - Sensor) and what it drives.</summary>
         public const string PassFailWhere = "in Vision Suite: Sensor menu > Job Status Settings > Watch Cell, with 'Fail cell with #ERR', '< 0' and '= 0' ticked " +
-                                            "(it sets the Job Pass bit the factory protocols send; the result queue watches the same cell)";
+                                            "(it sets the Job Pass bit the factory protocols send; the result queue watches the same cell), or import_to_vision_suite with job_status";
 
         /// <summary>
         /// Checks the sheet's Job Pass/Fail cell (passFailCell): not set, an empty cell (rows inserted after it was

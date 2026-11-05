@@ -279,7 +279,7 @@ may have landed since this list was written. The reference cards already documen
 
 | Field | Builds | Seen in the user's jobs |
 |---|---|---|
-| set Job Pass/Fail cell after the build | `passFailCell` = Result_Pass, condition 11 (Vision Suite UI step) | 17 of 59 jobs set it |
+| Job Pass/Fail cell (`job_status`, set by the build) | `passFailCell` = Result_Pass, condition 11 (Sensor > Job Status Settings, through UI Automation) | 17 of 59 jobs set it |
 | `speed.mode: "gettime"` (only for legacy firmware below 26.1.0) | `GetTime(cell)` per timed row; total = `GetAllTime(A0)` alone in its cell | 39 of 59 jobs on 24.4-25.3 |
 | `banner.border: true` | `$A$0`, GetX/GetY/GetWidth-1/GetHeight-1 helpers and four `PlotLine(img,...,"",If({Pass},0x32CD32,0xFF0000),1,0,0)` | 32 of 85 jobs |
 | `results[].min` / `results[].max` | limit columns, row result `InRange(value,min,max)`, a `Status(row,"OK","NG","",0x00FF00,0xFF0000,0xFFFF00)` LED; Result_Pass = And of the row results unless a pass formula is given | limits tables in 2 jobs |

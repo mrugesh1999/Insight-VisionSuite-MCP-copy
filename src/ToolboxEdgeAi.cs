@@ -74,6 +74,7 @@ namespace IsvsMcp
         private string OpenEmulatorJob(JsonObject args, out string title)
         {
             var main = VisionSuiteUi.MainWindow();
+            VisionSuiteUi.ShowEditorTab(main);
             var status = VisionSuiteUi.Status();
             if (status.Str("spreadsheetEditor") != "open") throw new ToolException("The Vision Suite spreadsheet editor is not open: connect to the emulator first (workspace_setup action='ready').");
             var notOffline = VisionSuiteUi.NotOfflineReason(status);
@@ -201,6 +202,7 @@ namespace IsvsMcp
         {
             var sw = Stopwatch.StartNew();
             var main = VisionSuiteUi.MainWindow();
+            VisionSuiteImport.CloseHiddenDialogs(say);
             var open = VisionSuiteUi.Dialogs();
             if (open.Count > 0) throw new ToolException("Vision Suite has a window open ('" + open[0].Current.Name + "'): close it and try again.");
             Action<string> quiet = s => Log.Write("edge_ai_train: " + s);
@@ -454,6 +456,7 @@ namespace IsvsMcp
             {
                 var sw = Stopwatch.StartNew();
                 var main = VisionSuiteUi.MainWindow();
+                VisionSuiteImport.CloseHiddenDialogs(say);
                 var open = VisionSuiteUi.Dialogs();
                 if (open.Count > 0) throw new ToolException("Vision Suite has a window open ('" + open[0].Current.Name + "'): close it and try again.");
                 // a ticked Collect samples would collect into the classifier on every run the pastes cause

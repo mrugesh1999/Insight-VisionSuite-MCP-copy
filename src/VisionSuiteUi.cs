@@ -123,14 +123,8 @@ namespace IsvsMcp
             {
                 if (key == "Root" && !byClass)
                 {
-                    // main -> SpreadsheetEditor (sometimes wrapped in an HwndHost pane) -> Root
-                    var editor = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "SpreadsheetEditor"));
-                    if (editor == null)
-                    {
-                        var host = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "HwndHost"));
-                        if (host != null) editor = host.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "SpreadsheetEditor"));
-                    }
-                    var root = editor == null ? null : editor.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Root"));
+                    var root = FindEditorRoot(main);
+                    if (root == null && required && ShowEditorTab(main)) root = FindEditorRoot(main);
                     if (root == null && required) throw new ToolException("The Vision Suite spreadsheet editor is not open. Open the emulator or camera in Vision Suite first.");
                     if (root != null) lock (Found) Found[cacheKey] = root;
                     return root;
@@ -141,6 +135,80 @@ namespace IsvsMcp
             if (e == null && required) throw new ToolException("Vision Suite control '" + key + "' not found. Is the spreadsheet editor open (connected to a device/emulator) and visible?");
             if (e != null) lock (Found) Found[cacheKey] = e;
             return e;
+        }
+
+        /// <summary>main -> SpreadsheetEditor (sometimes wrapped in an HwndHost pane) -> Root; null while no editor is shown.</summary>
+        private static AutomationElement FindEditorRoot(AutomationElement main)
+        {
+            var editor = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "SpreadsheetEditor"));
+            if (editor == null)
+            {
+                var host = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "HwndHost"));
+                if (host != null) editor = host.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "SpreadsheetEditor"));
+            }
+            return editor == null ? null : editor.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Root"));
+        }
+
+        private static List<AutomationElement> HeaderTabs(AutomationElement main)
+        {
+            var strip = main.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "PART_HeaderTab"));
+            return strip == null ? new List<AutomationElement>() : strip.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>().ToList();
+        }
+
+        private static bool IsJobTab(AutomationElement tab) { return (tab.Current.Name ?? "").EndsWith("DocumentViewModel", StringComparison.Ordinal); }
+
+        private static bool IsSelectedTab(AutomationElement tab)
+        {
+            object p;
+            return tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p) && ((SelectionItemPattern)p).Current.IsSelected;
+        }
+
+        /// <summary>True when a job tab is open but another tab (the Home page) is shown: the editor's controls are in UI
+        /// Automation's tree only while its tab is selected, so the editor reads as closed although nothing is lost.</summary>
+        public static bool JobTabBehind(AutomationElement main)
+        {
+            try
+            {
+                var tabs = HeaderTabs(main);
+                return tabs.Any(IsJobTab) && !tabs.Any(t => IsJobTab(t) && IsSelectedTab(t));
+            }
+            catch (ElementNotAvailableException) { return false; }
+        }
+
+        /// <summary>
+        /// Brings the job tab forward when Vision Suite shows its Home page in front of it. The Home page in front read as
+        /// "the spreadsheet editor is not open": connecting left it there once (2026-11-04, the job tab stayed open) and
+        /// runs stopped on it part way (2026-10-22). With several job tabs the choice is the user's. Called by what is about
+        /// to use the editor, never by a status read: the user may be working on the Home page. True when the tab came
+        /// forward and the editor is shown.
+        /// </summary>
+        public static bool ShowEditorTab(AutomationElement main)
+        {
+            try
+            {
+                var tabs = HeaderTabs(main).Where(IsJobTab).ToList();
+                if (tabs.Count != 1 || IsSelectedTab(tabs[0])) return false;
+                object p;
+                if (!tabs[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return false;
+                ((SelectionItemPattern)p).Select();
+                ForgetElements();
+                Log.Write("Vision Suite showed another tab in front of the job tab: brought the job tab forward");
+                return WaitUntil(5000, () => FindEditorRoot(main) != null);
+            }
+            catch (ElementNotAvailableException) { return false; }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        /// <summary>Vision Suite's tabs and windows as they are now, for the log of a run that lost the editor.</summary>
+        public static string TabsNow(AutomationElement main)
+        {
+            try
+            {
+                var tabs = HeaderTabs(main).Select(t => (t.Current.Name ?? "").Split('.').Last() + (IsSelectedTab(t) ? " (shown)" : "")).ToArray();
+                var windows = Dialogs(true).Select(d => d.Current.Name).ToArray();
+                return "tabs: " + string.Join(", ", tabs) + "; windows: " + (windows.Length > 0 ? string.Join(", ", windows) : "none");
+            }
+            catch (Exception ex) { return "tabs could not be read: " + ex.Message; }
         }
 
         /// <summary>
@@ -163,6 +231,7 @@ namespace IsvsMcp
             // the formula bar, and its red X (Cancel Changes) next to the green check (AcceptChanges)
             { "SpreadsheetEditor_ExprToolBar", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ExprToolBar" } },
             { "CancelChanges", new[] { "@SpreadsheetEditor_ExprToolBar", "CancelChanges" } },
+            { "AcceptChanges", new[] { "@SpreadsheetEditor_ExprToolBar", "AcceptChanges" } },
             { "SpreadsheetEditor_ZoomToFitToolBarToggleButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ImageToolBar", "SpreadsheetEditor_ZoomToFitToolBarToggleButton" } },
             { "SpreadsheetEditor_ShowGridToolBarToggleButton", new[] { "@class:SpreadsheetEditorDisplay", "SpreadsheetEditor_ImageToolBar", "SpreadsheetEditor_ShowGridToolBarToggleButton" } },
             { "CvsInSightDisplay", new[] { "@class:SpreadsheetEditorDisplay", "WpfDisplay", "SpreadsheetEditor_WindowsFormsHost", "CvsInSightDisplay" } },
@@ -258,11 +327,13 @@ namespace IsvsMcp
         }
 
         /// <summary><paramref name="scrollVia"/>: for a cell, an empty cell next to it that is selected instead of it to bring
-        /// it into view, so no formula cell is selected (a selected plot cell draws its hidden graphic).</summary>
-        public static Dictionary<string, string> ReadCells(AutomationElement main, IList<string> addresses, IDictionary<string, string> scrollVia)
+        /// it into view, so no formula cell is selected (a selected plot cell draws its hidden graphic).
+        /// <paramref name="keepGridHidden"/>: the grid stays as it is: hidden, its cells still give their values and their
+        /// place in the grid, and a cell out of view is empty as it is with the grid shown (checked 2026-11-05).</summary>
+        public static Dictionary<string, string> ReadCells(AutomationElement main, IList<string> addresses, IDictionary<string, string> scrollVia, bool keepGridHidden = false)
         {
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            ShowGrid(main);
+            if (!keepGridHidden) ShowGrid(main);
             var display = Display(main);
             Func<AutomationElement, string> valueOf = cell =>
             {
@@ -805,7 +876,7 @@ namespace IsvsMcp
         public static JsonObject Status()
         {
             var o = StatusOnce();
-            if (o.Str("spreadsheetEditor") == "open" && o.Str("runMode") == null)
+            if (o.Str("spreadsheetEditor") == "open" && o.Str("runMode") == null && o.Str("view") == null)
             {
                 ForgetElements();
                 Thread.Sleep(300);
@@ -821,7 +892,7 @@ namespace IsvsMcp
             var mode = status == null ? null : status.Str("runMode");
             if (string.Equals(mode, "Offline", StringComparison.OrdinalIgnoreCase)) return null;
             if (mode == null)
-                return "Could not read whether Vision Suite is Online or Offline (its status bar did not answer). Check that the spreadsheet editor tab is showing, then try again.";
+                return "Could not read whether Vision Suite is Online or Offline (its status bar did not answer" + (status != null && status.Str("view") != null ? ": " + status.Str("view") : "") + "). Check that the spreadsheet editor tab is showing, then try again.";
             return "Vision Suite is " + mode + ". Editing needs Offline: put the sensor Offline (it stops inspecting) and try again.";
         }
 
@@ -833,6 +904,14 @@ namespace IsvsMcp
             catch (ToolException ex) { o["visionSuite"] = "not running"; o["message"] = ex.Message; return o; }
             o["visionSuite"] = "running";
             o["window"] = main.Current.Name;
+            if (JobTabBehind(main))
+            {
+                // the element found earlier stays alive while its tab is hidden: nothing can be read from it now
+                ForgetElements();
+                o["spreadsheetEditor"] = "open";
+                o["view"] = "the Home page is in front of the job tab";
+                return o;
+            }
             var root = Locate(main, "Root", required: false);
             o["spreadsheetEditor"] = root != null ? "open" : "not open (open a device/emulator in the spreadsheet editor)";
             if (root == null) return o;
@@ -1289,8 +1368,29 @@ namespace IsvsMcp
         }
 
         /// <summary>Windows (top-level or owned) of the Vision Suite processes other than the main window,
-        /// e.g. a file dialog or message box that just opened.</summary>
-        public static List<AutomationElement> Dialogs()
+        /// e.g. a file dialog or message box that just opened. A window nobody can see (hidden, or outside every screen)
+        /// is not listed unless <paramref name="includeHidden"/>: a cancelled folder load once left a hidden 'Select
+        /// Record/Playback Folder' window that stopped every build as "a dialog is open" (2026-10-29).</summary>
+        public static List<AutomationElement> Dialogs(bool includeHidden = false)
+        {
+            var all = AllDialogs();
+            return includeHidden ? all : all.Where(d => { try { return OnScreen(d); } catch (ElementNotAvailableException) { return false; } }).ToList();
+        }
+
+        /// <summary>True unless the window is hidden or lies outside every screen (a minimised one counts as shown: the
+        /// user can bring it back). A window without a handle counts as shown.</summary>
+        public static bool OnScreen(AutomationElement w)
+        {
+            var h = new IntPtr(w.Current.NativeWindowHandle);
+            if (h == IntPtr.Zero) return true;
+            if (!IsWindowVisible(h)) return false;
+            if (IsIconic(h)) return true;
+            RECT r;
+            if (!GetWindowRect(h, out r)) return true;
+            return System.Windows.Forms.SystemInformation.VirtualScreen.IntersectsWith(new System.Drawing.Rectangle(r.L, r.T, r.R - r.L, r.B - r.T));
+        }
+
+        private static List<AutomationElement> AllDialogs()
         {
             var pids = new HashSet<int>(Process.GetProcesses().Where(p => p.ProcessName.StartsWith("Cognex.Explorer", StringComparison.OrdinalIgnoreCase)).Select(p => p.Id));
             var list = new List<AutomationElement>();

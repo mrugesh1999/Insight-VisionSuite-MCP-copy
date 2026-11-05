@@ -67,6 +67,14 @@ of the open job if it has unsaved changes, stops the running emulator and starts
 save your job, then in Vision Suite open *Home*, click the gear (Settings), choose *Emulator*, press *Stop*, then run quick
 start again.
 
+On a camera's job tab, switching closes that tab (the job stays on the camera, nothing is backed up on the PC). If Vision
+Suite asks whether to save the job on the camera, the question is yours: answer it and switch again.
+
+**"The Vision Suite spreadsheet editor is not open" while the job tab is there.**
+The editor's controls can only be read while its tab is in front. The connector brings the job tab forward itself when
+it needs it, and a status check says *the Home page is in front of the job tab*. With several job tabs open it leaves the
+choice to you: click the one to work on.
+
 **The emulator started but the spreadsheet doesn't connect.**
 Vision Suite takes a few seconds to list a new emulator. The connector waits up to 90 s and refreshes the device
 list. If a Vision Suite message is open, answer it and run quick start again.

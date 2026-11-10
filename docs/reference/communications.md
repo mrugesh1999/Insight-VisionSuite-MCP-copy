@@ -2,7 +2,7 @@
 id: communications
 title: In-Sight communications and PLC integration
 covers: EtherNet/IP, PROFINET, SLMP, Modbus TCP, EtherCAT, OPC UA, Native Mode, Telnet, TCP/IP, FTP, SFTP, MQTT, UDP trigger, FormatOutputBuffer, WriteResultsBuffer, FormatInputBuffer, ReadUserDataBuffer, ReadLatchedUserDataBuffer, GetBufferData, CombineOutputBuffers, Event, WriteDiscrete, ReadDiscrete, discrete I/O, Signal Type, WriteImage, WriteData, TCPClient, TCPServer, WriteDevice, ReadSerial, WriteSerial, AutoFocus, Trigger, Job Pass/Fail cell, trigger sources, Studio 5000, RSLogix 5000, AOP, EDS, GSDML, job change, Edge AI licence, ViDi licence, FSU, CodeMeter
-sources: Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (FormatOutputBuffer WithErr, WriteDiscrete); Communications/Cognex Rockwell Quick Start Guide ISVS 09012023.pdf (rev 1, September 2023); ISE Communications Guide/Cognex Rockwell Quick Start Guide ISE 2023 11 01.pdf (rev 1, October 2023); Communications/Integration with RSLogix v1.pdf (rev 1.0, 2017 August 11); Communications/How to Update Your IS ViDi Licenses.pdf (undated, In-Sight ViDi 1.5); Communications/Industrial_Protocols_Manual.pdf (DataMan, 2025 September 26, rev 25.3.2.2); Communications/CommunicationsAndProgramming.pdf (DataMan, 2025 September 26, rev 25.3.2.2); In-Sight Spreadsheet Help (installed, rev 26.2.0.88, 2026 August 08); In-Sight 26.2.0 FFP folder (installed); review of the user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2, anonymised)
+sources: Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (FormatOutputBuffer WithErr, WriteDiscrete); installed In-Sight 26.2 help read through the connector on 2026-11-05 (WriteDiscrete, TCPClient, TCPServer, ReadLatchedUserDataBuffer, FormatOutputBuffer); Communications/Cognex Rockwell Quick Start Guide ISVS 09012023.pdf (rev 1, September 2023); ISE Communications Guide/Cognex Rockwell Quick Start Guide ISE 2023 11 01.pdf (rev 1, October 2023); Communications/Integration with RSLogix v1.pdf (rev 1.0, 2017 August 11); Communications/How to Update Your IS ViDi Licenses.pdf (undated, In-Sight ViDi 1.5); Communications/Industrial_Protocols_Manual.pdf (DataMan, 2025 September 26, rev 25.3.2.2); Communications/CommunicationsAndProgramming.pdf (DataMan, 2025 September 26, rev 25.3.2.2); In-Sight Spreadsheet Help (installed, rev 26.2.0.88, 2026 August 08); In-Sight 26.2.0 FFP folder (installed); review of the user's own Vision Suite jobs (101 jobs, firmware 24.2-26.2, anonymised)
 ---
 # In-Sight communications and PLC integration
 
@@ -72,7 +72,8 @@ profiles connect up to 496 bytes. Modbus TCP: Inspection Results words 6-2004, U
   decimal of the written bits, bit 0 = StartBit. The 26.2 help syntax line omits Value, but its parameter table and its
   'Write Multiple Output Lines' example use all six arguments: `WriteDiscrete($A$0,0,4,$D$3,0,0)`. OverrideOutputDelay only
   works when Output Delay is enabled in Discrete I/O Settings; otherwise the cell returns #ERR. The user's jobs pass 4.
-  Value is a positive integer; the cell holds the value written, or #ERR for an invalid input (help).
+  Value is a positive integer; the cell holds the value written, or #ERR for an invalid input (help). The maximum value
+  depends on the bits written, so a value wider than its bits is an invalid input: #ERR (the bench refuses it too).
 - `ReadDiscrete(Event, StartBit, NumberOfBits)` returns the decimal of the input bits. `Event(100+n)` fires on the rising
   edge of discrete input n (`Event(101)` = IN1).
 - Discrete outputs run Online only. In the emulator or offline the cells show `#ERR Discrete output functions cannot run
@@ -219,7 +220,7 @@ K40 WriteData($J$40,$A$0,1,$B$40,$C$40,$D$40,"<folder>","<log-name>",3,1)
 TCP string to a PLC or robot:
 
 ```text
-L40 TCPClient("<host>",<port>,0,1000,0,1024)   packet 0 CR+LF, 1 CR, 2 LF, 3 NUL, 5 custom terminator (arg 5); timeout 1000-15000 ms
+L40 TCPClient("<host>",<port>,0,1000,0,1024)   packet 0 CR+LF, 1 CR, 2 LF, 3 NUL, 5 custom terminator (arg 5; the 26.2 help lists no 4); timeout 1000-15000 ms
 M40 FormatString("%d,%.2f,%.2f,%.2f",{Result_Pass},{Result_X},{Result_Y},{Result_Angle})
 N40 WriteDevice($A$0,$L$40,$M$40)
 O40 CountError($N$40)>0                         1 = no connection or timeout

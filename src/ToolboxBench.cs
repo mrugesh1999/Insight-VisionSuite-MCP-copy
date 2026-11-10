@@ -33,7 +33,7 @@ namespace IsvsMcp
                     "the user's jobs use most: TrainPatMaxRedLine/FindPatMaxRedLine (a template match trained on the design's training image, over the " +
                     "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (every documented type), ExtractHistogram and the Hist* " +
                     "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
-                    "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (Sort By 4), " +
+                    "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (every Sort By), " +
                     "GetPixelValue and ExtractColorHistogram (colour images keep their colour). Count, CountPassFail, Accumulate, ShiftRegister, " +
                     "ComputeStats, OneShot and Latch run image after image in the order given, each sweep combination with its own history. Events: $A$0 and " +
                     "Event(1) fire on every image, Event(35) before the first; other events and Buttons fire where inputs= says. Outputs are worked out to " +

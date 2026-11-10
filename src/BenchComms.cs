@@ -192,11 +192,12 @@ namespace IsvsMcp
             var notes = new List<string>();
             if (v != word) notes.Add("the fraction of " + Fmt(v) + " is dropped");
             long max = (1L << (int)n) - 1;
-            if (word < 0 || word > max) notes.Add("value " + word + " does not fit in " + Fmt(n) + " bit(s) (0-" + max + "): only the low bits are shown, check what the camera does");
+            // help 26.2: the maximum value depends on the bits written, and the function returns #ERR for any invalid input
+            if (word < 0 || word > max) return NotWritten(ev, "WriteDiscrete", BVal.E("Input argument is out of range: the Value " + word + " does not fit in " + Fmt(n) + " bit(s) (0-" + max + ")"));
             var lines = new StringBuilder();
             for (int i = 0; i < (int)n; i++) lines.Append(i == 0 ? "" : " ").Append("OUT").Append((int)s + i).Append('=').Append((word >> i) & 1);
             if (av.Length > 4 && Num(av[4]) != 0) notes.Add("output delay " + Fmt(Arg(av, 5, 0)) + " ms, which needs Output Delay enabled in Discrete I/O Settings (else #ERR)");
-            Sent(ev, "WriteDiscrete", lines + " (value " + (word & max) + ")" + (notes.Count > 0 ? "; " + string.Join("; ", notes.ToArray()) : ""), true);
+            Sent(ev, "WriteDiscrete", lines + " (value " + word + ")" + (notes.Count > 0 ? "; " + string.Join("; ", notes.ToArray()) : ""), true);
             var written = BVal.N(word);
             ev.State["written|" + Norm(ev.CurrentAddr ?? "")] = written;
             return written;
@@ -525,7 +526,13 @@ namespace IsvsMcp
                 case "readuserdatabuffer":
                 case "readlatcheduserdatabuffer":
                     {
-                        // ReadUserDataBuffer(Event, FormatInputBuffer, Protocol, ValidateConnection, ByteWordOrder)
+                        // ReadUserDataBuffer(Event, FormatInputBuffer, Protocol, ValidateConnection, ByteWordOrder); the latched one's
+                        // help (26.2) lists Protocol 0-3 or 100 (any) and Byte/Word Order 0-3 or 100 (the protocol's default)
+                        if (fn == "readlatcheduserdatabuffer")
+                        {
+                            Func<int, bool> listed = i => { if (av.Length <= i) return true; double x = Num(av[i]); return x == 100 || (x >= 0 && x <= 3 && x == Math.Floor(x)); };
+                            if (!listed(2) || !listed(4)) return BVal.E("Input argument is out of range: ReadLatchedUserDataBuffer takes Protocol and Byte/Word Order 0-3 or 100");
+                        }
                         var fmt = av.Length > 1 && av[1].Kind == BKind.Struct && av[1].Obj.Type == "InFormat" ? av[1].Obj : null;
                         if (fmt == null) return av.Length > 1 && av[1].IsError ? av[1] : BVal.E("Error in input arguments: the second argument is a FormatInputBuffer cell");
                         var vals = given.Kind == BKind.List ? Flat(given.Items) : new List<BVal> { given };

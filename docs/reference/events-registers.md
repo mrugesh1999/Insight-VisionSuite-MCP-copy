@@ -2,7 +2,7 @@
 id: events-registers
 title: Time, registers and events in In-Sight spreadsheet jobs
 covers: Event, event codes, $A$0, Acquisition Job Complete, AutoFocus Complete, Online/Offline, Discrete input events, External events, Button events, Timer, SetEvent, Trigger, Sleep, Now, GetClock, GetExposureTimestamp, GetElapsedTime, GetTime, GetAllTime, SetJobTimeOut, GetJobTimeOutRemaining, GetOnline, Count, CountPassFail, Accumulate, ClockedSum, Maximum, Minimum, ShiftRegister, GetValue, ComputeStats, Latch, LatchString, LatchImage, StoreData, Repeat, RepeatUntil, OneShot, ReadDiscrete, WriteDiscrete, ReadLatchedUserDataBuffer, cell states, enable conditions, previous versus current result, image sequencing, robot handshake, PLC commands, self-learning limits, counters, statistics, cycle time, watchdog, time stamps, output timing, reject tracking, scheduled actions, bursts, retakes, routing, debounce
-sources: installed In-Sight 26.2 help (revision 26.2.0.88, 2026-08-08); Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (ClockedMax/ClockedMin, StoreData, RepeatUntil); review of the user's own Vision Suite jobs (101 jobs, 85 with cells, firmware 24.2-26.2; anonymised, counts only)
+sources: installed In-Sight 26.2 help (revision 26.2.0.88, 2026-08-08; read through the connector 2026-11-05 for ClockedMax, ClockedMin, Minimum, ClockedSum, StoreData, ShiftRegister, WriteDiscrete, ReadLatchedUserDataBuffer); Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (ClockedMax/ClockedMin, StoreData, RepeatUntil); review of the user's own Vision Suite jobs (101 jobs, 85 with cells, firmware 24.2-26.2; anonymised, counts only)
 ---
 # Time, registers and events in In-Sight spreadsheet jobs
 
@@ -121,12 +121,14 @@ Registers and counters (kept between images):
   and resets immediately.
 - **`ClockedMax`, `ClockedMin`, `Maximum`, `Minimum` `(Event, Value, Reset, Preset)`:** running extremes over an
   unbounded interval. Maximum and Minimum sample before the update (they see the previous value); Maximum's Preset
-  defaults to -9999999. ClockedMax and ClockedMin sample the value after it is updated, so they include this image's;
-  Reset forces the register back to Preset (-16777216 to 16777216; the help gives -16777216 as the default, also for
-  ClockedMin, so pass a Preset). No field job uses them.
+  defaults to -9999999 (-16777216 to 16777216). ClockedMax and ClockedMin sample the value after it is updated, so they
+  include this image's; Reset forces the register back to Preset, -9999999 to 9999999, default -9999999 for ClockedMax
+  and 9999999 for ClockedMin (26.2 help). Minimum's own page also gives -9999999 as its default, which looks copied from
+  Maximum (a running minimum would never move): the bench takes 9999999 until a Vision Suite run settles it, so pass a
+  Preset. No field job uses them.
 - **`ShiftRegister(Event, Value, Number of Steps 1-5000, Reset)`:** returns a Delay structure holding the last N values
   (-9999999 to 9999999). After a Reset the first value read fills every step. `GetValue(SR, Index)` reads one value:
-  index 0 = this image, 1 = the previous one (inferred from field jobs). `GetMean`, `GetSDev` (N-1), `GetMin`, `GetMax`
+  index 0 = this image, 1 = the previous one (the help: it buffers the value after it is updated, and index 0 is "Last"). `GetMean`, `GetSDev` (N-1), `GetMin`, `GetMax`
   and `GetSum` give statistics; `GetCount` the number of values held. This is the way to compare the previous result
   with the current one; the history lives only in the running job.
 - **`ComputeStats(Event, Value, Reset)`:** read it with `GetLatest`, `GetMin`, `GetMax`, `GetMean`, `GetSum`,
@@ -134,7 +136,8 @@ Registers and counters (kept between images):
 - **`Latch(Event, Value)`, `LatchString(Event, String)`, `LatchImage(...)`:** Latch holds a bool, int or float. The
   LatchString help page prints the LatchImage syntax by mistake; its table lists Event and String.
   `LatchImage(Image, X, Y, Theta, X, Y, Width, Height, Angle, Event, Colorize, Show)`; Event must be `$A$0` or a Button.
-- **`StoreData(Event, Data, Steps 1-5000, Reset)`:** a first-in first-out buffer meant for loops: new results go in at
+- **`StoreData(Event, Data, Steps 1-5000, Reset)`:** four arguments in 26.2, Steps default 10 (no Manual or Online Reset
+  as in In-Sight Explorer). A first-in first-out buffer meant for loops: new results go in at
   index 0 and push the others down; the Reset clears it (pass GetLoopReset of the loop); not saved with the job, so it
   is emptied on every job load. It cannot hold images.
 - **`Repeat(Event, Iterations 0-5000, Cells)`** runs the cells Iterations + 1 times; **`RepeatUntil(Event, Exit, Max,

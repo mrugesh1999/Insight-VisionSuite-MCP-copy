@@ -2,17 +2,40 @@
 
 ## Unreleased
 
-- **The bench follows the installed 26.2 help where it had guessed (issue #39).** Read through the connector's
-  `lookup_function` on the PC: ClockedMax and ClockedMin reset to -9999999 and 9999999 by default within +/-9999999
-  (not -16777216 for both); SortBlobs takes every Sort By (0 Y, 1 X, 2 Angle, 3 Angular Distance, 4 Distance, 5 Grid
-  Y, 6 Grid X, 7 Width, 8 Height), not only 4; WriteDiscrete returns #ERR for a value wider than its bits instead of
-  masking it; ReadLatchedUserDataBuffer checks its Protocol and Byte/Word Order (0-3 or 100); Filter 5 Edge Magnitude
-  is a dilation minus an erosion (it was a Sobel gradient), 22 Optical Density is 100 log(255) - 100 log(pixel), 24
-  Stretch has no Auto Threshold, and 25 Threshold Range keeps the pixel value inside Min to Max unless Auto Threshold
-  is on. The reference cards say the same, citing the help. Still open in #39: what the help does not say (Minimum's
-  default, TCP Packet 4, FormatOutputBuffer's #ERR field, the Filter details it leaves out, EditPoint and composite
-  Polygon state layouts, the edge tools' scan direction and bench versions of Caliper and InspectEdge), which need a
-  Vision Suite run or a camera.
+- **The bench is checked against Vision Suite, value by value (issue #39).** Two check jobs on the 26.2 emulator
+  (synthetic images, 67 Filter cells, every SortBlobs code, registers triggered five times), the bench run on the same
+  designs: 1,355 values compared, and after the fixes below all agree except the order of blobs of equal width or
+  height and 2 pixels in 8,824 on a ring-shaped region. What Vision Suite does differently from what the bench (and in
+  places the help) said:
+  - **Refused forms are errors in the dry run.** `GetPixelValue` takes six arguments (Image, Fixture X, Y, Theta, Point
+    X, Y), not the help's three; `SortBlobs` its fixture as three numbers; `DetectBlobs` and `ExtractHistogram` need
+    their External Region argument (the 19- and 11-argument forms of older jobs are refused); `Minimum`, `Maximum`,
+    `ClockedMin`, `ClockedMax` and `ClockedSum` need their Preset; `StoreData` takes four arguments. These were
+    warnings or passed unseen, and the paste then failed with "WebException: NotFound".
+  - **Registers:** `Maximum` and `Minimum` include this image's value; `ClockedMax`, `ClockedMin` and `ClockedSum` read
+    the value from before the trigger (one image behind). The bench had the two pairs the other way round, as the help
+    words them.
+  - **Filter:** gradients are the difference of the two neighbours (11 on horizontal edges, 12 on vertical ones, 10 the
+    larger; they were Sobel sums with 11 and 12 swapped); High Pass is (pixel - local mean) shifted right by one plus
+    128; Sharpen's smoothing reaches Smoothness pixels (1-6-1, 1-4-6-4-1, ...) and its Threshold does nothing;
+    Threshold Range turns the rest white, the band black with Auto Threshold, swapped when Min is above Max; Stretch
+    rounds down; Greyscale Distance's automatic level is the automatic Binarize threshold, not the mean; an even
+    kernel is #ERR for every type; `GetThresh` reads only a Binarize filter's Threshold parameter.
+  - **SortBlobs:** every Sort By (0 Y, 1 X, 2 Angle, 3 Angular Distance from the Y axis, 4 Distance, 5 Grid Y, 6 Grid
+    X with rows and columns grouped as Vision Suite groups them, 7 Width, 8 Height), a turned fixture, Number to Sort 0
+    giving one blob.
+  - From the installed help (`lookup_function`): `WriteDiscrete` returns #ERR for a value wider than its bits,
+    `ReadLatchedUserDataBuffer` checks its Protocol and Byte/Word Order, Edge Magnitude is a dilation minus an erosion,
+    Optical Density is 100 log(255) - 100 log(pixel).
+  - **`record=true` run live for the first time:** the demo on its ten images, then benched against the recording. The
+    decision layer gave 2,627 of 2,627 values identical, the bench's PatMax found the same rings within 0.2 px, and its
+    ring-slice histograms were within 1 grey level. "Check against the recording" now lists the differences per
+    function and compares what a locator found as a set (in found order it read as hundreds of pixels, the two
+    finders listing the same rings in a different order).
+  - `bench_design show=` always lists the cells asked for (results used to push them off the line), and `--vs
+    openimage` loads an image file. The function-notes card holds the measurements.
+  Still open in #39: the edge tools' scan direction and bench versions of Caliper and InspectEdge, the EditPoint and
+  composite Polygon state layouts, what TCP Packet 4 sends, and the two rows that need a camera.
 - **Builds set the Job Pass/Fail cell.** It is a job setting no paste carries, so every build from a blank job left
   Sensor > Job Status Settings > Watch Cell empty and the result named a step for the user. Now the build sets it before
   its one save, in about 3 s with no mouse or keys: the pass result, failing on #ERR, < 0 and = 0, or what the new design

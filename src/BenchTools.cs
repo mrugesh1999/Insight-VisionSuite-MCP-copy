@@ -947,53 +947,88 @@ namespace IsvsMcp
             return BVal.S(new BStruct { Type = "Fixtures", Found = found });
         }
 
-        /// <summary>SortBlobs(Blobs, Number to Sort, Sort By, Fixture, Show), every Sort By of the 26.2 help, on the blobs'
-        /// centres in the fixture's coordinates: 0 Y and 1 X from small to large, 2 Angle (0 to 360, counter-clockwise from
-        /// the fixture's Y axis), 3 Angular Distance (absolute angle from its X axis), 4 Distance from its origin, 5 Grid Y
-        /// (Y first, then X), 6 Grid X (X first, then Y), 7 Width and 8 Height from the largest. Number to Sort 0 keeps
-        /// them all.</summary>
+        /// <summary>
+        /// SortBlobs(Blobs, Number to Sort, Sort By, Fixture X, Y, Theta, Show): seven arguments (Vision Suite refuses a
+        /// Point or Fixture cell in the fixture's place). As measured in Vision Suite on 2026-11-10, on the blobs' centres
+        /// in the fixture's coordinates: 0 Y and 1 X from small to large (signed), 2 Angle (0 to 360 from the fixture's Y
+        /// axis towards its X axis), 3 Angular Distance (the same angle as -180 to 180, by its absolute value: from the Y
+        /// axis, not the X axis the help names), 4 Distance from the origin, 5 Grid Y (rows, then X) and 6 Grid X (columns,
+        /// then Y), 7 Width and 8 Height from the largest. In a grid sort two blobs share a row or column while they lie
+        /// closer along the grid's axis than the smaller one is wide (5 px blobs 4 px apart did, 6 px apart did not; 21 px
+        /// blobs: 16 px did, 24 px did not; a 5 px blob 25 px from the centre of a 264 px one did not).
+        /// Number to Sort 0 gives one blob, as 1 does. Another Sort By gives no blobs. Blobs of equal width or height
+        /// come out in an order of Vision Suite's own, not the incoming one: the bench keeps the incoming order.
+        /// </summary>
         static BVal SortBlobs(BVal[] av, BenchEval ev)
         {
-            if (av.Length < 1 || av[0].Kind != BKind.Struct || av[0].Obj.Items == null) return BVal.E("SortBlobs needs Blobs");
+            if (av.Length != 7) return BVal.E("Error in input arguments: SortBlobs takes Blobs, Number to Sort, Sort By, Fixture X, Y, Theta, Show");
+            if (av[0].Kind != BKind.Struct || av[0].Obj.Items == null) return av[0].IsError ? av[0] : BVal.E("SortBlobs needs Blobs");
+            for (int i = 1; i < 7; i++) if (av[i].IsError) return av[i];
             int by = (int)Arg(av, 2, 0);
-            if (by < 0 || by > 8) return BVal.E("Input argument is out of range: Sort By " + by + " (0-8)");
             var b = av[0].Obj;
-            double fx = 0, fy = 0, ft = 0;
-            if (av.Length > 3 && av[3].Kind == BKind.Struct) { fx = av[3].Obj.X; fy = av[3].Obj.Y; ft = Rad(av[3].Obj.Angle); }
+            if (by < 0 || by > 8) return BVal.S(new BStruct { Type = "Blobs", Items = new List<Dictionary<string, double>>(), Outlines = new List<float[]>(), F = b.F });
+            double fx = Arg(av, 3, 0), fy = Arg(av, 4, 0), ft = Rad(Arg(av, 5, 0));
             double cos = Math.Cos(ft), sin = Math.Sin(ft);
-            Func<int, double> u = i => (b.Items[i]["x"] - fx) * cos + (b.Items[i]["y"] - fy) * sin;
-            Func<int, double> v = i => (b.Items[i]["y"] - fy) * cos - (b.Items[i]["x"] - fx) * sin;
-            Func<int, double> angle = i => { double d = Deg(Math.Atan2(u(i), v(i))); return d < 0 ? d + 360 : d; };
+            // the fixture's axes as Vision Suite sorts by them: Theta 90 puts +X up the image and +Y to its right
+            Func<int, double> u = i => (b.Items[i]["x"] - fx) * cos - (b.Items[i]["y"] - fy) * sin;
+            Func<int, double> v = i => (b.Items[i]["x"] - fx) * sin + (b.Items[i]["y"] - fy) * cos;
+            Func<int, double> signed = i => Deg(Math.Atan2(u(i), v(i)));
+            Func<int, double> angle = i => { double d = signed(i); return d < 0 ? d + 360 : d; };
+            // a blob's extent along the fixture's X (alongX) or Y axis
+            Func<int, bool, double> extent = (i, alongX) =>
+            {
+                double w = b.Items[i]["width"], h = b.Items[i]["height"], c = Math.Abs(cos), sn = Math.Abs(sin);
+                return alongX ? w * c + h * sn : w * sn + h * c;
+            };
             var all = Enumerable.Range(0, b.Items.Count);
-            IEnumerable<int> sorted;
+            List<int> order;
             switch (by)
             {
-                case 0: sorted = all.OrderBy(v); break;
-                case 1: sorted = all.OrderBy(u); break;
-                case 2: sorted = all.OrderBy(angle); break;
-                case 3: sorted = all.OrderBy(i => Math.Abs(Deg(Math.Atan2(v(i), u(i))))); break;
-                case 4: sorted = all.OrderBy(i => Sq(u(i)) + Sq(v(i))); break;
-                case 5: sorted = all.OrderBy(v).ThenBy(u); break;
-                case 6: sorted = all.OrderBy(u).ThenBy(v); break;
-                case 7: sorted = all.OrderByDescending(i => b.Items[i]["width"]); break;
-                default: sorted = all.OrderByDescending(i => b.Items[i]["height"]); break;
+                case 0: order = all.OrderBy(v).ToList(); break;
+                case 1: order = all.OrderBy(u).ToList(); break;
+                case 2: order = all.OrderBy(angle).ToList(); break;
+                case 3: order = all.OrderBy(i => Math.Abs(signed(i))).ToList(); break;
+                case 4: order = all.OrderBy(i => Sq(u(i)) + Sq(v(i))).ToList(); break;
+                case 5: order = GridOrder(all.OrderBy(v).ToList(), v, i => extent(i, false), u); break;
+                case 6: order = GridOrder(all.OrderBy(u).ToList(), u, i => extent(i, true), v); break;
+                case 7: order = all.OrderByDescending(i => b.Items[i]["width"]).ToList(); break;
+                default: order = all.OrderByDescending(i => b.Items[i]["height"]).ToList(); break;
             }
-            int n = (int)Arg(av, 1, 0);
-            var order = sorted.ToList();
-            if (n > 0) order = order.Take(n).ToList();
+            order = order.Take(Math.Max(1, (int)Arg(av, 1, 0))).ToList();
             return BVal.S(new BStruct { Type = "Blobs", Items = order.Select(i => b.Items[i]).ToList(), Outlines = order.Select(i => b.Outlines[i]).ToList(), F = b.F });
         }
 
-        /// <summary>GetPixelValue(Image, Fixture, Point): the grey level of the pixel under the point.</summary>
+        /// <summary>Rows (or columns) of a grid sort: blobs in the order of the grid's axis, a blob joining the row of the
+        /// one before it while it lies closer to it than the smaller of the two is wide; each row is then sorted along the
+        /// other axis.</summary>
+        static List<int> GridOrder(List<int> along, Func<int, double> pos, Func<int, double> extent, Func<int, double> across)
+        {
+            var order = new List<int>();
+            var row = new List<int>();
+            foreach (var i in along)
+            {
+                if (row.Count > 0 && pos(i) - pos(row[row.Count - 1]) >= Math.Min(extent(i), extent(row[row.Count - 1])))
+                {
+                    order.AddRange(row.OrderBy(across));
+                    row.Clear();
+                }
+                row.Add(i);
+            }
+            order.AddRange(row.OrderBy(across));
+            return order;
+        }
+
+        /// <summary>GetPixelValue(Image, Fixture X, Y, Theta, Point X, Y): the grey level of the pixel under the point, which
+        /// is given in the fixture's coordinates. Six arguments, X before Y: the help's line (Image, Fixture, Point) names
+        /// the groups, and Vision Suite refuses the three-argument form and a Point cell in it (measured 2026-11-10).</summary>
         static BVal PixelValue(BVal[] av)
         {
-            var g = ImageOf(av.Length > 0 ? av[0] : null);
-            if (g == null) return BVal.E("GetPixelValue: no image");
-            var p = av.Length > 2 && av[2].Kind == BKind.Struct ? av[2].Obj : null;
-            if (p == null) return BVal.E("GetPixelValue needs a Point");
-            double x = p.X, y = p.Y;
-            if (av[1].Kind == BKind.Struct && p.Type != "Point") { var f = av[1].Obj; var q = Place(new BStruct { Type = "Point", X = x, Y = y }, new[] { f.X, f.Y, f.Angle }); x = q.X; y = q.Y; }
-            int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y);
+            if (av.Length != 6) return BVal.E("Error in input arguments: GetPixelValue takes Image, Fixture X, Y, Theta, Point X, Point Y");
+            var g = ImageOf(av[0]);
+            if (g == null) return av[0].IsError ? av[0] : BVal.E("GetPixelValue: no image");
+            for (int i = 1; i < 6; i++) if (av[i].IsError) return av[i];
+            var q = Place(new BStruct { Type = "Point", X = Arg(av, 4, 0), Y = Arg(av, 5, 0) }, FixtureOf(av, 1));
+            int ix = (int)Math.Floor(q.X), iy = (int)Math.Floor(q.Y);
             if (ix < 0 || iy < 0 || ix >= g.Width || iy >= g.Height) return BVal.E("GetPixelValue: the point is off the image");
             return BVal.N(g.Px[iy * g.Width + ix]);
         }
@@ -1075,8 +1110,13 @@ namespace IsvsMcp
         /// around them, reaching back from the region's edge; Greyscale Distance is the distance from the threshold level
         /// (the region's mean with Auto Threshold; GetThresh reads it); Local Median Normalization is (pixel - local
         /// median) shifted right by one, plus 128; Optical Density inverts the pixel values on a logarithmic scale; Sharpen
-        /// adds Gain times the difference from a Gaussian of width Smoothness. Cognex's own details (edge handling, the
-        /// Gaussian's exact width, the auto Binarize threshold) are its own.
+        /// adds Gain times the difference from a smoothed copy. Checked against Vision Suite on two test images
+        /// (2026-11-10, function-notes card): the gradients are plain differences of the two neighbours (11 across rows:
+        /// horizontal edges; 12 across columns; 10 the larger of the two), High Pass is (pixel - local mean) shifted right
+        /// by one, plus 128, Threshold Range puts white outside Min to Max (black when Min is above Max), Stretch rounds
+        /// down, Greyscale Distance's automatic level is the automatic Binarize threshold, an even kernel is #ERR for every
+        /// type, and GetThresh reads only a Binarize filter's Threshold parameter. Cognex's edge handling at the region's
+        /// border is its own.
         /// </summary>
         static BVal FilterImage(BVal[] av, BenchEval ev)
         {
@@ -1084,7 +1124,10 @@ namespace IsvsMcp
             if (g == null) return BVal.E("Filter: no image");
             var r = Place(new BStruct { Type = "Region", X = Arg(av, 4, 0), Y = Arg(av, 5, 0), W = Arg(av, 6, 0), H = Arg(av, 7, 0), Angle = Arg(av, 8, 0) }, FixtureOf(av, 1));
             int type = (int)Arg(av, 9, 0);
-            int kr = Math.Max(1, Math.Min(25, (int)Arg(av, 10, 3))) | 1, kc = Math.Max(1, Math.Min(25, (int)Arg(av, 11, 3))) | 1;
+            int kr = Math.Max(1, Math.Min(25, (int)Arg(av, 10, 3))), kc = Math.Max(1, Math.Min(25, (int)Arg(av, 11, 3)));
+            // an even kernel is an error whatever the type, the columns named first (as Vision Suite words it)
+            if (kc % 2 == 0) return BVal.E("The Kernel Columns parameter must be an odd number.");
+            if (kr % 2 == 0) return BVal.E("The Kernel Rows parameter must be an odd number.");
             bool auto = Arg(av, 12, 0) != 0;
             double thr = Arg(av, 13, 128), mn = Arg(av, 14, 0), mx = Arg(av, 15, 255), gain = Arg(av, 16, 1);
             // every documented type (function catalog): 0-15 and 17-26, there is no 16
@@ -1111,18 +1154,22 @@ namespace IsvsMcp
             switch (type)
             {
                 case 0:
-                    usedThr = auto ? ImageTools.Otsu(hist) + 1 : thr;
-                    dst = src.Select(v => v >= usedThr ? 255f : 0f).ToArray();
-                    break;
+                    {
+                        // GetThresh reads the Threshold parameter, also when the automatic one decides
+                        double level = auto ? ImageTools.Otsu(hist) + 1 : thr;
+                        usedThr = thr;
+                        dst = src.Select(v => v >= level ? 255f : 0f).ToArray();
+                        break;
+                    }
                 case 1: dst = Sub(Close(src, w, h, kr, kc), src); break;
                 case 2: dst = src.Select(v => (float)Math.Max(mn, Math.Min(mx, v))).ToArray(); break;
                 case 3: dst = Close(src, w, h, kr, kc); break;
                 case 4: dst = MinMax(src, w, h, kr, kc, true); break;
                 // Edge Magnitude: the difference between a dilation and an erosion
                 case 5: dst = Sub(MinMax(src, w, h, kr, kc, true), MinMax(src, w, h, kr, kc, false)); break;
-                case 10: dst = Sobel(src, w, h, 0); break;
-                case 11: dst = Sobel(src, w, h, 1); break;
-                case 12: dst = Sobel(src, w, h, 2); break;
+                case 10: dst = Gradient(src, w, h, 0); break;
+                case 11: dst = Gradient(src, w, h, 1); break;
+                case 12: dst = Gradient(src, w, h, 2); break;
                 case 6:
                     {
                         var cdf = new double[256];
@@ -1136,20 +1183,15 @@ namespace IsvsMcp
                 case 9: dst = FillHoles(src, inside, w, h, false); break;
                 case 13:
                     {
-                        // Greyscale Distance: each pixel's distance from the threshold level (the help's example: 100 at
-                        // threshold 25 gives 75); Auto Threshold takes the region's mean grey level; GetThresh reads it
-                        if (auto)
-                        {
-                            double n = 0, sum = 0;
-                            for (int k = 0; k < 256; k++) { n += hist[k]; sum += (double)k * hist[k]; }
-                            usedThr = n > 0 ? Math.Round(sum / n) : thr;
-                        }
-                        else usedThr = thr;
-                        var level = usedThr;
+                        // Greyscale Distance: each pixel's distance from the threshold level, either side of it (the help's
+                        // example: 100 at threshold 25 gives 75); Auto Threshold takes the automatic Binarize threshold of the
+                        // region (not its mean); GetThresh gives #ERR on this type
+                        double level = auto ? ImageTools.Otsu(hist) + 1 : thr;
                         dst = src.Select(v => (float)Math.Abs(v - level)).ToArray();
                         break;
                     }
-                case 14: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => v - lp[k] + 128).ToArray(); break; }
+                // High Pass: the local mean (rounded) subtracted, the difference shifted right by one, plus 128
+                case 14: { var lp = Box(src, w, h, kr, kc); dst = src.Select((v, k) => (float)(Math.Floor((v - Math.Round(lp[k], MidpointRounding.AwayFromZero)) / 2.0) + 128)).ToArray(); break; }
                 case 15: dst = src.Select(v => 255 - v).ToArray(); break;
                 case 17: dst = Median(src, w, h, kr, kc); break;
                 // Local Median Normalization: the local median subtracted, the difference shifted right by one, plus 128
@@ -1165,23 +1207,31 @@ namespace IsvsMcp
                     }
                 case 23:
                     {
-                        // Sharpen: Gain 0-10 (default 1) times the difference from a Gaussian smoothing whose width
-                        // Smoothness 1-4 (default 1) sets; the bench takes the Gaussian's sigma as Smoothness pixels
-                        double smooth = Math.Max(1, Math.Min(4, Arg(av, 17, 1)));
-                        var lp = Gauss(src, w, h, smooth);
+                        // Sharpen: Gain 0-10 (default 1) times the difference from a smoothed copy, which is rounded first;
+                        // Smoothness 1-4 (default 1) is the reach of the smoothing in pixels (SharpenKernel). The Threshold
+                        // changed nothing in Vision Suite (0, 40 and 255 gave the same picture)
+                        int smooth = (int)Math.Max(1, Math.Min(4, Math.Round(Arg(av, 17, 1))));
+                        var lp = Smooth(src, w, h, SharpenKernel(smooth));
                         double gn = Math.Max(0, Math.Min(10, gain));
-                        dst = src.Select((v, k) => (float)(v + gn * (v - lp[k]))).ToArray();
+                        dst = src.Select((v, k) => (float)(v + gn * (v - Math.Floor(lp[k] + 0.5)))).ToArray();
                         break;
                     }
                 case 24:
                     {
-                        // Stretch: Min to Max onto 0 to 255 (Auto Threshold is not one of its parameters)
+                        // Stretch: Min to Max onto 0 to 255, rounded down (Auto Threshold is not one of its parameters)
                         double span = Math.Max(1, mx - mn);
-                        dst = src.Select(v => (float)(255 * (v - mn) / span)).ToArray();
+                        dst = src.Select(v => (float)Math.Floor(255 * (v - mn) / span)).ToArray();
                         break;
                     }
-                // Threshold Range: inside Min to Max a pixel keeps its value (foreground with Auto Threshold), the rest is background
-                case 25: dst = src.Select(v => v >= mn && v <= mx ? (auto ? 255f : v) : 0f).ToArray(); break;
+                case 25:
+                    {
+                        // Threshold Range: from Min to Max (both included) a pixel keeps its value and the rest turns white;
+                        // with Auto Threshold the band turns black instead. Min above Max swaps the two colours
+                        double lo = Math.Min(mn, mx), hi = Math.Max(mn, mx);
+                        float outside = mn > mx ? 0f : 255f;
+                        dst = src.Select(v => v >= lo && v <= hi ? (auto ? 255f - outside : v) : outside).ToArray();
+                        break;
+                    }
                 default: dst = Sub(src, Open(src, w, h, kr, kc)); break;   // 26 top hat
             }
             var outImg = new GrayImage { Width = g.Width, Height = g.Height, Px = (byte[])g.Px.Clone(), Format = g.Format };
@@ -1190,7 +1240,7 @@ namespace IsvsMcp
                 {
                     if (!inside[y * w + x]) continue;
                     double v = dst[y * w + x];
-                    outImg.Px[(y0 + y) * g.Width + x0 + x] = (byte)Math.Max(0, Math.Min(255, Math.Round(v)));
+                    outImg.Px[(y0 + y) * g.Width + x0 + x] = (byte)Math.Max(0, Math.Min(255, Math.Floor(v + 0.5)));
                 }
             var res = new BStruct { Type = "Image", Image = outImg, F = new Dictionary<string, double>() };
             if (!double.IsNaN(usedThr)) res.F["thresh"] = usedThr;
@@ -1243,32 +1293,6 @@ namespace IsvsMcp
         }
 
         /// <summary>A Gaussian smoothing of standard deviation sigma (pixels), in two passes, edges repeated.</summary>
-        static float[] Gauss(float[] s, int w, int h, double sigma)
-        {
-            int r = (int)Math.Ceiling(3 * sigma);
-            var k = new double[2 * r + 1];
-            double total = 0;
-            for (int i = -r; i <= r; i++) { k[i + r] = Math.Exp(-i * i / (2 * sigma * sigma)); total += k[i + r]; }
-            for (int i = 0; i < k.Length; i++) k[i] /= total;
-            var t = new float[s.Length];
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    double a = 0;
-                    for (int i = -r; i <= r; i++) a += k[i + r] * s[y * w + Math.Max(0, Math.Min(w - 1, x + i))];
-                    t[y * w + x] = (float)a;
-                }
-            var o = new float[s.Length];
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    double a = 0;
-                    for (int i = -r; i <= r; i++) a += k[i + r] * t[Math.Max(0, Math.Min(h - 1, y + i)) * w + x];
-                    o[y * w + x] = (float)a;
-                }
-            return o;
-        }
-
         static float[] Sub(float[] a, float[] b) { var r = new float[a.Length]; for (int k = 0; k < a.Length; k++) r[k] = a[k] - b[k]; return r; }
         static float[] Open(float[] s, int w, int h, int kr, int kc) { return MinMax(MinMax(s, w, h, kr, kc, false), w, h, kr, kc, true); }
         static float[] Close(float[] s, int w, int h, int kr, int kc) { return MinMax(MinMax(s, w, h, kr, kc, true), w, h, kr, kc, false); }
@@ -1349,17 +1373,59 @@ namespace IsvsMcp
         }
 
         /// <summary>Sobel magnitude (0), |horizontal| (1) or |vertical| (2) gradient, scaled to 0-255.</summary>
-        static float[] Sobel(float[] s, int w, int h, int which)
+        /// <summary>The gradient filters as Vision Suite makes them: the difference of the two neighbours across the rows
+        /// (which 1: Gradient Horizontal, bright on horizontal edges), across the columns (2: Gradient Vertical), or the
+        /// larger of the two (0: Gradient Full). A step of 100 grey levels reads 100 on both sides of it.</summary>
+        static float[] Gradient(float[] s, int w, int h, int which)
         {
             var o = new float[s.Length];
             Func<int, int, float> at = (x, y) => s[Math.Max(0, Math.Min(h - 1, y)) * w + Math.Max(0, Math.Min(w - 1, x))];
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                 {
-                    double gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1);
-                    double gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1);
-                    double v = which == 1 ? Math.Abs(gx) : which == 2 ? Math.Abs(gy) : Math.Sqrt(gx * gx + gy * gy);
-                    o[y * w + x] = (float)(v / 4);
+                    float gx = Math.Abs(at(x + 1, y) - at(x - 1, y)), gy = Math.Abs(at(x, y + 1) - at(x, y - 1));
+                    o[y * w + x] = which == 1 ? gy : which == 2 ? gx : Math.Max(gx, gy);
+                }
+            return o;
+        }
+
+        /// <summary>
+        /// Sharpen's smoothing, from the picture of one bright pixel in Vision Suite: Smoothness 1 is 1-6-1 over 8,
+        /// 2 is 1-4-6-4-1 over 16 (both exact), 3 reaches three pixels (6-15-27-32-27-15-6 over 128 fits every value
+        /// read) and 4 four pixels (close to a Gaussian of sigma 2.3). Used along the rows, then along the columns.
+        /// </summary>
+        static double[] SharpenKernel(int smoothness)
+        {
+            double[] k;
+            switch (smoothness)
+            {
+                case 1: k = new double[] { 1, 6, 1 }; break;
+                case 2: k = new double[] { 1, 4, 6, 4, 1 }; break;
+                case 3: k = new double[] { 6, 15, 27, 32, 27, 15, 6 }; break;
+                default: k = Enumerable.Range(-4, 9).Select(i => Math.Exp(-i * i / (2 * 2.3 * 2.3))).ToArray(); break;
+            }
+            double total = k.Sum();
+            return k.Select(x => x / total).ToArray();
+        }
+
+        static float[] Smooth(float[] s, int w, int h, double[] k)
+        {
+            int r = k.Length / 2;
+            var t = new float[s.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double a = 0;
+                    for (int i = -r; i <= r; i++) a += k[i + r] * s[y * w + Math.Max(0, Math.Min(w - 1, x + i))];
+                    t[y * w + x] = (float)a;
+                }
+            var o = new float[s.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double a = 0;
+                    for (int i = -r; i <= r; i++) a += k[i + r] * t[Math.Max(0, Math.Min(h - 1, y + i)) * w + x];
+                    o[y * w + x] = (float)a;
                 }
             return o;
         }

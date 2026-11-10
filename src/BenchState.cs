@@ -29,6 +29,38 @@ namespace IsvsMcp
             return double.IsNaN(d) ? fallback : d;
         }
 
+        /// <summary>The Value a register read before this event updated it: what the cell held on the image before. On the
+        /// first image that is a counter's Preset (Count, Accumulate and the clocked registers start there) and otherwise
+        /// the value itself: exact for a constant or a setting, while Vision Suite takes what the cell held when the job
+        /// was saved.</summary>
+        static BVal Before(BenchEval ev, string key, BVal[] av, List<Node> args)
+        {
+            object prev;
+            var now = av.Length > 1 ? av[1] : null;
+            BVal before;
+            if (ev.State.TryGetValue("before|" + key, out prev)) before = prev as BVal;
+            else before = StartOf(ev, args.Count > 1 ? args[1] : null) ?? now;
+            ev.State["before|" + key] = now;
+            return before;
+        }
+
+        /// <summary>What a referenced counter or register holds before the first image: its Preset. Null for any other cell.</summary>
+        static BVal StartOf(BenchEval ev, Node value)
+        {
+            var r = value as RefNode;
+            var cell = r == null ? null : ev.Sheet.CellAt(Norm(r.Addr));
+            if (cell == null || string.IsNullOrEmpty(cell.Expression)) return null;
+            CallNode call;
+            try { call = Parse(cell.Expression) as CallNode; } catch (ToolException) { return null; }
+            if (call == null) return null;
+            switch (call.Name.ToLowerInvariant())
+            {
+                case "count": case "accumulate": case "clockedsum":
+                    return call.Args.Count > 3 && call.Args[3] is NumNode ? BVal.N(((NumNode)call.Args[3]).V) : BVal.N(0);
+                default: return null;
+            }
+        }
+
         static BVal Stateful(string name, string fn, List<Node> args, BenchEval ev)
         {
             // the arguments are read as they are: an error in the Value is what CountPassFail counts as an error
@@ -131,27 +163,31 @@ namespace IsvsMcp
                     }
                 case "clockedsum":
                     {
-                        // ClockedSum(Event, Value, Reset, Preset): samples before the update, so it shows the sum of the
-                        // values before this one (-9999999 to 9999999); a Reset takes effect at once
+                        // ClockedSum(Event, Value, Reset, Preset): adds the value the cell held before this event updated it
+                        // (measured in Vision Suite, 2026-11-10: a counter going 1..5 summed to 10, a constant 7 to 35)
                         double preset = NumOr(av.Length > 3 ? av[3] : null, 0), sum = held is double ? (double)held : preset;
-                        if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) { ev.State[key] = preset; return BVal.N(preset); }
-                        double shown = sum;
-                        if (fires && av.Length > 1 && !av[1].IsError) { sum = Math.Max(-9999999, Math.Min(9999999, sum + NumOr(av[1], 0))); ev.State[key] = sum; }
-                        return BVal.N(shown);
+                        if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) { ev.State[key] = preset; Before(ev, key, av, args); return BVal.N(preset); }
+                        if (fires)
+                        {
+                            var before = Before(ev, key, av, args);
+                            if (before != null && !before.IsError) sum = Math.Max(-9999999, Math.Min(9999999, sum + NumOr(before, 0)));
+                            ev.State[key] = sum;
+                        }
+                        return BVal.N(sum);
                     }
                 case "clockedmax":
                 case "clockedmin":
                     {
-                        // ClockedMax / ClockedMin(Event, Value, Reset, Preset): running extremes that sample the value after it
-                        // is updated (unlike Maximum and Minimum), so they include this image's; Reset forces the register
-                        // back to Preset (-9999999 to 9999999; default -9999999 for ClockedMax, 9999999 for ClockedMin: help 26.2)
+                        // ClockedMax / ClockedMin(Event, Value, Reset, Preset): running extremes of the value as it was before
+                        // this event updated it, so they are one image behind (measured: a counter at 5 gave 4 and 0). The
+                        // help words it the other way round, as it does for Maximum and Minimum
                         bool max = fn == "clockedmax";
                         double preset = NumOr(av.Length > 3 ? av[3] : null, max ? -9999999 : 9999999), ext = held is double ? (double)held : preset;
                         if (fires)
                         {
+                            var before = Before(ev, key, av, args);
                             if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) ext = preset;
-                            else if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); }
-                            ext = Math.Max(-9999999, Math.Min(9999999, ext));
+                            else if (before != null && !before.IsError) { double v = NumOr(before, ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); }
                             ev.State[key] = ext;
                         }
                         return BVal.N(ext);
@@ -159,17 +195,17 @@ namespace IsvsMcp
                 case "maximum":
                 case "minimum":
                     {
-                        // Maximum / Minimum(Event, Value, Reset, Preset): running extremes that sample before the update (they
-                        // show the extreme of the values before this one); Maximum's Preset defaults to -9999999
+                        // Maximum / Minimum(Event, Value, Reset, Preset): running extremes that include this image's value
+                        // (measured: a counter at 5 gave 5 and 1)
                         bool max = fn == "maximum";
                         double preset = NumOr(av.Length > 3 ? av[3] : null, max ? -9999999 : 9999999), ext = held is double ? (double)held : preset;
-                        double shown = ext;
                         if (fires)
                         {
-                            if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) { ev.State[key] = preset; return BVal.N(preset); }
-                            if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); ev.State[key] = ext; }
+                            if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) ext = preset;
+                            else if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); }
+                            ev.State[key] = ext;
                         }
-                        return BVal.N(shown);
+                        return BVal.N(ext);
                     }
                 case "storedata":
                     {

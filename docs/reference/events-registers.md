@@ -2,7 +2,7 @@
 id: events-registers
 title: Time, registers and events in In-Sight spreadsheet jobs
 covers: Event, event codes, $A$0, Acquisition Job Complete, AutoFocus Complete, Online/Offline, Discrete input events, External events, Button events, Timer, SetEvent, Trigger, Sleep, Now, GetClock, GetExposureTimestamp, GetElapsedTime, GetTime, GetAllTime, SetJobTimeOut, GetJobTimeOutRemaining, GetOnline, Count, CountPassFail, Accumulate, ClockedSum, Maximum, Minimum, ShiftRegister, GetValue, ComputeStats, Latch, LatchString, LatchImage, StoreData, Repeat, RepeatUntil, OneShot, ReadDiscrete, WriteDiscrete, ReadLatchedUserDataBuffer, cell states, enable conditions, previous versus current result, image sequencing, robot handshake, PLC commands, self-learning limits, counters, statistics, cycle time, watchdog, time stamps, output timing, reject tracking, scheduled actions, bursts, retakes, routing, debounce
-sources: installed In-Sight 26.2 help (revision 26.2.0.88, 2026-08-08; read through the connector 2026-11-05 for ClockedMax, ClockedMin, Minimum, ClockedSum, StoreData, ShiftRegister, WriteDiscrete, ReadLatchedUserDataBuffer); Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (ClockedMax/ClockedMin, StoreData, RepeatUntil); review of the user's own Vision Suite jobs (101 jobs, 85 with cells, firmware 24.2-26.2; anonymised, counts only)
+sources: installed In-Sight 26.2 help (revision 26.2.0.88, 2026-08-08; read through the connector 2026-11-05 for ClockedMax, ClockedMin, Minimum, ClockedSum, StoreData, ShiftRegister, WriteDiscrete, ReadLatchedUserDataBuffer); registers triggered in Vision Suite on the 26.2 emulator, 2026-11-10 (function-notes card); Vision Suite 25.2 spreadsheet help on docs.cognex.com, read 2026-11-03 (ClockedMax/ClockedMin, StoreData, RepeatUntil); review of the user's own Vision Suite jobs (101 jobs, 85 with cells, firmware 24.2-26.2; anonymised, counts only)
 ---
 # Time, registers and events in In-Sight spreadsheet jobs
 
@@ -28,10 +28,11 @@ only; "(inferred)" means neither says it, so check it on the target camera, Onli
   `Event(code)`, or a `Button` cell. A button click raises two events: press (0 to 1) and release (1 to 0).
 - An event-driven cell reads the current values of the cells it references. With `E1 Event(1)`, a cell
   `WriteDiscrete(E1, ...)` writes this inspection's result after the whole job has run.
-- Clocked functions run first in the execution order because they need old data. `Accumulate` and `ShiftRegister`
-  store the value after it is updated on the event; `ClockedSum`, `Maximum` and `Minimum` sample it before, so they see
-  the previous value. `Accumulate` and `ClockedSum` are swapped compared with In-Sight Explorer: the Job Converter
-  handles that, hand-copied formulas do not.
+- Clocked functions run first in the execution order because they need old data. `Accumulate`, `ShiftRegister`,
+  `Maximum` and `Minimum` take the value after it is updated on the event; `ClockedSum`, `ClockedMax` and `ClockedMin`
+  take it before, so they see the previous value (measured in Vision Suite, function-notes card; the help words
+  Maximum, Minimum, ClockedMax and ClockedMin the other way round). `Accumulate` and `ClockedSum` are swapped compared
+  with In-Sight Explorer: the Job Converter handles that, hand-copied formulas do not.
 - Reference the event source itself (`$A$0` or the Event cell). Known issue ISPROD-13536: a cell does not update when
   it references an image (event) indirectly. The stock snippets pass an alias cell (`T38 $A$0`) as the WriteImage
   event; use `$A$0` directly (inferred).
@@ -118,17 +119,18 @@ Registers and counters (kept between images):
   Reset button and `GetPassCount`, `GetFailCount`, `GetErrorCount` and `GetTotalCount` cells.
 - **`Accumulate(Event, Value, Reset, Preset)` and `ClockedSum(...)`:** Accumulate keeps a running total after the
   update (-16777216 to 16777216) and resets at the next event; ClockedSum sums before the update (-9999999 to 9999999)
-  and resets immediately.
+  and resets immediately. Measured: after five triggers on a counter Accumulate held 15 (1+2+3+4+5) and ClockedSum 10
+  (0+1+2+3+4); on a constant 7 both held 35. ClockedSum needs all four arguments.
 - **`ClockedMax`, `ClockedMin`, `Maximum`, `Minimum` `(Event, Value, Reset, Preset)`:** running extremes over an
-  unbounded interval. Maximum and Minimum sample before the update (they see the previous value); Maximum's Preset
-  defaults to -9999999 (-16777216 to 16777216). ClockedMax and ClockedMin sample the value after it is updated, so they
-  include this image's; Reset forces the register back to Preset, -9999999 to 9999999, default -9999999 for ClockedMax
-  and 9999999 for ClockedMin (26.2 help). Minimum's own page also gives -9999999 as its default, which looks copied from
-  Maximum (a running minimum would never move): the bench takes 9999999 until a Vision Suite run settles it, so pass a
-  Preset. No field job uses them.
+  unbounded interval. All four arguments are needed: Vision Suite refuses the paste without the Preset, so the help's
+  defaults only fill the property sheet (-9999999 for the maxima, 9999999 for ClockedMin; Minimum's page says -9999999,
+  with which a minimum would never move: write 9999999). As measured in Vision Suite (function-notes card), Maximum and
+  Minimum include this image's value, and ClockedMax and ClockedMin read the value from before the trigger, so they
+  are one image behind. The help words it the other way round. A Preset outside the help's range is taken as it is.
+  No field job uses them.
 - **`ShiftRegister(Event, Value, Number of Steps 1-5000, Reset)`:** returns a Delay structure holding the last N values
   (-9999999 to 9999999). After a Reset the first value read fills every step. `GetValue(SR, Index)` reads one value:
-  index 0 = this image, 1 = the previous one (the help: it buffers the value after it is updated, and index 0 is "Last"). `GetMean`, `GetSDev` (N-1), `GetMin`, `GetMax`
+  index 0 = this image, 1 = the previous one (measured: a counter at 5 gave 5 and 4). `GetMean`, `GetSDev` (N-1), `GetMin`, `GetMax`
   and `GetSum` give statistics; `GetCount` the number of values held. This is the way to compare the previous result
   with the current one; the history lives only in the running job.
 - **`ComputeStats(Event, Value, Reset)`:** read it with `GetLatest`, `GetMin`, `GetMax`, `GetMean`, `GetSum`,
@@ -137,7 +139,7 @@ Registers and counters (kept between images):
   LatchString help page prints the LatchImage syntax by mistake; its table lists Event and String.
   `LatchImage(Image, X, Y, Theta, X, Y, Width, Height, Angle, Event, Colorize, Show)`; Event must be `$A$0` or a Button.
 - **`StoreData(Event, Data, Steps 1-5000, Reset)`:** four arguments in 26.2, Steps default 10 (no Manual or Online Reset
-  as in In-Sight Explorer). A first-in first-out buffer meant for loops: new results go in at
+  as in In-Sight Explorer: a fifth argument is refused). A first-in first-out buffer meant for loops: new results go in at
   index 0 and push the others down; the Reset clears it (pass GetLoopReset of the loop); not saved with the job, so it
   is emptied on every job load. It cannot hold images.
 - **`Repeat(Event, Iterations 0-5000, Cells)`** runs the cells Iterations + 1 times; **`RepeatUntil(Event, Exit, Max,

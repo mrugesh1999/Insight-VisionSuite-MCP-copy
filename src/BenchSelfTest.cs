@@ -270,7 +270,7 @@ namespace IsvsMcp
                 "C6", "HistMax(B6,0,255)", "B7", "Filter($A$0,0,0,0,0,0,100,100,0,8,3,3,0,0,0,255,1,1,0)");
             var fr = new BenchSheet(fl).Run("f", noisy, null);
             check(n(fr, "C2") == 60 && n(fr, "C3") == 60, "a 3 x 3 median removes the salt noise: " + why(fr, "C2") + " / " + why(fr, "C3"));
-            check(n(fr, "C4") == 255 && n(fr, "C5") > 60 && n(fr, "C5") <= 160, "an automatic binarize makes the bright side white: " + why(fr, "C4") + " at " + why(fr, "C5"));
+            check(n(fr, "C4") == 255 && n(fr, "C5") == 0, "an automatic binarize makes the bright side white, and GetThresh still reads the Threshold parameter: " + why(fr, "C4") + " at " + why(fr, "C5"));
             check(n(fr, "C6") == 195, "invert: " + why(fr, "C6"));
             check(fr.Values["B7"].Kind == BKind.Struct && fr.Missing.Count == 0, "every documented Filter type runs on the bench (Fill Dark Holes)");
 
@@ -278,8 +278,9 @@ namespace IsvsMcp
             // removal, optical density, and no type 16
             var holes = Image(100, 100, (x, y) => x == 90 && y == 90 ? 141 : x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 50 : 200) : 100);
             var lights = Image(100, 100, (x, y) => x >= 30 && x < 70 && y >= 30 && y < 70 ? (x >= 45 && x < 55 && y >= 45 && y < 55 ? 220 : 50) : 150);
-            Func<string, string> px = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,50,50,0))";
-            Func<string, string> corner = (img) => "GetPixelValue(" + img + ",0,Point($A$0,0,0,0,5,5,0))";
+            Func<string, string> px = (img) => "GetPixelValue(" + img + ",0,0,0,50,50)";
+            Func<string, string> corner = (img) => "GetPixelValue(" + img + ",0,0,0,5,5)";
+            Func<string, int, int, string> at = (img, x, y) => "GetPixelValue(" + img + ",0,0,0," + x + "," + y + ")";
             var ft = NewSheet(
                 "B1", "Filter($A$0,0,0,0,0,0,100,100,0,8,3,3,0,0,0,255,1,1,0)", "C1", px("B1"), "D1", corner("B1"),
                 "B2", "Filter($A$0,0,0,0,0,0,100,100,0,9,3,3,0,0,0,255,1,1,0)", "C2", px("B2"), "D2", corner("B2"),
@@ -289,23 +290,44 @@ namespace IsvsMcp
                 "B6", "Filter($A$0,0,0,0,0,0,100,100,0,16,3,3,0,0,0,255,1,1,0)",
                 "B7", "Filter($A$0,0,0,0,48,48,10,10,0,8,3,3,0,0,0,255,1,1,0)", "C7", px("B7"),
                 "B8", "Filter($A$0,0,0,0,0,0,100,100,0,13,3,3,1,0,0,255,1,1,0)", "C8", "GetThresh(B8)", "D8", corner("B8"),
-                "B9", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C9", "GetPixelValue(B9,0,Point($A$0,0,0,0,90,90,0))",
+                "B9", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C9", "GetPixelValue(B9,0,0,0,90,90)",
                 "B10", "Filter($A$0,0,0,0,0,0,100,100,0,5,3,3,0,0,0,255,1,1,0)", "C10", corner("B10"),
                 "B11", "Filter($A$0,0,0,0,0,0,100,100,0,24,3,3,1,0,50,150,1,1,0)", "C11", corner("B11"),
                 "B12", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,0,0,60,180,1,1,0)", "C12", corner("B12"),
-                "B13", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,1,0,60,180,1,1,0)", "C13", corner("B13"));
+                "B13", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,1,0,60,180,1,1,0)", "C13", corner("B13"), "D12", px("B12"), "E8", px("B8"),
+                "B14", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,0,0,180,60,1,1,0)", "C14", corner("B14"), "D14", px("B14"),
+                "B15", "Filter($A$0,0,0,0,0,0,100,100,0,12,3,3,0,0,0,255,1,1,0)", "C15", at("B15", 30, 50), "D15", at("B15", 50, 30),
+                "B16", "Filter($A$0,0,0,0,0,0,100,100,0,11,3,3,0,0,0,255,1,1,0)", "C16", at("B16", 30, 50), "D16", at("B16", 50, 30),
+                "B17", "Filter($A$0,0,0,0,0,0,100,100,0,10,3,3,0,0,0,255,1,1,0)", "C17", at("B17", 30, 50), "D17", at("B17", 50, 30),
+                "B18", "Filter($A$0,0,0,0,0,0,100,100,0,14,3,3,0,0,0,255,1,1,0)", "C18", at("B18", 90, 90), "D18", corner("B18"),
+                "B19", "Filter($A$0,0,0,0,0,0,100,100,0,23,3,3,0,0,0,255,1,1,0)", "C19", at("B19", 89, 90), "D19", at("B19", 90, 90), "E19", at("B19", 88, 90),
+                "B20", "Filter($A$0,0,0,0,0,0,100,100,0,23,3,3,0,0,0,255,1,2,0)", "C20", at("B20", 88, 90),
+                "B21", "Filter($A$0,0,0,0,0,0,100,100,0,19,4,3,0,0,0,255,1,1,0)", "B22", "Filter($A$0,0,0,0,0,0,100,100,0,0,3,4,0,128,0,255,1,1,0)",
+                "C22", "GetPixelValue($A$0,0,Point($A$0,0,0,0,5,5,0))", "D22", "GetPixelValue($A$0,10,20,0,40,30)");
             var hq = new BenchSheet(ft).Run("holes", holes, null);
             check(n(hq, "C1") == 200 && n(hq, "D1") == 100, "Fill Dark Holes fills a dark hole inside a part and keeps the background that reaches the edge: " + why(hq, "C1") + " " + why(hq, "D1"));
             check(n(hq, "C7") == 50, "a hole that reaches the filter region's edge is not a hole: " + why(hq, "C7"));
-            check(n(hq, "C3") == 70 && n(hq, "D3") == 120, "Greyscale Distance is the distance from the threshold level: " + why(hq, "C3") + " level " + why(hq, "D3"));
+            check(n(hq, "C3") == 70 && hq.Values["D3"].IsError, "Greyscale Distance is the distance from the threshold level, and GetThresh does not read it: " + why(hq, "C3"));
             check(n(hq, "C4") == 128 && n(hq, "C9") == 148, "Local Median Normalization: (pixel - local median) shifted right by one, plus 128: " + why(hq, "C4") + ", a pixel 41 above its median " + why(hq, "C9"));
             check(n(hq, "C5") == Math.Round(100 * Math.Log10(255) - 100 * Math.Log10(100)) && n(hq, "D5") > n(hq, "C5"), "Optical Density is 100 log(255) - 100 log(pixel), as the help writes it: " + why(hq, "C5") + " " + why(hq, "D5"));
             check(n(hq, "C10") == 0, "Edge Magnitude is a dilation minus an erosion: nothing on a flat background: " + why(hq, "C10"));
-            check(n(hq, "C11") == Math.Round(255 * 50.0 / 100), "Stretch maps Min to Max onto 0 to 255 (Auto Threshold is not one of its parameters): " + why(hq, "C11"));
-            check(n(hq, "C12") == 100 && n(hq, "C13") == 255, "Threshold Range keeps a pixel inside Min to Max as it is, and makes it foreground with Auto Threshold: " + why(hq, "C12") + " " + why(hq, "C13"));
+            check(n(hq, "C11") == Math.Floor(255 * 50.0 / 100), "Stretch maps Min to Max onto 0 to 255, rounded down (Auto Threshold is not one of its parameters): " + why(hq, "C11"));
+            check(n(hq, "C12") == 100 && n(hq, "D12") == 255 && n(hq, "C13") == 0, "Threshold Range keeps a pixel from Min to Max, turns the rest white, and the band black with Auto Threshold: " +
+                  why(hq, "C12") + " " + why(hq, "D12") + " " + why(hq, "C13"));
+            check(n(hq, "C14") == 100 && n(hq, "D14") == 0, "Threshold Range with Min above Max turns the rest black: " + why(hq, "C14") + " " + why(hq, "D14"));
+            check(n(hq, "C15") == 100 && n(hq, "D15") == 0 && n(hq, "C16") == 0 && n(hq, "D16") == 100 && n(hq, "C17") == 100 && n(hq, "D17") == 100,
+                  "Gradient Vertical is bright on vertical edges, Horizontal on horizontal ones, Full on both, each the step itself: " +
+                  why(hq, "C15") + " " + why(hq, "D15") + " / " + why(hq, "C16") + " " + why(hq, "D16") + " / " + why(hq, "C17") + " " + why(hq, "D17"));
+            check(n(hq, "C18") == 146 && n(hq, "D18") == 128, "High Pass: (pixel - local mean) shifted right by one, plus 128: " + why(hq, "C18") + " " + why(hq, "D18"));
+            check(n(hq, "C19") == 96 && n(hq, "D19") == 159 && n(hq, "E19") == 100 && n(hq, "C20") == 99,
+                  "Sharpen reaches one pixel at Smoothness 1 (1-6-1) and two at 2 (1-4-6-4-1), the smoothed copy rounded first: " +
+                  why(hq, "C19") + " " + why(hq, "D19") + " " + why(hq, "E19") + " " + why(hq, "C20"));
+            check(hq.Values["B21"].IsError && hq.Values["B21"].Text.Contains("Kernel Rows") && hq.Values["B22"].IsError && hq.Values["B22"].Text.Contains("Kernel Columns"),
+                  "an even kernel is #ERR for every Filter type");
+            check(hq.Values["C22"].IsError && n(hq, "D22") == 50, "GetPixelValue takes six arguments, the point in the fixture's coordinates: " + why(hq, "D22"));
             check(hq.Values["B6"].IsError && hq.Values["B6"].Text.Contains("no 16"), "there is no Filter type 16");
-            double meanLevel = Math.Round((100.0 * (10000 - 1600 - 1) + 141 + 200 * 1500 + 50 * 100) / 10000);
-            check(n(hq, "C8") == meanLevel && n(hq, "D8") == Math.Abs(100 - meanLevel), "Greyscale Distance with Auto Threshold takes the region's mean level: " + why(hq, "C8") + ", corner " + why(hq, "D8"));
+            check(hq.Values["C8"].IsError && n(hq, "D8") > 0 && n(hq, "D8") <= 100 && n(hq, "E8") - n(hq, "D8") == 50,
+                  "Greyscale Distance with Auto Threshold measures from the automatic Binarize threshold, between the background and the part: corner " + why(hq, "D8") + ", hole " + why(hq, "E8"));
             var lr = new BenchSheet(ft).Run("lights", lights, null);
             check(n(lr, "C2") == 50 && n(lr, "D2") == 150, "Fill Light Holes fills a light hole inside a dark part: " + why(lr, "C2") + " " + why(lr, "D2"));
 
@@ -329,18 +351,24 @@ namespace IsvsMcp
             // ---- fixtures, sorted blobs, pixels
             var hx = NewSheet(
                 "B1", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,128,0,1,1,0,10,1000000,0)",
-                "B2", "Point($A$0,0,0,0,290,190,0)", "B3", "SortBlobs(B1,0,4,B2,0)", "C3", "GetX(B3,0)", "C4", "GetNFound(B3)",
-                "B4", "SortBlobs(B1,0,1,B2,0)", "D4", "GetX(B4,0)", "E4", "GetX(B4,1)", "F4", "GetX(B4,2)",
-                "B12", "SortBlobs(B1,0,0,B2,0)", "D12", "GetY(B12,0)", "E12", "GetY(B12,1)", "F12", "GetY(B12,2)",
-                "B13", "SortBlobs(B1,2,7,B2,0)", "C13", "GetNFound(B13)", "D13", "GetWidth(B13,0)", "E13", "GetWidth(B13,1)", "B14", "SortBlobs(B1,0,9,B2,0)",
+                "B2", "Point($A$0,0,0,0,290,190,0)", "B3", "SortBlobs(B1,10,4,290,190,0,0)", "C3", "GetX(B3,0)", "C4", "GetNFound(B3)",
+                "B4", "SortBlobs(B1,10,1,290,190,0,0)", "D4", "GetX(B4,0)", "E4", "GetX(B4,1)", "F4", "GetX(B4,2)",
+                "B12", "SortBlobs(B1,10,0,290,190,0,0)", "D12", "GetY(B12,0)", "E12", "GetY(B12,1)", "F12", "GetY(B12,2)",
+                "B13", "SortBlobs(B1,2,7,290,190,0,0)", "C13", "GetNFound(B13)", "D13", "GetWidth(B13,0)", "E13", "GetWidth(B13,1)",
+                "B14", "SortBlobs(B1,10,9,290,190,0,0)", "C14", "GetNFound(B14)", "B15", "SortBlobs(B1,0,4,290,190,0,0)", "C15", "GetNFound(B15)",
+                "B16", "SortBlobs(B1,10,4,B2,0)", "B17", "SortBlobs(B1,10,1,290,190,90,0)", "D17", "GetY(B17,0)", "E17", "GetY(B17,1)", "F17", "GetY(B17,2)",
                 "B5", "Fixtures(B1,B2)", "C5", "GetNFound(B5)", "C6", "GetX(B5,1)", "C7", "GetX(B5,0)",
-                "C8", "GetPixelValue($A$0,0,Point($A$0,0,0,0,130,80,0))", "C9", "GetPixelValue($A$0,0,Point($A$0,0,0,0,30,30,0))");
+                "C8", "GetPixelValue($A$0,0,0,0,130,80)", "C9", "GetPixelValue($A$0,0,0,0,30,30)");
             var hr = new BenchSheet(hx).Run("h", bimg, null);
             check(near(n(hr, "C3"), 285, 0.01) && n(hr, "C4") == 3, "SortBlobs by distance from the fixture: the corner blob first: " + why(hr, "C3"));
             check(n(hr, "D4") <= n(hr, "E4") && n(hr, "E4") <= n(hr, "F4") && n(hr, "D12") <= n(hr, "E12") && n(hr, "E12") <= n(hr, "F12"),
                   "SortBlobs Sort By 1 (X) and 0 (Y) from small to large: " + why(hr, "D4") + " " + why(hr, "E4") + " " + why(hr, "F4") + " / " + why(hr, "D12") + " " + why(hr, "E12") + " " + why(hr, "F12"));
             check(n(hr, "C13") == 2 && n(hr, "D13") >= n(hr, "E13"), "SortBlobs Sort By 7 (Width) from the largest, Number to Sort kept: " + why(hr, "C13") + " " + why(hr, "D13") + " " + why(hr, "E13"));
-            check(hr.Values["B14"].IsError, "SortBlobs has Sort By 0 to 8 only");
+            check(!hr.Values["B14"].IsError && n(hr, "C14") == 0, "SortBlobs with a Sort By outside 0 to 8 gives no blobs: " + why(hr, "C14"));
+            check(n(hr, "C15") == 1, "SortBlobs Number to Sort 0 gives one blob, as Vision Suite does: " + why(hr, "C15"));
+            check(hr.Values["B16"].IsError, "SortBlobs takes its fixture as three numbers, not a Point cell");
+            check(n(hr, "D17") >= n(hr, "E17") && n(hr, "E17") >= n(hr, "F17"), "a fixture turned 90 degrees has its X axis up the image: Sort By X runs from the bottom: " +
+                  why(hr, "D17") + " " + why(hr, "E17") + " " + why(hr, "F17"));
             check(n(hr, "C5") == 2 && n(hr, "C6") == 290 && near(n(hr, "C7"), 130, 0.01), "Fixtures from a blob and a point: " + why(hr, "C5") + " " + why(hr, "C6") + " " + why(hr, "C7"));
             check(n(hr, "C8") == 10 && n(hr, "C9") == 200, "GetPixelValue: in the hole and on the square: " + why(hr, "C8") + " " + why(hr, "C9"));
 
@@ -457,7 +485,7 @@ namespace IsvsMcp
                 "B5", "RepeatUntil($A$0,$C$6,100,C5:C6)", "C5", "GetLoopCount($B$5)", "C6", "C5>=3",
                 "F7", "B5+0", "F8", "GetLoopCount($B$5)",
                 "G2", "Count($A$0,9999999,0,0)", "G1", "ClockedSum($A$0,$G$2,0,0)", "G3", "Maximum($A$0,$G$2,0,-9999999)", "G4", "Minimum($A$0,$G$2,0,9999999)",
-                "H7", "ClockedMax($A$0,$G$2,0)", "H8", "ClockedMin($A$0,$G$2,0)",
+                "H7", "ClockedMax($A$0,$G$2,0,-9999999)", "H8", "ClockedMin($A$0,$G$2,0,9999999)", "H9", "7", "H10", "ClockedSum($A$0,$H$9,0,0)",
                 "G5", "Repeat($A$0,5001,H1:H1)", "G6", "Repeat($A$0,2,G6:G7)", "H1", "1");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
@@ -470,10 +498,11 @@ namespace IsvsMcp
             check(n(0, "D2") == 5 && n(1, "D2") == 10, "a counter inside the loop counts every pass: " + n(0, "D2") + " " + n(1, "D2"));
             check(n(0, "D1") == 0, "GetLoopReset is 0 after the first pass");
             check(n(0, "F7") == 4 && n(0, "F8") == 3, "RepeatUntil stops after the pass whose exit cell is not 0: " + n(0, "F7") + " passes, last index " + n(0, "F8"));
-            check(n(0, "G1") == 0 && n(1, "G1") == 1 && n(2, "G1") == 3, "ClockedSum samples before the update: " + n(0, "G1") + " " + n(1, "G1") + " " + n(2, "G1"));
-            check(n(0, "G3") == -9999999 && n(1, "G3") == 1 && n(2, "G3") == 2, "Maximum shows the largest value before this one");
-            check(n(0, "G4") == 9999999 && n(2, "G4") == 1, "Minimum shows the smallest value before this one");
-            check(n(0, "H7") == 1 && n(2, "H7") == 3 && n(2, "H8") == 1, "ClockedMax and ClockedMin sample after the update, so they include this image's value: " +
+            // as Vision Suite ran them (2026-11-10): a counter at 5 gave ClockedSum 10, ClockedMax 4, ClockedMin 0, Maximum 5, Minimum 1
+            check(n(0, "G1") == 0 && n(1, "G1") == 1 && n(2, "G1") == 3, "ClockedSum adds the value from before the update (a counter starts at its Preset): " + n(0, "G1") + " " + n(1, "G1") + " " + n(2, "G1"));
+            check(n(0, "H10") == 7 && n(2, "H10") == 21, "ClockedSum of a constant adds it on every image: " + n(0, "H10") + " " + n(2, "H10"));
+            check(n(0, "G3") == 1 && n(2, "G3") == 3 && n(0, "G4") == 1 && n(2, "G4") == 1, "Maximum and Minimum include this image's value: " + n(0, "G3") + " " + n(2, "G3") + " / " + n(0, "G4") + " " + n(2, "G4"));
+            check(n(0, "H7") == 0 && n(2, "H7") == 2 && n(2, "H8") == 0, "ClockedMax and ClockedMin are one image behind: " +
                   n(0, "H7") + " " + n(2, "H7") + " " + n(2, "H8"));
             check(runs[0].Values["G5"].IsError && runs[0].Values["G5"].Text.Contains("0-5000"), "Repeat takes 0-5000 iterations");
             check(runs[0].Values["G6"].IsError && runs[0].Values["G6"].Text.Contains("own cell"), "a loop cannot repeat its own cell");

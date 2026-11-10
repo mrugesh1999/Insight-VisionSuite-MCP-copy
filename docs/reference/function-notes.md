@@ -1,8 +1,8 @@
 ---
 id: function-notes
 title: Function notes measured in Vision Suite (where the help is unclear)
-covers: FindLine, FindMultiLine, FindSegment, FindCurve, Caliper, InspectEdge, LineFromNPoints, CircleFromNPoints, EdgeAIClassify, GetClassLabel, region direction, scan direction, edge arrow, edge polarity, Find By first, region angle clockwise, #ERR points, predicted class, copy a trained classifier
-sources: tests on the In-Sight 26.2 emulator with Vision Suite (2026-10-20 and 2026-10-21); installed In-Sight 26.2 help (revision 26.2.0.88); edge-ai card
+covers: FindLine, FindMultiLine, FindSegment, FindCurve, Caliper, InspectEdge, LineFromNPoints, CircleFromNPoints, EdgeAIClassify, GetClassLabel, Filter, GetThresh, GetPixelValue, SortBlobs, DetectBlobs, ExtractHistogram, Minimum, Maximum, ClockedMin, ClockedMax, ClockedSum, Accumulate, ShiftRegister, StoreData, TCPClient, refused paste, argument count, region direction, scan direction, edge arrow, edge polarity, Find By first, region angle clockwise, #ERR points, predicted class, copy a trained classifier
+sources: tests on the In-Sight 26.2 emulator with Vision Suite (2026-10-20, 2026-10-21 and 2026-11-10); installed In-Sight 26.2 help (revision 26.2.0.88); edge-ai card
 ---
 # Function notes measured in Vision Suite (where the help is unclear)
 
@@ -77,11 +77,111 @@ Only FindLine was measured. What applies to these tools:
   trained data (it lives in data files of the job), so this is a Vision Suite step, after `edge_ai_train` has trained
   the first cell.
 
+## Argument forms Vision Suite refuses (measured)
+
+A paste of one of these is refused with "WebException: NotFound" and names no cell. The dry run reports them as errors.
+
+| Function | Takes | Refused |
+|---|---|---|
+| `GetPixelValue` | `(Image, Fixture X, Y, Theta, Point X, Point Y)`, six arguments, X before Y | the help's `(Image, Fixture, Point)`, also with a Point cell |
+| `SortBlobs` | `(Blobs, Number to Sort, Sort By, Fixture X, Y, Theta, Show)` | a Point or Fixture cell in the fixture's place |
+| `DetectBlobs` | 20 arguments, with External Region (0 for none) | 19 arguments (no External Region), as older jobs hold it |
+| `ExtractHistogram` | 12 arguments, with External Region | 11 arguments |
+| `Minimum`, `Maximum`, `ClockedMin`, `ClockedMax`, `ClockedSum` | `(Event, Value, Reset, Preset)` | three arguments: the Preset is not optional |
+| `StoreData` | `(Event, Data, Number of Steps, Reset)` | a fifth argument |
+
+A Preset outside the help's range is accepted as it is (`Maximum(...,-16777217)` shows -16777217). `TCPClient` with Packet
+Type 4 or 6 is accepted and gives a Device, not #ERR; what those two send was not checked (the help lists 0-3 and 5 and
+mentions a binary type without a number).
+
+## Registers: which value they read (measured)
+
+Five triggers on a counter (`Count`, 0 before the first) and on a constant 7, registers in the cells beside them:
+
+| Register | Counter at 5 | Constant 7 | Reads |
+|---|---|---|---|
+| `Maximum` / `Minimum` | 5 / 1 | 7 / 7 | this image's value |
+| `Accumulate` | 15 | 35 | this image's value |
+| `ShiftRegister`, `GetValue(SR,0)` / `(SR,1)` | 5 / 4 | 7 / 7 | this image's value; index 0 is the newest |
+| `ClockedMax` / `ClockedMin` | 4 / 0 | 7 / 7 | the value from before this trigger: one image behind |
+| `ClockedSum` | 10 | 35 | the value from before this trigger |
+
+The help words Maximum and Minimum as reading the value before it is updated and ClockedMax and ClockedMin as after:
+Vision Suite does the opposite, as it does for Accumulate and ClockedSum (which the help itself notes). On the first
+image a register one image behind reads what the cell held when the job was saved.
+
+## Filter: what each type does (measured)
+
+Two test images, 1,355 pixel and result values compared; the bench gives the same values for all of them except the two
+noted under SortBlobs.
+
+- **An even Kernel Rows or Columns is #ERR for every type**, also the ones that do not use the kernel ("The Kernel
+  Columns parameter must be an odd number."). Kernel Rows is the height, Kernel Columns the width.
+- **0 Binarize, Auto Threshold:** the threshold between the two groups of grey levels in the region (Otsu's; 128 on an
+  even ramp). `GetThresh` returns the Threshold parameter, also when the automatic one decides.
+- **13 Greyscale Distance:** the distance from the level on either side of it. Auto Threshold uses the automatic Binarize
+  threshold of the region, not its mean. `GetThresh` is #ERR on this type, and on Sharpen.
+- **10, 11, 12 Gradients:** the difference of the two neighbours, so a step of 100 grey levels reads 100 on both sides
+  of it. 11 Horizontal is bright on horizontal edges (the neighbours above and below), 12 Vertical on vertical edges,
+  10 Full is the larger of the two (not their sum or length).
+- **5 Edge Magnitude:** a dilation minus an erosion with the kernel.
+- **14 High Pass:** (pixel - local mean, rounded) shifted right by one, plus 128: the same form as Local Median
+  Normalization (18) with the mean in place of the median. 19 Low Pass is the rounded local mean.
+- **23 Sharpen:** pixel + Gain x (pixel - smoothed pixel), the smoothed value rounded first. Smoothness is the reach in
+  pixels: 1 is 1-6-1 over 8 along rows and columns, 2 is 1-4-6-4-1 over 16, 3 reaches three pixels and 4 four. The
+  Threshold changed nothing (0, 40 and 255 gave the same picture), nor did Auto Threshold.
+- **24 Stretch:** Min to 0 and Max to 255, rounded down. **2 Clip** clamps to Min and Max.
+- **25 Threshold Range:** from Min to Max, both included, a pixel keeps its value and the rest turns white (255). With
+  Auto Threshold the band turns black (0) instead. With Min above Max the two colours swap: the rest black, the band
+  kept (or white with Auto Threshold).
+- **22 Optical Density:** 100 x log(255) - 100 x log(pixel), as the help writes it.
+- There is no type 16: the cell shows an image but everything that reads it is #ERR.
+
+## SortBlobs (measured)
+
+Seven blobs sorted from a fixture at (320, 240), also turned 30 degrees, and two rows of blob pairs:
+
+- **0 Y, 1 X:** the signed coordinate along the fixture's axis, small to large.
+- **2 Angle:** 0 to 360 from the fixture's Y axis towards its X axis, small to large.
+- **3 Angular Distance:** the same angle as -180 to 180, by its absolute value. From the Y axis, not the X axis the help
+  names.
+- **4 Distance:** from the fixture's origin, nearest first.
+- **5 Grid Y, 6 Grid X:** rows (columns) first, then along them. Two blobs share a row or column while they lie closer
+  along that axis than the smaller one is wide: 5 px blobs 4 px apart did and 6 px apart did not; 21 px blobs did at
+  16 px and not at 24 px; a 5 px blob 25 px from the centre of a 264 px one did not.
+- **7 Width, 8 Height:** largest first. Blobs of equal width or height come out in an order of Vision Suite's own (not
+  the incoming one), so do not rely on it; the bench keeps the incoming order there.
+- **Number to Sort 0 gives one blob**, as 1 does. A Sort By outside 0 to 8 gives no blobs (`GetNFound` 0).
+- **The fixture's Theta:** at 90 the fixture's X axis points up the image and its Y axis to the right: a blob's
+  coordinates are x' = dx cos - dy sin and y' = dx sin + dy cos.
+
+Curved regions (ExtractHistogram with Curve 360, 180, 90, -90 and 45) gave the bench's mean and counts, within 2 pixels
+of 8,824 on the full ring.
+
+## The bench's PatMax and histograms against a recorded run (measured)
+
+The demo job run in Vision Suite on its ten images with `record=true` (about five minutes), then benched against the
+recording:
+
+- **Decision layer:** 2,627 of 2,627 cell values identical to Vision Suite's.
+- **Rings found:** the same number on all ten images (24, and 23 where one is missing), and the same PASS or FAIL.
+- **PatMax positions** (the bench's template match against FindPatMaxRedLine): 239 positions, mean difference 0.01 px,
+  largest 0.2 px. Compared as sets per image: each finder lists what it found in its own order, so result 1 of one is
+  not result 1 of the other (a job must not depend on that order).
+- **Ring slices** (HistTailPercentage of 1,912 bent ExtractHistogram regions): mean difference 0.04 grey levels,
+  largest 1.
+
+These are synthetic rings on a clean background: real parts will be less exact, and PatMax scores are not compared.
+
 ## Sources
 
 - Tests on the In-Sight 26.2 emulator (IS3905M) with Vision Suite: FindLine regions of 120 x 6 and 6 x 120 px over one
   vertical edge (2026-10-20); LineFromNPoints over 8 PatMax results with some missing (2026-10-20); copying a trained
   EdgeAIClassify cell to four more cells in Vision Suite (2026-10-21).
+- Two check jobs on the In-Sight 26.2 emulator (IS2802M) with Vision Suite, 2026-11-10: synthetic 640 x 480 images
+  (squares with holes and bars, ramps, a ring, one bright pixel, rows of blob pairs), 41 and 26 Filter cells read
+  with GetPixelValue, SortBlobs with every Sort By, registers triggered five times, single cells pasted to see which
+  forms are refused. The bench was run on the same designs and compared value by value.
 - Installed In-Sight 26.2 help (revision 26.2.0.88): FindLine, FindMultiLine, FindSegment, FindCurve, Caliper,
   InspectEdge, LineFromNPoints and CircleFromNPoints topics.
 - The edge-ai card (result tables and decision patterns in the user's jobs).

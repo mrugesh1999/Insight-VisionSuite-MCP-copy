@@ -376,7 +376,7 @@ namespace IsvsMcp
         private static readonly Dictionary<string, int[]> Arity = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
         {
             // vision tools
-            { "DetectBlobs", new[] { 19, 20 } },
+            { "DetectBlobs", new[] { 20, 20 } },
             { "EdgeAIAnomalyDetect", new[] { 11, 12 } },
             { "EdgeAIClassify", new[] { 13, 13 } },
             { "EdgeAISegment", new[] { 12, 12 } },
@@ -384,7 +384,7 @@ namespace IsvsMcp
             { "EditMaskedRegion", new[] { 13, 13 } },
             { "EditRegion", new[] { 10, 10 } },
             { "ExtractColorHistogram", new[] { 12, 12 } },
-            { "ExtractHistogram", new[] { 11, 12 } },
+            { "ExtractHistogram", new[] { 12, 12 } },
             { "Filter", new[] { 19, 20 } },
             { "FindCircle", new[] { 14, 14 } },
             { "FindCurve", new[] { 17, 17 } },
@@ -405,6 +405,14 @@ namespace IsvsMcp
             { "ViDiELClassify", new[] { 13, 13 } },
             { "ViDiELRead", new[] { 13, 13 } },
             { "ViDiELSegment", new[] { 12, 12 } },
+            // registers and getters whose help line is shorter than what Vision Suite takes
+            { "ClockedMax", new[] { 4, 4 } },
+            { "ClockedMin", new[] { 4, 4 } },
+            { "ClockedSum", new[] { 4, 4 } },
+            { "GetPixelValue", new[] { 6, 6 } },
+            { "Maximum", new[] { 4, 4 } },
+            { "Minimum", new[] { 4, 4 } },
+            { "StoreData", new[] { 4, 4 } },
             // graphics, controls and logic
             { "Button", new[] { 1, 2 } },
             { "CircleFromNPoints", new[] { 7, -1 } },
@@ -446,8 +454,27 @@ namespace IsvsMcp
         };
         private const string ToolArityNote = "help Inputs table: Fixture = X, Y, Theta; Region = X, Y, Width, Height, Angle[, Curve]";
         // what the arguments are where the note above does not fit
+        /// <summary>
+        /// Functions Vision Suite 26.2 was seen to refuse with another number of arguments ("WebException: NotFound" on the
+        /// paste, 2026-11-10): the count is an error, whatever older jobs hold. DetectBlobs and ExtractHistogram need their
+        /// External Region, the registers their Preset, GetPixelValue its fixture and point written out.
+        /// </summary>
+        private static readonly HashSet<string> RefusedOtherwise = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ClockedMax", "ClockedMin", "ClockedSum", "DetectBlobs", "ExtractHistogram", "GetPixelValue", "Maximum", "Minimum", "SortBlobs", "StoreData"
+        };
+
         private static readonly Dictionary<string, string> ArityNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            { "DetectBlobs", "Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Curve, External Region (0 for none), Number to Sort, Threshold, Fill Holes, Boundary Blobs, Color: Blob, Color: Background, Area Min, Area Max, Show" },
+            { "ExtractHistogram", "Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Curve, External Region (0 for none), Show" },
+            { "GetPixelValue", "Image, Fixture X, Y, Theta, Point X, Point Y - numbers or cells, not a Point cell" },
+            { "ClockedMax", "Event, Value, Reset, Preset - the Preset is not optional" },
+            { "ClockedMin", "Event, Value, Reset, Preset - the Preset is not optional" },
+            { "ClockedSum", "Event, Value, Reset, Preset - the Preset is not optional" },
+            { "Maximum", "Event, Value, Reset, Preset - the Preset is not optional" },
+            { "Minimum", "Event, Value, Reset, Preset - the Preset is not optional" },
+            { "StoreData", "Event, Data, Number of Steps, Reset" },
             { "EdgeAIClassify", "Image, Fixture X, Y, Theta, Region X, Y, Width, Height, Angle, Collect Samples (a CheckBox cell, unticked), Unclassified Detection, Confidence Threshold, Show" },
             { "ViDiELClassify", "the pre-26.1 name of EdgeAIClassify, same arguments; jobs for firmware 26.2 use EdgeAIClassify" },
             { "ViDiELSegment", "the pre-26.1 name of EdgeAISegment, same arguments" },
@@ -1128,7 +1155,16 @@ namespace IsvsMcp
                     int[] forms;
                     if (Arity.TryGetValue(call.Name, out forms))
                     {
-                        if (!seenInJobs && !FitsForms(forms, call.ArgCount) && !(call.ArgCount < forms[0] && PassesRange(cell.Expression, call.Name)))
+                        bool refused = RefusedOtherwise.Contains(call.Name) && !FitsForms(forms, call.ArgCount);
+                        if (refused)
+                        {
+                            string why;
+                            ArityNotes.TryGetValue(call.Name, out why);
+                            issues.Add(new Issue { Severity = "error", Cell = cell.Address, Message = string.Format(CultureInfo.InvariantCulture,
+                                "{0}() called with {1} argument(s); Vision Suite 26.2 refuses the paste unless it has {2}{3}", call.Name, call.ArgCount, FormsText(forms),
+                                why != null ? " (" + why + ")" : "") });
+                        }
+                        else if (!seenInJobs && !FitsForms(forms, call.ArgCount) && !(call.ArgCount < forms[0] && PassesRange(cell.Expression, call.Name)))
                         {
                             var cur = CuratedSignature(call.Name);
                             bool over = cur.Max >= 0 && call.ArgCount > cur.Max;

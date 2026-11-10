@@ -214,7 +214,7 @@ namespace IsvsMcp
     /// <summary>One cell whose local value was compared with what Vision Suite recorded for the same content.</summary>
     public sealed class BenchAgreement
     {
-        public string Cell, Function;
+        public string Cell, Function, Image;
         public bool Approx, Same;
         public BVal Local, Recorded;
     }
@@ -806,7 +806,7 @@ namespace IsvsMcp
             else same = local.Show() == rec.Show();
             Result.Agreement.Add(new BenchAgreement
             {
-                Cell = addr, Function = Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault() ?? "value",
+                Cell = addr, Image = Result.Image, Function = Formula.FunctionNames(Formula.Body(c.Expression)).FirstOrDefault() ?? "value",
                 Approx = approx, Same = same, Local = local, Recorded = rec
             });
         }

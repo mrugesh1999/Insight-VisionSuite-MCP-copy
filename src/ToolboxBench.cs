@@ -32,7 +32,7 @@ namespace IsvsMcp
                     "changed tool, region or setting is worked out again. Without a recording the bench runs its own approximate versions of the tools " +
                     "the user's jobs use most: TrainPatMaxRedLine/FindPatMaxRedLine (a template match trained on the design's training image, over the " +
                     "angle range), DetectBlobs and BoundingRectangle, FindLine, FindCircle, Filter (every documented type), ExtractHistogram and the Hist* " +
-                    "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines. stand_ins replaces a " +
+                    "getters, LineFromNPoints, CircleFromNPoints, LineToLine, LineToCircle, MidLineToMidLine and SegmentFromLines (Filter and SortBlobs checked against Vision Suite value by value). stand_ins replaces a " +
                     "locator with the connector's ring or blob finder or positions measured with analyze_image. Also Fixtures, SortBlobs (every Sort By), " +
                     "GetPixelValue and ExtractColorHistogram (colour images keep their colour). Count, CountPassFail, Accumulate, ShiftRegister, " +
                     "ComputeStats, OneShot and Latch run image after image in the order given, each sweep combination with its own history. Events: $A$0 and " +
@@ -66,6 +66,9 @@ namespace IsvsMcp
                 Handler = BenchDesign
             });
         }
+
+        /// <summary>Getters that read one of a locator's found results by its index.</summary>
+        static readonly HashSet<string> FoundGetters = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GetX", "GetY", "GetRow", "GetCol", "GetAngle", "GetScale", "GetScore" };
 
         /// <summary>The sheet a design builds, exactly as import_to_vision_suite builds it (the same layout expansion,
         /// button presses, blank job or base_job with the paste block cleared, then the 'then' cells), its hash and the
@@ -365,10 +368,13 @@ namespace IsvsMcp
             sb.AppendLine(sweepAxes.Count > 0 ? "Per image (" + Combo(bs, main.Settings) + "):" : "Per image:");
             foreach (var img in main.Images)
             {
-                var vals = resultNames.Concat(showNames).Distinct(StringComparer.OrdinalIgnoreCase)
+                // the cells asked for with show= are always listed; the job's own results fill the line up to 12 values
+                Func<IEnumerable<string>, List<string>> listed = names => names
                     .Select(n => { var a = bs.Resolve(n); BVal v; return a != null && img.Result.Values.TryGetValue(a, out v) ? ShortName(n) + "=" + Shown(v) : null; })
                     .Where(x => x != null).ToList();
-                sb.AppendLine("- " + img.Name + (img.Label != null ? " [" + img.Label + "]" : "") + ": " + img.Verdict() + "   " + string.Join("  ", vals.Take(12).ToArray()) +
+                var shown = listed(showNames.Distinct(StringComparer.OrdinalIgnoreCase));
+                var vals = listed(resultNames.Where(n => !showNames.Contains(n, StringComparer.OrdinalIgnoreCase))).Take(Math.Max(0, 12 - shown.Count)).Concat(shown).ToList();
+                sb.AppendLine("- " + img.Name + (img.Label != null ? " [" + img.Label + "]" : "") + ": " + img.Verdict() + "   " + string.Join("  ", vals.ToArray()) +
                               (img.Quality == 1 ? "   (approximate)" : img.Quality == 2 ? "   (needs Vision Suite)" : ""));
             }
             sb.AppendLine(main.Summary());
@@ -399,14 +405,29 @@ namespace IsvsMcp
                     sb.Append("decision layer " + (exact.Count - bad.Count) + " of " + exact.Count + " cell value(s) identical to Vision Suite's" +
                               (bad.Count > 0 ? " (different: " + string.Join("; ", bad.Take(3).Select(x => x.Cell + " " + x.Function + " bench " + x.Local.Show() + ", Vision Suite " + x.Recorded.Show()).ToArray()) + ")" : "") + ". ");
                 }
-                if (approx.Count > 0)
-                {
-                    var diffs = approx.Where(x => x.Local.IsNumber && x.Recorded.IsNumber).Select(x => Math.Abs(Bench.Num(x.Local) - Bench.Num(x.Recorded))).ToList();
-                    if (diffs.Count > 0)
-                        sb.Append("Local measurements against Cognex's on the same regions: " + diffs.Count + " value(s), mean difference " + Bench.Fmt(diffs.Average()) +
-                                  ", largest " + Bench.Fmt(diffs.Max()) + ".");
-                }
+                var numeric = approx.Where(x => x.Local.IsNumber && x.Recorded.IsNumber).ToList();
+                if (numeric.Count > 0)
+                    sb.Append("Local measurements against Cognex's on the same regions: " + numeric.Count + " value(s), by the function that reads them:");
                 sb.AppendLine();
+                // one line per function: a mean over everything hides which tool is off (a found-order mix-up in a locator
+                // reads as hundreds of pixels, next to histograms that agree)
+                Func<BenchAgreement, double> diff = x => Math.Abs(Bench.Num(x.Local) - Bench.Num(x.Recorded));
+                foreach (var gr in numeric.GroupBy(x => x.Function, StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Count()).Take(12))
+                {
+                    // what a locator found is compared as a set: the bench's finder lists its results in its own order, so the
+                    // first one's X against Cognex's first is the distance between two different parts
+                    if (FoundGetters.Contains(gr.Key))
+                    {
+                        var ranked = gr.GroupBy(x => x.Image).SelectMany(im =>
+                            im.Select(x => Bench.Num(x.Local)).OrderBy(v => v).Zip(im.Select(x => Bench.Num(x.Recorded)).OrderBy(v => v), (a, b) => Math.Abs(a - b))).ToList();
+                        sb.AppendLine("  " + gr.Key + ": " + gr.Count() + " value(s), mean difference " + Bench.Fmt(ranked.Average()) + ", largest " + Bench.Fmt(ranked.Max()) +
+                                      " (each image's values compared in sorted order: the found order is each finder's own)");
+                        continue;
+                    }
+                    var worst = gr.OrderByDescending(diff).First();
+                    sb.AppendLine("  " + gr.Key + ": " + gr.Count() + " value(s), mean difference " + Bench.Fmt(gr.Average(diff)) + ", largest " + Bench.Fmt(diff(worst)) +
+                                  " (" + worst.Cell + ": bench " + worst.Local.Show() + ", Vision Suite " + worst.Recorded.Show() + ")");
+                }
             }
             var approximate = main.Images.Any(i => i.Quality == 1);
             var incomplete = main.Images.Any(i => i.Quality == 2 || i.Got == null);

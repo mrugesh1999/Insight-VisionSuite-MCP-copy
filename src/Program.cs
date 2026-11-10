@@ -264,6 +264,21 @@ namespace IsvsMcp
                 check(turnedDown, "job_status.fail_on takes only err, lt0, eq0 and gt0");
                 check(!VisionSuiteImport.OnEmulator("GRAY-GLUE11.4.26@IS2802M-90a130"), "a camera's job tab is not the emulator's: no backup through Save Job As");
             }
+            // forms Vision Suite 26.2 refuses on the paste (measured 2026-11-10) are errors in the dry run, not warnings
+            {
+                Func<string, List<Issue>> issuesOf = f => JobBuilder.BuildBlank(Json.Obj("cells", new List<object> { Json.Obj("cell", "B2", "formula", f) }), null, null).Issues
+                                                                    .Where(i => i.Severity == "error").ToList();
+                check(issuesOf("DetectBlobs($A$0,0,0,0,0,0,640,480,0,0,0,150,0,1,1,0,5,1000000,0)").Count == 1 &&
+                      issuesOf("DetectBlobs($A$0,0,0,0,0,0,640,480,0,0,0,0,150,0,1,1,0,5,1000000,0)").Count == 0,
+                      "DetectBlobs without its External Region argument (19 arguments) is refused by Vision Suite: an error");
+                check(issuesOf("ExtractHistogram($A$0,0,0,0,0,0,100,100,0,0,0)").Count == 1 && issuesOf("ExtractHistogram($A$0,0,0,0,0,0,100,100,0,0,0,0)").Count == 0,
+                      "ExtractHistogram needs all 12 arguments");
+                check(issuesOf("GetPixelValue($A$0,0,$C$1)").Count == 1 && issuesOf("GetPixelValue($A$0,0,0,0,140,160)").Count == 0,
+                      "GetPixelValue takes Image, Fixture X, Y, Theta, Point X, Y: the help's three-argument line is refused");
+                check(issuesOf("Minimum($A$0,$B$1,0)").Count == 1 && issuesOf("ClockedMax($A$0,$B$1,0,-9999999)").Count == 0 && issuesOf("StoreData($A$0,$B$1,10,0,0)").Count == 1,
+                      "the registers need their Preset, and StoreData takes four arguments");
+                check(issuesOf("SortBlobs($B$1,10,4,$C$1,0)").Count == 1 && issuesOf("SortBlobs($B$1,10,4,320,240,0,0)").Count == 0, "SortBlobs takes its fixture as three arguments");
+            }
             check(Toolbox.Unquoted("Concatenate(Stringf(\"%c\",34),$T$9,Stringf(\"%c\",34))") == "$T$9" && Toolbox.Unquoted("$T$9") == "$T$9",
                   "the run names a quoted text column after the cell inside the quotes");
             LogChecks(check, lay, line);
@@ -1052,6 +1067,12 @@ namespace IsvsMcp
                         // selects a grid cell through UI Automation (no click): --vs selectcell T5
                         VisionSuiteUi.SelectCell(VisionSuiteUi.Display(VisionSuiteUi.MainWindow()), args[2]);
                         Console.WriteLine("selected " + args[2]);
+                        break;
+                    }
+                case "openimage":
+                    {
+                        // loads an image file with File > Open Image: --vs openimage C:\images\part.png
+                        Console.WriteLine(VisionSuiteImport.OpenImage(VisionSuiteUi.MainWindow(), Path.GetFullPath(args[2])));
                         break;
                     }
                 case "jobstatus":

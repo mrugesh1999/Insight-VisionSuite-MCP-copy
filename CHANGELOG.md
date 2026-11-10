@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **The bench follows the installed 26.2 help where it had guessed (issue #39).** Read through the connector's
+  `lookup_function` on the PC: ClockedMax and ClockedMin reset to -9999999 and 9999999 by default within +/-9999999
+  (not -16777216 for both); SortBlobs takes every Sort By (0 Y, 1 X, 2 Angle, 3 Angular Distance, 4 Distance, 5 Grid
+  Y, 6 Grid X, 7 Width, 8 Height), not only 4; WriteDiscrete returns #ERR for a value wider than its bits instead of
+  masking it; ReadLatchedUserDataBuffer checks its Protocol and Byte/Word Order (0-3 or 100); Filter 5 Edge Magnitude
+  is a dilation minus an erosion (it was a Sobel gradient), 22 Optical Density is 100 log(255) - 100 log(pixel), 24
+  Stretch has no Auto Threshold, and 25 Threshold Range keeps the pixel value inside Min to Max unless Auto Threshold
+  is on. The reference cards say the same, citing the help. Still open in #39: what the help does not say (Minimum's
+  default, TCP Packet 4, FormatOutputBuffer's #ERR field, the Filter details it leaves out, EditPoint and composite
+  Polygon state layouts, the edge tools' scan direction and bench versions of Caliper and InspectEdge), which need a
+  Vision Suite run or a camera.
 - **Builds set the Job Pass/Fail cell.** It is a job setting no paste carries, so every build from a blank job left
   Sensor > Job Status Settings > Watch Cell empty and the result named a step for the user. Now the build sets it before
   its one save, in about 3 s with no mouse or keys: the pass result, failing on #ERR, < 0 and = 0, or what the new design

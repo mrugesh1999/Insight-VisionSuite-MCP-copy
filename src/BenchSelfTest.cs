@@ -289,13 +289,20 @@ namespace IsvsMcp
                 "B6", "Filter($A$0,0,0,0,0,0,100,100,0,16,3,3,0,0,0,255,1,1,0)",
                 "B7", "Filter($A$0,0,0,0,48,48,10,10,0,8,3,3,0,0,0,255,1,1,0)", "C7", px("B7"),
                 "B8", "Filter($A$0,0,0,0,0,0,100,100,0,13,3,3,1,0,0,255,1,1,0)", "C8", "GetThresh(B8)", "D8", corner("B8"),
-                "B9", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C9", "GetPixelValue(B9,0,Point($A$0,0,0,0,90,90,0))");
+                "B9", "Filter($A$0,0,0,0,0,0,100,100,0,18,3,3,0,0,0,255,1,1,0)", "C9", "GetPixelValue(B9,0,Point($A$0,0,0,0,90,90,0))",
+                "B10", "Filter($A$0,0,0,0,0,0,100,100,0,5,3,3,0,0,0,255,1,1,0)", "C10", corner("B10"),
+                "B11", "Filter($A$0,0,0,0,0,0,100,100,0,24,3,3,1,0,50,150,1,1,0)", "C11", corner("B11"),
+                "B12", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,0,0,60,180,1,1,0)", "C12", corner("B12"),
+                "B13", "Filter($A$0,0,0,0,0,0,100,100,0,25,3,3,1,0,60,180,1,1,0)", "C13", corner("B13"));
             var hq = new BenchSheet(ft).Run("holes", holes, null);
             check(n(hq, "C1") == 200 && n(hq, "D1") == 100, "Fill Dark Holes fills a dark hole inside a part and keeps the background that reaches the edge: " + why(hq, "C1") + " " + why(hq, "D1"));
             check(n(hq, "C7") == 50, "a hole that reaches the filter region's edge is not a hole: " + why(hq, "C7"));
             check(n(hq, "C3") == 70 && n(hq, "D3") == 120, "Greyscale Distance is the distance from the threshold level: " + why(hq, "C3") + " level " + why(hq, "D3"));
             check(n(hq, "C4") == 128 && n(hq, "C9") == 148, "Local Median Normalization: (pixel - local median) shifted right by one, plus 128: " + why(hq, "C4") + ", a pixel 41 above its median " + why(hq, "C9"));
-            check(n(hq, "C5") == Math.Round(255 * Math.Log10(255.0 / 100) / Math.Log10(255)) && n(hq, "D5") > n(hq, "C5"), "Optical Density is darker for more light: " + why(hq, "C5") + " " + why(hq, "D5"));
+            check(n(hq, "C5") == Math.Round(100 * Math.Log10(255) - 100 * Math.Log10(100)) && n(hq, "D5") > n(hq, "C5"), "Optical Density is 100 log(255) - 100 log(pixel), as the help writes it: " + why(hq, "C5") + " " + why(hq, "D5"));
+            check(n(hq, "C10") == 0, "Edge Magnitude is a dilation minus an erosion: nothing on a flat background: " + why(hq, "C10"));
+            check(n(hq, "C11") == Math.Round(255 * 50.0 / 100), "Stretch maps Min to Max onto 0 to 255 (Auto Threshold is not one of its parameters): " + why(hq, "C11"));
+            check(n(hq, "C12") == 100 && n(hq, "C13") == 255, "Threshold Range keeps a pixel inside Min to Max as it is, and makes it foreground with Auto Threshold: " + why(hq, "C12") + " " + why(hq, "C13"));
             check(hq.Values["B6"].IsError && hq.Values["B6"].Text.Contains("no 16"), "there is no Filter type 16");
             double meanLevel = Math.Round((100.0 * (10000 - 1600 - 1) + 141 + 200 * 1500 + 50 * 100) / 10000);
             check(n(hq, "C8") == meanLevel && n(hq, "D8") == Math.Abs(100 - meanLevel), "Greyscale Distance with Auto Threshold takes the region's mean level: " + why(hq, "C8") + ", corner " + why(hq, "D8"));
@@ -323,12 +330,17 @@ namespace IsvsMcp
             var hx = NewSheet(
                 "B1", "DetectBlobs($A$0,0,0,0,0,0,300,200,0,0,0,0,128,0,1,1,0,10,1000000,0)",
                 "B2", "Point($A$0,0,0,0,290,190,0)", "B3", "SortBlobs(B1,0,4,B2,0)", "C3", "GetX(B3,0)", "C4", "GetNFound(B3)",
-                "B4", "SortBlobs(B1,0,1,B2,0)",
+                "B4", "SortBlobs(B1,0,1,B2,0)", "D4", "GetX(B4,0)", "E4", "GetX(B4,1)", "F4", "GetX(B4,2)",
+                "B12", "SortBlobs(B1,0,0,B2,0)", "D12", "GetY(B12,0)", "E12", "GetY(B12,1)", "F12", "GetY(B12,2)",
+                "B13", "SortBlobs(B1,2,7,B2,0)", "C13", "GetNFound(B13)", "D13", "GetWidth(B13,0)", "E13", "GetWidth(B13,1)", "B14", "SortBlobs(B1,0,9,B2,0)",
                 "B5", "Fixtures(B1,B2)", "C5", "GetNFound(B5)", "C6", "GetX(B5,1)", "C7", "GetX(B5,0)",
                 "C8", "GetPixelValue($A$0,0,Point($A$0,0,0,0,130,80,0))", "C9", "GetPixelValue($A$0,0,Point($A$0,0,0,0,30,30,0))");
             var hr = new BenchSheet(hx).Run("h", bimg, null);
             check(near(n(hr, "C3"), 285, 0.01) && n(hr, "C4") == 3, "SortBlobs by distance from the fixture: the corner blob first: " + why(hr, "C3"));
-            check(hr.Missing.ContainsKey("B4"), "a Sort By code that is not documented needs Vision Suite");
+            check(n(hr, "D4") <= n(hr, "E4") && n(hr, "E4") <= n(hr, "F4") && n(hr, "D12") <= n(hr, "E12") && n(hr, "E12") <= n(hr, "F12"),
+                  "SortBlobs Sort By 1 (X) and 0 (Y) from small to large: " + why(hr, "D4") + " " + why(hr, "E4") + " " + why(hr, "F4") + " / " + why(hr, "D12") + " " + why(hr, "E12") + " " + why(hr, "F12"));
+            check(n(hr, "C13") == 2 && n(hr, "D13") >= n(hr, "E13"), "SortBlobs Sort By 7 (Width) from the largest, Number to Sort kept: " + why(hr, "C13") + " " + why(hr, "D13") + " " + why(hr, "E13"));
+            check(hr.Values["B14"].IsError, "SortBlobs has Sort By 0 to 8 only");
             check(n(hr, "C5") == 2 && n(hr, "C6") == 290 && near(n(hr, "C7"), 130, 0.01), "Fixtures from a blob and a point: " + why(hr, "C5") + " " + why(hr, "C6") + " " + why(hr, "C7"));
             check(n(hr, "C8") == 10 && n(hr, "C9") == 200, "GetPixelValue: in the hole and on the square: " + why(hr, "C8") + " " + why(hr, "C9"));
 
@@ -445,7 +457,7 @@ namespace IsvsMcp
                 "B5", "RepeatUntil($A$0,$C$6,100,C5:C6)", "C5", "GetLoopCount($B$5)", "C6", "C5>=3",
                 "F7", "B5+0", "F8", "GetLoopCount($B$5)",
                 "G2", "Count($A$0,9999999,0,0)", "G1", "ClockedSum($A$0,$G$2,0,0)", "G3", "Maximum($A$0,$G$2,0,-9999999)", "G4", "Minimum($A$0,$G$2,0,9999999)",
-                "H7", "ClockedMax($A$0,$G$2,0,-16777216)", "H8", "ClockedMin($A$0,$G$2,0,16777216)",
+                "H7", "ClockedMax($A$0,$G$2,0)", "H8", "ClockedMin($A$0,$G$2,0)",
                 "G5", "Repeat($A$0,5001,H1:H1)", "G6", "Repeat($A$0,2,G6:G7)", "H1", "1");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
@@ -498,7 +510,7 @@ namespace IsvsMcp
                 "C24", "CountError($C$16)",
                 "C25", "WriteResultsBuffer($A$0,$A$0,$C$4,0,7,100)",
                 "C26", "WriteImage($A$0,$A$0,1,\"h\",\"u\",\"p\",\"imgs\",\"a:b\",2,-1,0,0)",
-                "C27", "FormatOutputBuffer(0,\"d:d\",1,1/0)", "C28", "FormatOutputBuffer(1,\"d:d\",1,1/0)", "C29", "WriteDiscrete($A$0,0,4,-1)", "C30", "C2+0");
+                "C27", "FormatOutputBuffer(0,\"d:d\",1,1/0)", "C28", "FormatOutputBuffer(1,\"d:d\",1,1/0)", "C29", "WriteDiscrete($A$0,0,4,-1)", "C30", "C2+0", "C31", "WriteDiscrete($A$0,0,2,4)");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
             var r1 = bs.Run("img1", img, null, true, "s");
@@ -533,6 +545,7 @@ namespace IsvsMcp
             check(r1.Values["C27"].Kind == BKind.Struct && r1.Values["C27"].Obj.Fields.Count == 2 && r1.Values["C28"].IsError,
                   "FormatOutputBuffer WithErr 0 still fills the buffer when a value is #ERR, WithErr 1 is #ERR (help)");
             check(r1.Values["C29"].IsError && num(r1, "C30") == 5, "WriteDiscrete holds the value it wrote and refuses a negative one");
+            check(r1.Values["C31"].IsError, "WriteDiscrete refuses a value wider than its bits (#ERR for any invalid input, help 26.2)");
 
             // inputs=: the PLC's user data, the input bits, a discrete input edge on one image
             var before = bs.Hashes["C11"];

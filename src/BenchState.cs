@@ -144,14 +144,14 @@ namespace IsvsMcp
                     {
                         // ClockedMax / ClockedMin(Event, Value, Reset, Preset): running extremes that sample the value after it
                         // is updated (unlike Maximum and Minimum), so they include this image's; Reset forces the register
-                        // back to Preset (-16777216 to 16777216; the help gives -16777216 as the default of both)
+                        // back to Preset (-9999999 to 9999999; default -9999999 for ClockedMax, 9999999 for ClockedMin: help 26.2)
                         bool max = fn == "clockedmax";
-                        double preset = NumOr(av.Length > 3 ? av[3] : null, -16777216), ext = held is double ? (double)held : preset;
+                        double preset = NumOr(av.Length > 3 ? av[3] : null, max ? -9999999 : 9999999), ext = held is double ? (double)held : preset;
                         if (fires)
                         {
                             if (NumOr(av.Length > 2 ? av[2] : null, 0) != 0) ext = preset;
                             else if (av.Length > 1 && !av[1].IsError) { double v = NumOr(av[1], ext); ext = max ? Math.Max(ext, v) : Math.Min(ext, v); }
-                            ext = Math.Max(-16777216, Math.Min(16777216, ext));
+                            ext = Math.Max(-9999999, Math.Min(9999999, ext));
                             ev.State[key] = ext;
                         }
                         return BVal.N(ext);

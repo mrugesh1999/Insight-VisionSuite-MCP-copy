@@ -947,19 +947,39 @@ namespace IsvsMcp
             return BVal.S(new BStruct { Type = "Fixtures", Found = found });
         }
 
-        /// <summary>SortBlobs(Blobs, Number to Sort, Sort By, Fixture, Show): Sort By 4 sorts by distance from the fixture's
-        /// origin, nearest first (spreadsheet-playbook card). The other Sort By codes are not documented here: they need
-        /// Vision Suite.</summary>
+        /// <summary>SortBlobs(Blobs, Number to Sort, Sort By, Fixture, Show), every Sort By of the 26.2 help, on the blobs'
+        /// centres in the fixture's coordinates: 0 Y and 1 X from small to large, 2 Angle (0 to 360, counter-clockwise from
+        /// the fixture's Y axis), 3 Angular Distance (absolute angle from its X axis), 4 Distance from its origin, 5 Grid Y
+        /// (Y first, then X), 6 Grid X (X first, then Y), 7 Width and 8 Height from the largest. Number to Sort 0 keeps
+        /// them all.</summary>
         static BVal SortBlobs(BVal[] av, BenchEval ev)
         {
             if (av.Length < 1 || av[0].Kind != BKind.Struct || av[0].Obj.Items == null) return BVal.E("SortBlobs needs Blobs");
             int by = (int)Arg(av, 2, 0);
-            if (by != 4) return ev.NeedsVisionSuite("SortBlobs Sort By " + by);
+            if (by < 0 || by > 8) return BVal.E("Input argument is out of range: Sort By " + by + " (0-8)");
             var b = av[0].Obj;
-            double fx = 0, fy = 0;
-            if (av.Length > 3 && av[3].Kind == BKind.Struct) { fx = av[3].Obj.X; fy = av[3].Obj.Y; }
+            double fx = 0, fy = 0, ft = 0;
+            if (av.Length > 3 && av[3].Kind == BKind.Struct) { fx = av[3].Obj.X; fy = av[3].Obj.Y; ft = Rad(av[3].Obj.Angle); }
+            double cos = Math.Cos(ft), sin = Math.Sin(ft);
+            Func<int, double> u = i => (b.Items[i]["x"] - fx) * cos + (b.Items[i]["y"] - fy) * sin;
+            Func<int, double> v = i => (b.Items[i]["y"] - fy) * cos - (b.Items[i]["x"] - fx) * sin;
+            Func<int, double> angle = i => { double d = Deg(Math.Atan2(u(i), v(i))); return d < 0 ? d + 360 : d; };
+            var all = Enumerable.Range(0, b.Items.Count);
+            IEnumerable<int> sorted;
+            switch (by)
+            {
+                case 0: sorted = all.OrderBy(v); break;
+                case 1: sorted = all.OrderBy(u); break;
+                case 2: sorted = all.OrderBy(angle); break;
+                case 3: sorted = all.OrderBy(i => Math.Abs(Deg(Math.Atan2(v(i), u(i))))); break;
+                case 4: sorted = all.OrderBy(i => Sq(u(i)) + Sq(v(i))); break;
+                case 5: sorted = all.OrderBy(v).ThenBy(u); break;
+                case 6: sorted = all.OrderBy(u).ThenBy(v); break;
+                case 7: sorted = all.OrderByDescending(i => b.Items[i]["width"]); break;
+                default: sorted = all.OrderByDescending(i => b.Items[i]["height"]); break;
+            }
             int n = (int)Arg(av, 1, 0);
-            var order = Enumerable.Range(0, b.Items.Count).OrderBy(i => Sq(b.Items[i]["x"] - fx) + Sq(b.Items[i]["y"] - fy)).ToList();
+            var order = sorted.ToList();
             if (n > 0) order = order.Take(n).ToList();
             return BVal.S(new BStruct { Type = "Blobs", Items = order.Select(i => b.Items[i]).ToList(), Outlines = order.Select(i => b.Outlines[i]).ToList(), F = b.F });
         }
@@ -1079,15 +1099,12 @@ namespace IsvsMcp
             for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) src[y * w + x] = g.Px[(y0 + y) * g.Width + x0 + x];
             var inside = new bool[w * h];
             var hist = new int[256];
-            double rmin = 255, rmax = 0;
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                 {
                     if (!Inside(r, x0 + x + 0.5, y0 + y + 0.5)) continue;
                     inside[y * w + x] = true;
-                    var v = src[y * w + x];
-                    hist[(int)v]++;
-                    rmin = Math.Min(rmin, v); rmax = Math.Max(rmax, v);
+                    hist[(int)src[y * w + x]]++;
                 }
             float[] dst;
             double usedThr = double.NaN;
@@ -1101,7 +1118,9 @@ namespace IsvsMcp
                 case 2: dst = src.Select(v => (float)Math.Max(mn, Math.Min(mx, v))).ToArray(); break;
                 case 3: dst = Close(src, w, h, kr, kc); break;
                 case 4: dst = MinMax(src, w, h, kr, kc, true); break;
-                case 5: case 10: dst = Sobel(src, w, h, 0); break;
+                // Edge Magnitude: the difference between a dilation and an erosion
+                case 5: dst = Sub(MinMax(src, w, h, kr, kc, true), MinMax(src, w, h, kr, kc, false)); break;
+                case 10: dst = Sobel(src, w, h, 0); break;
                 case 11: dst = Sobel(src, w, h, 1); break;
                 case 12: dst = Sobel(src, w, h, 2); break;
                 case 6:
@@ -1140,9 +1159,8 @@ namespace IsvsMcp
                 case 21: dst = Open(src, w, h, kr, kc); break;
                 case 22:
                     {
-                        // Optical Density: -log10 of the transmitted fraction, 0 (white) to 255 (black)
-                        double full = Math.Log10(255);
-                        dst = src.Select(v => (float)(255 * Math.Log10(255 / Math.Max(1.0, v)) / full)).ToArray();
+                        // Optical Density, as the help writes it: 100 * log(255) - 100 * log(pixel)
+                        dst = src.Select(v => (float)(100 * Math.Log10(255) - 100 * Math.Log10(Math.Max(1.0, v)))).ToArray();
                         break;
                     }
                 case 23:
@@ -1157,12 +1175,13 @@ namespace IsvsMcp
                     }
                 case 24:
                     {
-                        double lo = auto ? rmin : mn, hi = auto ? rmax : mx;
-                        double span = Math.Max(1, hi - lo);
-                        dst = src.Select(v => (float)(255 * (v - lo) / span)).ToArray();
+                        // Stretch: Min to Max onto 0 to 255 (Auto Threshold is not one of its parameters)
+                        double span = Math.Max(1, mx - mn);
+                        dst = src.Select(v => (float)(255 * (v - mn) / span)).ToArray();
                         break;
                     }
-                case 25: dst = src.Select(v => v >= mn && v <= mx ? 255f : 0f).ToArray(); break;
+                // Threshold Range: inside Min to Max a pixel keeps its value (foreground with Auto Threshold), the rest is background
+                case 25: dst = src.Select(v => v >= mn && v <= mx ? (auto ? 255f : v) : 0f).ToArray(); break;
                 default: dst = Sub(src, Open(src, w, h, kr, kc)); break;   // 26 top hat
             }
             var outImg = new GrayImage { Width = g.Width, Height = g.Height, Px = (byte[])g.Px.Clone(), Format = g.Format };

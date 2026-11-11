@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **The edge tools' scan direction, measured (issue #39).** In Vision Suite on the 26.2 emulator, one test image with
+  bright bars across X and Y, each tool's region laid both ways (function-notes card): FindMultiLine, FindSegment and
+  Caliper look along the region's X axis like FindLine, their edges running along Y; FindCurve and InspectEdge look
+  along Y, their edges (and FindCurve's arcs) running along X. FindSegment's help has Width and Height the wrong way
+  round. A pasted Caliper finds single edges only with scoring methods in its state (its property sheet); edge pairs it
+  finds without.
+- **TCP packet types, measured.** Online against a listener on the PC, Packet 0 sent the text and CR LF, Packet 5 the
+  text and its terminator. With Packet 4 or 6 the TCPClient gives a Device and no #ERR, but never connects and sends
+  nothing; a FormatOutputBuffer buffer written with WriteDevice goes out as the terminator alone. The bench reports both.
+- **EditPoint's saved position is read exactly.** Its state (Y and X relative to the fixture, the same in image
+  coordinates, then the name) was checked against the GetX and GetY cells beside two EditPoint controls in the user's
+  jobs. The bench no longer marks it approximate, and takes a name given by another cell, as most field jobs have it.
+- None of the 113 composite regions in the user's jobs holds a Polygon subregion, so the bench keeps naming one as
+  needing Vision Suite.
+- `--cellstate <job> <cell>` prints a cell's saved state as numbers (read-only), to work out a control's layout.
+
 ## 1.3.0 – 2026-11-11
 
 - **The bench is checked against Vision Suite, value by value (issue #39).** Two check jobs on the 26.2 emulator

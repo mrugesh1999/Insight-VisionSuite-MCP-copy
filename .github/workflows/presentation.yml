@@ -28,6 +28,10 @@ jobs:
       - name: Install browser test tooling (development only)
         run: |
           npm install --prefix tests/presentation --no-save --no-package-lock playwright@1.56.1
-          ./tests/presentation/node_modules/.bin/playwright install --with-deps chromium
+          # --with-deps installs system packages from Ubuntu's mirror; when the runner cannot reach it (four runs hung or
+          # failed on 2026-11-11 on "Temporary failure resolving 'azure.archive.ubuntu.com'"), the runner image's own
+          # libraries run the browser: only extra fonts are missing, and no picture here is compared
+          timeout 300 ./tests/presentation/node_modules/.bin/playwright install --with-deps chromium ||
+            ./tests/presentation/node_modules/.bin/playwright install chromium
       - name: Exercise widgets and capture responsive screenshots
         run: node tests/presentation/widgets.cjs

@@ -2,7 +2,7 @@
 id: function-notes
 title: Function notes measured in Vision Suite (where the help is unclear)
 covers: FindLine, FindMultiLine, FindSegment, FindCurve, Caliper, InspectEdge, LineFromNPoints, CircleFromNPoints, EdgeAIClassify, GetClassLabel, Filter, GetThresh, GetPixelValue, SortBlobs, DetectBlobs, ExtractHistogram, Minimum, Maximum, ClockedMin, ClockedMax, ClockedSum, Accumulate, ShiftRegister, StoreData, TCPClient, refused paste, argument count, region direction, scan direction, edge arrow, edge polarity, Find By first, region angle clockwise, #ERR points, predicted class, copy a trained classifier
-sources: tests on the In-Sight 26.2 emulator with Vision Suite (2026-10-20, 2026-10-21 and 2026-11-10); installed In-Sight 26.2 help (revision 26.2.0.88); edge-ai card
+sources: tests on the In-Sight 26.2 emulator with Vision Suite (2026-10-20, 2026-10-21, 2026-11-10 and 2026-11-11); installed In-Sight 26.2 help (revision 26.2.0.88); edge-ai card
 ---
 # Function notes measured in Vision Suite (where the help is unclear)
 
@@ -27,25 +27,23 @@ was measured on one tool only; for the others it gives what the help says and wh
 - The help describes the projection as scanned in the positive y-direction. That is the direction of the summing
   lines, not of the search: the test above is what the tool does.
 
-## FindMultiLine, FindSegment, FindCurve, Caliper, InspectEdge: region direction
+## FindMultiLine, FindSegment, FindCurve, Caliper, InspectEdge: region direction (measured)
 
-Only FindLine was measured. What applies to these tools:
+One test image (640 x 480: a bright bar 100 px wide across X, another across Y, a bright disc), each tool's region laid
+along X and along Y over the same edges, in Vision Suite on the 26.2 emulator (2026-11-11). Angles and origin as for
+FindLine: region Angle positive clockwise on screen, X, Y the origin corner.
 
-- **Every edge region has an arrow, its scan direction.** The help gives polarity relative to the scan direction
-  (FindCurve, Caliper), and Find By "first" means first along it. Look at the arrow on the image before trusting a
-  polarity or a "first".
-- **Angles and origin as for FindLine:** region Angle positive clockwise on screen; X, Y is the origin corner.
-- **FindMultiLine:** its help uses the same words as FindLine's (positive y-direction), so expect FindLine's
-  convention: arrow = region X, lines along region Y. Not measured: check one test image first.
-- **FindSegment:** its help sums pixel values along the region's x-direction, which would put its scan along region Y,
-  the other way round from FindLine. Not measured: check the arrow on a test image before sizing the region.
-- **FindCurve:** its help words the scan the way FindLine's does (concentric arcs scanned in the region's
-  x-direction), and for FindLine that wording describes the summing lines, not the search. Not measured: check the arrow
-  on a test image.
-- **Caliper:** the help asks for the scan direction to point towards the first edge to find; edge positions and
-  polarities of the edge model are along that direction.
-- **InspectEdge:** the help draws the search direction of each caliper as a dashed yellow line; Height is the length
-  analysed along that direction.
+| Tool | Scans along | Edges run along | What was found |
+|---|---|---|---|
+| FindLine | region X (the arrow) | region Y | (above) |
+| FindMultiLine | region X | region Y | a 200 x 20 region across the vertical bar: both edges, x 299.5 and 399.5, from y 90 to 110, in scan order; score +100 for dark-to-light along X, -100 for light-to-dark. The same region 20 x 200 found none |
+| FindSegment | region X | region Y | the bar as one segment, edges at x 299.5 and 399.5, PairDistance 100, score 100. The help says Height lies along X: it does not, Width does, as for every other tool (the 20 x 200 region found nothing) |
+| Caliper | region X | region Y | edge pair (Edge Mode 1, first edge dark-to-light, second light-to-dark, Distance 100): the pair's first edge at x 300, from y 90 to 110, contrast +140. Single edges (Edge Mode 0) found nothing as pasted: their scoring methods live in the cell's state, which a paste without state leaves empty, so set them in its property sheet |
+| FindCurve | region Y | region X (arcs, the region's curve) | over the horizontal bar with Curve 10: the light-to-dark edge near y 380, score -26.6 (negative is light-to-dark along +Y), centre of curvature on the +Y side. With the region's long side across the edge (Curve 10, vertical bar), and on the disc, it found nothing |
+| InspectEdge | region Y, in each caliper | region X | calipers step along region X (caliper 0 at 15 px, then every Repeat Offset 15), each as tall as the region: GetCaliperWidth is the region's Height, GetCaliperHeight the caliper size, GetCaliperAngle 0. Over the vertical bar's edge nothing is found; over the horizontal bar InspectEdgePosition found y 380 in every caliper |
+
+So FindLine, FindMultiLine, FindSegment and Caliper look across the region's long side (Width along X, the arrow),
+while FindCurve and InspectEdge look along its Y: for those two, lay the region with the edge running along X.
 
 ## LineFromNPoints, CircleFromNPoints: points and #ERR
 
@@ -90,9 +88,12 @@ A paste of one of these is refused with "WebException: NotFound" and names no ce
 | `Minimum`, `Maximum`, `ClockedMin`, `ClockedMax`, `ClockedSum` | `(Event, Value, Reset, Preset)` | three arguments: the Preset is not optional |
 | `StoreData` | `(Event, Data, Number of Steps, Reset)` | a fifth argument |
 
-A Preset outside the help's range is accepted as it is (`Maximum(...,-16777217)` shows -16777217). `TCPClient` with Packet
-Type 4 or 6 is accepted and gives a Device, not #ERR; what those two send was not checked (the help lists 0-3 and 5 and
-mentions a binary type without a number).
+A Preset outside the help's range is accepted as it is (`Maximum(...,-16777217)` shows -16777217).
+
+**TCPClient Packet Type (measured Online against a listener on the PC):** Packet 0 sent `P0` + CR LF and 5 sent `P5`
++ its terminator, on every trigger. With Packet 4 or 6 the cell gives a Device and no #ERR, but the client never
+connects and nothing is sent. A FormatOutputBuffer buffer written with WriteDevice went out as the terminator alone
+(CR LF, or `#`): send text, built with Stringf.
 
 ## Registers: which value they read (measured)
 

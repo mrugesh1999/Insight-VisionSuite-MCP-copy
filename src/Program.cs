@@ -24,6 +24,7 @@ namespace IsvsMcp
                 switch (args[0])
                 {
                     case "--selftest": return SelfTest(args.Skip(1).ToArray());
+                    case "--cellstate": return CellState(args);
                     case "--setup": return Installer.Setup();
                     case "--install": return Installer.Install(args.Skip(1).ToArray());
                     case "--uninstall": return Installer.Uninstall();
@@ -57,6 +58,7 @@ namespace IsvsMcp
                             "  --env                        show detected Cognex software and workspace folders\n" +
                             "  --call <tool> <json|@file>   run one tool from the command line (testing)\n" +
                             "  --plan-replay <file.jsonl>   replay scripted tool results through the application plan (no Vision Suite)\n" +
+                            "  --cellstate <job> <cell>     a cell's saved state, read-only: base64, and as floats and ints at every offset\n" +
                             "  --selftest [paths]           decode/re-encode every job found (format regression test)\n" +
                             "  --selftest knowledge         check the built-in reference cards, data, resources and optics (no In-Sight needed)\n" +
                             "  --selftest dashboard         check the side-pane dashboard page and the Stop button on stand-in tasks (no In-Sight needed)\n" +
@@ -75,6 +77,32 @@ namespace IsvsMcp
                 Console.Error.WriteLine("Fatal: " + ex);
                 return 1;
             }
+        }
+
+        /// <summary>A cell's saved state, to work out a control's layout against the values the job shows beside it: the
+        /// bytes as base64, then the float and the int at every 4-byte offset. Read-only.</summary>
+        private static int CellState(string[] args)
+        {
+            if (args.Length < 3) { Console.Error.WriteLine("usage: --cellstate <job.jobx> <cell>"); return 2; }
+            var a = JobArchive.Load(Path.GetFullPath(args[1]));
+            foreach (var kv in a.Sheets)
+            {
+                var c = kv.Value.Get(args[2]);
+                if (c == null) continue;
+                Console.WriteLine(kv.Key + " " + c.Address + ": " + c.Expression);
+                var st = c.State as JsonObject;
+                if (st == null) { Console.WriteLine("state: " + Json.Write(c.State)); return 0; }
+                Console.WriteLine("state: " + Json.Write(st));
+                var b64 = st.Str("base64");
+                if (b64 == null) return 0;
+                var b = Convert.FromBase64String(b64);
+                Console.WriteLine(b.Length + " bytes: " + BitConverter.ToString(b));
+                for (int o = 0; o + 4 <= b.Length; o += 4)
+                    Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "  @{0,3}: float {1,14:0.####}  int {2}", o, BitConverter.ToSingle(b, o), BitConverter.ToInt32(b, o)));
+                return 0;
+            }
+            Console.Error.WriteLine("no cell " + args[2] + " in " + args[1]);
+            return 1;
         }
 
         public static Toolbox CreateToolbox()
@@ -705,10 +733,10 @@ namespace IsvsMcp
             check(dupTitles.Count == 0, "card titles are unique" + listed(dupTitles));
             // notes measured in Vision Suite, shown by lookup_function under the function's help page
             Func<string, string, bool> noted = (fn, word) => Reference.FunctionNotes(fn).Any(s => s.Value.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
-            check(noted("FindLine", "arrow") && noted("findline", "clockwise") && noted("FindSegment", "arrow") && noted("InspectEdge", "dashed") &&
+            check(noted("FindLine", "arrow") && noted("findline", "clockwise") && noted("FindSegment", "arrow") && noted("InspectEdge", "Repeat Offset") && noted("FindCurve", "+Y") && noted("Caliper", "scoring methods") &&
                   noted("LineFromNPoints", "#ERR") && noted("CircleFromNPoints", "#ERR") && noted("EdgeAIClassify", "PredictedClass") && noted("GetClassLabel", "ranked") &&
                   Reference.FunctionNotes("Sum").Count == 0,
-                  "function notes for lookup_function: edge region direction, #ERR points in fits, the Edge AI result table");
+                  "function notes for lookup_function: edge region direction (every edge tool measured), #ERR points in fits, the Edge AI result table");
 
             // camera / lens / light data (docs/reference/data/*.json)
             var dataFiles = names.Where(n => n.StartsWith("IsvsMcp.refdata.", StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList();

@@ -438,7 +438,8 @@ namespace IsvsMcp
                 "B3", "EditPoint($A$0,10,20,0,1,\"P\",2)", "C3", "GetX(B3)", "D3", "GetY(B3)",
                 "B4", "EditPoint($A$0,0,0,0,1,\"Other\",2)",
                 "B5", "EditCompositeRegion($A$0,0,0,0,1,1,1,1,1,\"Poly\",0)", "C5", "ExtractHistogram($A$0,0,0,0,0,0,0,0,0,0,B5,0)",
-                "B6", "EditRegion($A$0,100,100,90,1,1,1,0,\"S\",0)", "C6", "GetX(B6)", "D6", "GetY(B6)", "E6", "GetAngle(B6)");
+                "B6", "EditRegion($A$0,100,100,90,1,1,1,0,\"S\",0)", "C6", "GetX(B6)", "D6", "GetY(B6)", "E6", "GetAngle(B6)",
+                "F7", "Point", "B7", "EditPoint($A$0,0,0,0,1,$F$7,2)", "C7", "GetX(B7)", "D7", "GetY(B7)");
             ctl.Get("B1").State = ControlStates.Bytes(ControlStates.EditRegion(rel, rel, "R"));
             // Region Add, Circle Subtract, smaller Circle Add: the last shape that holds a pixel decides
             var order = new[]
@@ -461,6 +462,8 @@ namespace IsvsMcp
             ctl.Get("B3").State = ControlStates.Bytes(point("P", new[] { 50f, 60f, 70f, 70f }));
             ctl.Get("B4").State = ControlStates.Bytes(point("P", new[] { 50f, 60f, 50f, 60f }));
             ctl.Get("B5").State = ControlStates.Bytes(new byte[] { 1, 1, 2, 0, 0, 0, 0 });
+            // a state from the user's jobs (Game-changer, N13): GetX 502.423, GetY 561.34 beside it
+            ctl.Get("B7").State = ControlStates.Bytes(Convert.FromBase64String("u1UMRC02+0O7VQxELTb7QwUAAABQb2ludAAAAAA="));
             var cbs = new BenchSheet(ctl);
             cbs.Override("B6", BVal.S(new BStruct { Type = "Region", X = 10, Y = 0, W = 20, H = 10 }));
             var cr = cbs.Run("ctl", big, null);
@@ -469,7 +472,9 @@ namespace IsvsMcp
                   "EditRegion through its fixture gives the playbook's checked image values: " + Bench.Fmt(cn("C1")) + ", " + Bench.Fmt(cn("D1")) + ", " + Bench.Fmt(cn("E1")));
             double want = 1200 - Math.PI * 100 + Math.PI * 25;
             check(Math.Abs(cn("D2") - want) < 25, "a composite is built in list order (a circle added after a subtracted one comes back): " + cn("D2") + " of about " + Bench.Fmt(want));
-            check(cn("C3") == 70 && cn("D3") == 70 && cr.QualityOf("C3") == BenchSheet.Approx, "EditPoint read from its state (Y before X) and moved by its fixture, marked approximate");
+            check(cn("C3") == 70 && cn("D3") == 70, "EditPoint read from its state (Y before X) and moved by its fixture");
+            check(Math.Abs(cn("C7") - 502.423) < 0.001 && Math.Abs(cn("D7") - 561.34) < 0.001 && cr.QualityOf("C7") == BenchSheet.Exact,
+                  "a real EditPoint state, its name from another cell, gives the GetX and GetY its job shows: " + cn("C7") + ", " + cn("D7"));
             check(cr.Missing.ContainsKey("B4"), "an EditPoint state that does not have the layout is not guessed: needs Vision Suite");
             check(cr.Missing.ContainsKey("B5") && cr.Missing["B5"].Contains("Polygon"), "a Polygon subregion is not decoded: " + (cr.Missing.ContainsKey("B5") ? cr.Missing["B5"] : ""));
             check(Math.Abs(cn("C6") - 100) < 1e-6 && Math.Abs(cn("D6") - 110) < 1e-6 && cn("E6") == 90, "a region given as a setting is placed by the control's fixture: " + cn("C6") + ", " + cn("D6"));
@@ -539,7 +544,8 @@ namespace IsvsMcp
                 "C24", "CountError($C$16)",
                 "C25", "WriteResultsBuffer($A$0,$A$0,$C$4,0,7,100)",
                 "C26", "WriteImage($A$0,$A$0,1,\"h\",\"u\",\"p\",\"imgs\",\"a:b\",2,-1,0,0)",
-                "C27", "FormatOutputBuffer(0,\"d:d\",1,1/0)", "C28", "FormatOutputBuffer(1,\"d:d\",1,1/0)", "C29", "WriteDiscrete($A$0,0,4,-1)", "C30", "C2+0", "C31", "WriteDiscrete($A$0,0,2,4)");
+                "C27", "FormatOutputBuffer(0,\"d:d\",1,1/0)", "C28", "FormatOutputBuffer(1,\"d:d\",1,1/0)", "C29", "WriteDiscrete($A$0,0,4,-1)", "C30", "C2+0", "C31", "WriteDiscrete($A$0,0,2,4)",
+                "C32", "TCPClient(\"10.0.0.5\",3001,4,1000,0,1024)", "C33", "WriteDevice($A$0,$C$32,$C$15)", "C34", "WriteDevice($A$0,$C$14,$C$27)");
             var img = Image(8, 8, (x, y) => 0);
             var bs = new BenchSheet(sh);
             var r1 = bs.Run("img1", img, null, true, "s");
@@ -575,6 +581,8 @@ namespace IsvsMcp
                   "FormatOutputBuffer WithErr 0 still fills the buffer when a value is #ERR, WithErr 1 is #ERR (help)");
             check(r1.Values["C29"].IsError && num(r1, "C30") == 5, "WriteDiscrete holds the value it wrote and refuses a negative one");
             check(r1.Values["C31"].IsError, "WriteDiscrete refuses a value wider than its bits (#ERR for any invalid input, help 26.2)");
+            check(outp(r1, "C33").Contains("nothing") && !r1.Values["C33"].IsError, "TCPClient with Packet Type 4 connects to nothing and sends nothing, without #ERR (measured): " + outp(r1, "C33"));
+            check(outp(r1, "C34").Contains("CR+LF alone"), "a FormatOutputBuffer buffer written through a text Packet Type goes out as the terminator alone (measured): " + outp(r1, "C34"));
 
             // inputs=: the PLC's user data, the input bits, a discrete input edge on one image
             var before = bs.Hashes["C11"];

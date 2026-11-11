@@ -532,16 +532,26 @@ namespace IsvsMcp
         /// playbook decodes EditRegion and EditCompositeRegion states, not EditPoint's, so the point is marked
         /// approximate (Note) until a Vision Suite recording confirms it; any other layout is not read.
         /// </summary>
+        /// <summary>
+        /// An EditPoint state: the point's Y and X relative to its fixture (floats), the same in image coordinates, the
+        /// name's length and bytes, and 0. Checked on two of the user's jobs against the GetX and GetY cells beside the
+        /// control (2026-11-11: 598.333 / 155 and 561.34 / 502.423). A name given in the formula must match the stored
+        /// one; a name from another cell is taken as stored.
+        /// </summary>
         internal static BStruct DecodePoint(byte[] b, string name)
         {
-            if (b == null || b.Length < 24 || name == null) return null;
+            if (b == null || b.Length < 24) return null;
             int n = BitConverter.ToInt32(b, 16);
-            var nb = Encoding.UTF8.GetBytes(name);
-            if (n != nb.Length || b.Length != 24 + n || BitConverter.ToInt32(b, 20 + n) != 0) return null;
-            for (int i = 0; i < n; i++) if (b[20 + i] != nb[i]) return null;
+            if (n < 0 || b.Length != 24 + n || BitConverter.ToInt32(b, 20 + n) != 0) return null;
+            if (name != null)
+            {
+                var nb = Encoding.UTF8.GetBytes(name);
+                if (n != nb.Length) return null;
+                for (int i = 0; i < n; i++) if (b[20 + i] != nb[i]) return null;
+            }
             double y = BitConverter.ToSingle(b, 0), x = BitConverter.ToSingle(b, 4);
             if (double.IsNaN(x) || double.IsNaN(y) || Math.Abs(x) > 1e6 || Math.Abs(y) > 1e6) return null;
-            return new BStruct { Type = "Point", X = x, Y = y, Note = "EditPoint state read like EditRegion's (Y before X; unverified)" };
+            return new BStruct { Type = "Point", X = x, Y = y };
         }
 
         static byte[] StateBytes(JsonObject st)
@@ -574,7 +584,8 @@ namespace IsvsMcp
                     {
                         bool add = b[p++] != 0;
                         int type = b[p++];
-                        // 1 Region, 3 Circle, 4 Annulus; a Polygon (probably 2, with a point list) is not decoded
+                        // 1 Region, 3 Circle, 4 Annulus: all the 362 subregions of the user's 113 composite cells (2026-11-11);
+                        // a Polygon (probably 2, with a point list) is in none of them and is not decoded
                         if (type != 1 && type != 3 && type != 4) return new BStruct { Type = "Unsupported", Note = "a subregion of type " + type + " (a Polygon?)" };
                         int nf = type == 3 ? 3 : type == 4 ? 4 : 6;
                         var v = new double[nf];

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 – 2026-11-11
 
 - **The bench is checked against Vision Suite, value by value (issue #39).** Two check jobs on the 26.2 emulator
   (synthetic images, 67 Filter cells, every SortBlobs code, registers triggered five times), the bench run on the same
@@ -64,7 +64,6 @@
 - The check for a job newer than the camera names the Firmware Update steps. `--vs selectcell`, `--vs pastecell` and
   `--vs jobstatus` diagnostics.
 
-## 1.3.0 – 2026-11-03
 
 - **The bench: tune a design on this PC, go to Vision Suite to build and verify.** Every round of tuning used to be a
   paste into Vision Suite and a filmstrip run (3-15 s per image, up to five rounds), so most of a session was spent

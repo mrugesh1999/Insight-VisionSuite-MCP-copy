@@ -487,9 +487,18 @@ namespace IsvsMcp
             if (err != null) return NotWritten(ev, "WriteDevice", err);
             var dev = av[1];
             if (dev.Kind != BKind.Struct || dev.Obj.Type != "Device") return BVal.E("Error in input arguments: the Device must be a TCPClient or TCPServer cell");
-            var term = PacketName((int)dev.Obj.Field("packet", 0));
-            var data = string.Join(" + ", Flat(av.Skip(2)).Select(DataText).ToArray());
-            return Sent(ev, "WriteDevice", dev.Obj.Text + ": " + data + (term != null ? " + " + term : ""), true);
+            // measured on the emulator Online against a listener on the PC (2026-11-10): Packet 0 sent "P0" + CR LF and 5 "P5" +
+            // its terminator; with Packet 4 or 6 (not in the 26.2 help) the client never connected and nothing was sent, no
+            // #ERR; a FormatOutputBuffer buffer through a text packet type went out as the terminator alone
+            int packet = (int)dev.Obj.Field("packet", 0);
+            var term = PacketName(packet);
+            if (term == null)
+                return Sent(ev, "WriteDevice", dev.Obj.Text + ": nothing - Packet Type " + packet + " opens no connection (the 26.2 help lists 0-3 and 5)", false);
+            var items = Flat(av.Skip(2)).ToList();
+            if (items.Any(v => v.Kind == BKind.Struct && v.Obj.Type == "Buffer"))
+                return Sent(ev, "WriteDevice", dev.Obj.Text + ": the " + term + " alone - a FormatOutputBuffer buffer goes out empty through a text Packet Type; send text (Stringf)", true);
+            var data = string.Join(" + ", items.Select(DataText).ToArray());
+            return Sent(ev, "WriteDevice", dev.Obj.Text + ": " + data + " + " + term, true);
         }
 
         static BVal WriteSerialValue(BVal[] av, BenchEval ev)

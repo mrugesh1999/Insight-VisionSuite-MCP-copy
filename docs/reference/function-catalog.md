@@ -162,7 +162,7 @@ Argument lists used in real jobs (the legacy ViDiEL names take the same argument
 
 ## Vision tools - edge
 
-- Caliper - finds single edges or edge pairs across a rectangle (widths, positions, spacing) with scoring rules. Syntax (help): Image, Fixture(3), Region(6, with Curve), Edge Mode, Number to Find (default 1), Minimum Contrast, Thresh: Accept, Edge Width, Edge: First, Edge: Second, Edge: Distance, Show (19 arguments); Edge Mode with Edge: First, Second and Distance is the edge model (polarity, position, spacing). Its scan direction is not measured yet (function-notes card): the bench leaves it to a Vision Suite recording.
+- Caliper - finds single edges or edge pairs across a rectangle (widths, positions, spacing) with scoring rules. Syntax (help): Image, Fixture(3), Region(6, with Curve), Edge Mode, Number to Find (default 1), Minimum Contrast, Thresh: Accept, Edge Width, Edge: First, Edge: Second, Edge: Distance, Show (19 arguments); Edge Mode with Edge: First, Second and Distance is the edge model (polarity, position, spacing). It scans along the region's X axis, edges running along Y (measured, function-notes card); single edges need scoring methods set in its property sheet (a pasted Caliper without them finds none). The bench leaves it to a Vision Suite recording.
 - FindCircle - finds one circular edge in an annulus (centre and radius). Syntax: Image, Fixture(3), Annulus(X, Y, Inner, Outer), Polarity, Find By, Accept Thresh, Normalize Score, Edge Width, Show.
 - FindCircleMinMax - measures circularity of a circular edge (min, max and sdev of radii); not for locating.
 - FindCurve - finds one circular arc edge in a curved region.

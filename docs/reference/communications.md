@@ -220,7 +220,7 @@ K40 WriteData($J$40,$A$0,1,$B$40,$C$40,$D$40,"<folder>","<log-name>",3,1)
 TCP string to a PLC or robot:
 
 ```text
-L40 TCPClient("<host>",<port>,0,1000,0,1024)   packet 0 CR+LF, 1 CR, 2 LF, 3 NUL, 5 custom terminator (arg 5; the 26.2 help lists no 4, Vision Suite takes 4 and 6 without #ERR, what they send is unchecked); timeout 1000-15000 ms
+L40 TCPClient("<host>",<port>,0,1000,0,1024)   packet 0 CR+LF, 1 CR, 2 LF, 3 NUL, 5 custom terminator (arg 5); Packet 4 and 6 are taken without #ERR but the client never connects and sends nothing (measured); a FormatOutputBuffer buffer through WriteDevice goes out as the terminator alone, so send text (Stringf); timeout 1000-15000 ms
 M40 FormatString("%d,%.2f,%.2f,%.2f",{Result_Pass},{Result_X},{Result_Y},{Result_Angle})
 N40 WriteDevice($A$0,$L$40,$M$40)
 O40 CountError($N$40)>0                         1 = no connection or timeout

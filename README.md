@@ -361,6 +361,7 @@ step-by-step help.
 - [docs/it-deployment.md](docs/it-deployment.md): for IT, covering what it does, security, checksums, signing and silent install.
 - [docs/architecture.md](docs/architecture.md): how it works inside, for contributors.
 - [examples/demo-ring-check](examples/demo-ring-check): the demo used above. Try it to see the whole flow in 5 minutes.
+- [examples/demo-bracket-measure](examples/demo-bracket-measure): 12 backlit BMP images of a machined bracket with known dimensions, a calibration grid and ground truth, for building and testing a measurement job.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building from source, testing and pull requests.
 
 This is a private, internal repository. Ask the repository owner for access, and keep customer images and jobs out of

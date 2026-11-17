@@ -1,0 +1,13 @@
+image,description,expected,failing,center_x_mm,center_y_mm,angle_deg,L_mm,H_mm,D_A_mm,D_B_mm,P_mm,S_mm
+meas_01_good.bmp,"nominal part, centred",PASS,,0,0,0.0,60.0,30.0,8.0,8.0,40.0,6.0
+meas_02_good_shifted.bmp,"nominal part, shifted 6 mm right, 4 mm up",PASS,,6.0,4.0,0.0,60.0,30.0,8.0,8.0,40.0,6.0
+meas_03_good_rotated.bmp,"nominal part, rotated 7 degrees",PASS,,0,0,7.0,60.0,30.0,8.0,8.0,40.0,6.0
+meas_04_good_dim.bmp,"nominal part, backlight 35 % dimmer",PASS,,0,0,0.0,60.0,30.0,8.0,8.0,40.0,6.0
+meas_05_good_limits.bmp,in tolerance but near the limits,PASS,,0,0,0.0,60.08,30.0,7.96,8.04,40.06,5.94
+meas_06_hole_oversize.bmp,"hole B drilled oversize, 8.20 mm",FAIL,D_B,0,0,0.0,60.0,30.0,8.0,8.2,40.0,6.0
+meas_07_pitch_long.bmp,hole pitch 40.25 mm,FAIL,P,0,0,0.0,60.0,30.0,8.0,8.0,40.25,6.0
+meas_08_length_short.bmp,cut short: 59.70 mm long,FAIL,L,0,0,0.0,59.7,30.0,8.0,8.0,40.0,6.0
+meas_09_slot_narrow.bmp,"slot milled narrow, 5.80 mm",FAIL,S,0,0,0.0,60.0,30.0,8.0,8.0,40.0,5.8
+meas_10_hole_missing.bmp,hole B not drilled,FAIL,"D_B,P",0,0,0.0,60.0,30.0,8.0,,,6.0
+meas_11_burr.bmp,0.35 mm burr on the top edge,FAIL,H,0,0,0.0,60.0,30.0 (+0.35 burr),8.0,8.0,40.0,6.0
+meas_12_height_rotated.bmp,"30.18 mm tall, rotated -5 degrees, shifted",FAIL,H,-5.0,-3.0,-5.0,60.0,30.18,8.0,8.0,40.0,6.0

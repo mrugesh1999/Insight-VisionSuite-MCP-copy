@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 – 2026-11-19
+
+- **Operator view on the HMI (`custom_view`).** A layout block builds the "limits table" the user's jobs show on the
+  HMI: a title, then per measurement its live value, its Lowest and Highest good values and an OK / OUT light, and a
+  GOOD / NOT GOOD row. The settings a row names become the view's own boxes (they leave STEP 1), so the operator sets
+  the ranges on the HMI and the job uses them. The build sets Sensor > Custom View Settings before its one save, as an
+  engineer does it: Add Custom View, a drag over the block with the formula bar's green check, Size To Contents, Show
+  Image and Show Graphics, the default box ("Displays the custom view on login"), the name, OK; then it reads the view
+  back from the saved job. Measured on 26.2: the cell pick ends at the grid line nearest the pointer (a drag to the
+  middle of J9 picked B4:I8), so the drag ends at the last cell's corner, and a wrong block is picked again (a drag
+  straight after Job Status Settings once picked B11:M599). A top-level `custom_view: {range, name, ...}` sets a view on
+  any block, also on the open job with a save only. Built and checked on a customer gauging job (four measurements,
+  saved view `B11:I17`, shown by default).
+- **A delivered job can keep its test log switched off.** `outputs.data.log: false` builds the **Log a line** box
+  unticked. A run of a job whose log is switched off (saved unticked) reads the result cells from the grid instead of
+  waiting 20 s for a CSV line that never comes, and `read: "grid"` given by name now always reads the grid.
+- Diagnostics (read-only unless noted): `--vs dragcells A B [--picking]` (drags over a block, changes the selection),
+  `--vs mainpress <id>`, `--vs dlgbutton <caption>`, `--vs togglestates`, `--vs customview <range> <name>` (sets a view
+  on the open job, nothing saved).
 
 - **The edge tools' scan direction, measured (issue #39).** In Vision Suite on the 26.2 emulator, one test image with
   bright bars across X and Y, each tool's region laid both ways (function-notes card): FindMultiLine, FindSegment and

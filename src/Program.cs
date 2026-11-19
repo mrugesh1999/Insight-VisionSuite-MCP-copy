@@ -322,6 +322,7 @@ namespace IsvsMcp
                   "a <Name>-Claude-<MMdd-HHmm> folder is a job folder, Claude-Runs is not (a picked job folder resolves to its project)");
             ValidatorChecks(check);
             EnableAndTableCellChecks(check);
+            CustomViewChecks(check);
             HousekeepingChecks(check);
             ImageSetChecks(check);
             foreach (var f in fails) Console.WriteLine("RULE FAIL " + f);
@@ -491,6 +492,59 @@ namespace IsvsMcp
                 check(refusedRef != null && refusedRef.Contains("rows 0-2"), "{cell:} past the last row is refused with the table's rows: " + (refusedRef ?? "not refused"));
             }
             catch (Exception ex) { check(false, "layout enable and {cell:} checks: " + ex.Message); }
+        }
+
+        /// <summary>Layout template: the operator view (custom_view) places its range settings in its own table, gives each
+        /// row an OK / OUT light, hands the build its range, and refuses rows that name no number setting.</summary>
+        private static void CustomViewChecks(Action<bool, string> check)
+        {
+            Func<string, JsonObject> design = view => (JsonObject)Json.Parse(@"{""title"":""PANEL GAUGE  |  width"",
+                ""settings"":[{""name"":""Scale"",""type"":""float"",""value"":1},{""name"":""WidthMin"",""type"":""float"",""value"":10,""max"":1000,""unit"":""mm""},
+                  {""name"":""WidthMax"",""type"":""float"",""value"":20,""max"":1000,""unit"":""mm""},{""name"":""LogOn"",""type"":""checkbox"",""checked"":true}],
+                ""steps"":[{""title"":""S"",""rows"":[{""name"":""W"",""formula"":""15""}]}],
+                ""results"":[{""name"":""Pass"",""pass"":true,""formula"":""InRange({Width},{WidthMin},{WidthMax})""},{""name"":""Width"",""formula"":""{W}*{Scale}"",""decimals"":2}],
+                ""outputs"":{""data"":{""storage"":""local"",""file"":""t"",""log"":false}},
+                ""custom_view"":" + view + "}");
+            try
+            {
+                var lay = JobLayout.Expand(design(@"{""name"":""Gauge"",""rows"":[{""label"":""Width"",""value"":""{Width}"",""min"":""WidthMin"",""max"":""Setting_WidthMax""}]}"), 0, 0);
+                var cells = lay.Cells.OfType<JsonObject>().ToList();
+                Func<string, JsonObject> named = n => cells.FirstOrDefault(c => c.Str("name") == n);
+                var min = named("Setting_WidthMin");
+                var max = named("Setting_WidthMax");
+                var scale = named("Setting_Scale");
+                check(min != null && max != null && scale != null && min.Str("cell").StartsWith("F") && max.Str("cell").StartsWith("G") && scale.Str("cell").StartsWith("I"),
+                      "a custom_view's range settings are its own Lowest / Highest boxes (F, G); other settings stay in STEP 1 (I): " +
+                      (min == null ? "-" : min.Str("cell")) + " " + (max == null ? "-" : max.Str("cell")) + " " + (scale == null ? "-" : scale.Str("cell")));
+                int vr = min == null ? -1 : int.Parse(min.Str("cell").Substring(1));
+                var light = cells.FirstOrDefault(c => c.Str("cell") == "I" + vr);
+                check(light != null && light.Str("formula") == "Status(InRange(E" + vr + ",F" + vr + ",G" + vr + "),\"OK\",\"OUT\",\"\",65280,16711680,16776960)",
+                      "each view row has an OK / OUT light on its value and range: " + (light == null ? "none" : light.Str("formula")));
+                var cv = lay.CustomView;
+                check(cv != null && cv.Str("name") == "Gauge" && cv.Str("range") == "B" + (vr - 2) + ":I" + (vr + 1) && cv.Bool("show_by_default") && cv.Bool("show_image"),
+                      "the view's block (title, headings, rows, result) is the range the build sets: " + (cv == null ? "none" : Json.Write(cv)));
+                check(cells.Any(c => c.Str("cell") == "B" + (vr - 2) && c.Str("text") == "PANEL GAUGE"), "the view's title is the layout title's first part");
+                var log = named("Setting_LogData");
+                check(log != null && log["state"] is JsonObject && ((JsonObject)log["state"]).Str("base64") == Convert.ToBase64String(ControlStates.CheckBox("Log", false)),
+                      "outputs.data log: false builds the 'Log a line' box unticked");
+                var notes = new List<string>();
+                var expanded = JobLayout.ExpandDesign(Json.Obj("layout", design(@"{""rows"":[{""label"":""Width"",""value"":""Width"",""min"":""WidthMin""}]}")), 0, 0, notes);
+                var carried = expanded.Obj("custom_view");
+                check(carried != null && carried.Str("name") == "Operator view" && Toolbox.CustomViewOf(expanded).Str("range") == carried.Str("range"),
+                      "the expanded design carries the view to the build (default name 'Operator view')");
+                string refused = null;
+                try { JobLayout.Expand(design(@"{""rows"":[{""label"":""Width"",""value"":""{Width}"",""min"":""LogOn""}]}"), 0, 0); }
+                catch (ToolException ex) { refused = ex.Message; }
+                check(refused != null && refused.Contains("range box is a number setting"), "a view row's range must be a number setting: " + (refused ?? "not refused"));
+                refused = null;
+                try { Toolbox.CustomViewOf(Json.Obj("custom_view", Json.Obj("range", "I17:B11"))); }
+                catch (ToolException ex) { refused = ex.Message; }
+                check(refused != null, "custom_view.range must run from its top-left to its bottom-right cell");
+                var saved = (JsonObject)Json.Parse(@"{""JobSettings"":{""customViewList"":[{""name"":""Panel Gauge"",""left"":1,""top"":11,""right"":8,""bottom"":17,""showByDefault"":true}]}}");
+                var views = VisionSuiteImport.SavedCustomViews(saved);
+                check(views.Count == 1 && views[0] == "Panel Gauge B11:I17 (shown by default)", "a saved job's custom view reads back as its cell block: " + string.Join(", ", views.ToArray()));
+            }
+            catch (Exception ex) { check(false, "custom view checks: " + ex.Message); }
         }
 
         /// <summary>What the housekeeping removes and keeps, in a scratch folder (never this PC's own AppData or temp).</summary>
@@ -1039,6 +1093,29 @@ namespace IsvsMcp
                         }
                         break;
                     }
+                case "mainpress":
+                    {
+                        // presses a control of the main window by automation id (e.g. the formula bar's AcceptChanges)
+                        var main = VisionSuiteUi.MainWindow();
+                        var e = VisionSuiteUi.Locate(main, args[2], required: false, nearOnly: true);
+                        if (e == null) { Console.WriteLine("not found: " + args[2]); break; }
+                        Console.WriteLine("enabled: " + e.Current.IsEnabled);
+                        VisionSuiteUi.Press(e);
+                        System.Threading.Thread.Sleep(800);
+                        Console.WriteLine("pressed " + args[2]);
+                        break;
+                    }
+                case "dragcells":
+                    {
+                        // a drag over a block of cells sent as mouse messages, then what the formula bar's cell box shows:
+                        // --vs dragcells B18 J25
+                        var main = VisionSuiteUi.MainWindow();
+                        Console.WriteLine("selected: " + VisionSuiteUi.SelectRange(main, args[2] + ":" + args[3], args.Length > 4 && args[4] == "--picking"));
+                        var box = VisionSuiteUi.Locate(main, "PART_EditableTextBox", required: false);
+                        object bp;
+                        Console.WriteLine("cell box: " + (box != null && box.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out bp) ? ((System.Windows.Automation.ValuePattern)bp).Current.Value : "?"));
+                        break;
+                    }
                 case "clickcell":
                     {
                         // one click on a grid cell sent as mouse messages (a CheckBox control cell toggles): --vs clickcell I7
@@ -1107,6 +1184,54 @@ namespace IsvsMcp
                     {
                         // sets the job's Pass/Fail cell in the open job (nothing saved): --vs jobstatus T4 [cell's name]
                         Console.WriteLine(VisionSuiteImport.SetJobStatus(VisionSuiteUi.MainWindow(), CellAddr.Normalize(args[2]), args.Length > 3 ? args[3] : null, null));
+                        break;
+                    }
+                case "dlgbutton":
+                    {
+                        // presses a button of the first open window by its caption: --vs dlgbutton OK
+                        var d = VisionSuiteUi.Dialogs().FirstOrDefault();
+                        Console.WriteLine(d == null ? "no window" : VisionSuiteUi.PressButton(d, args[2]) ? "pressed " + args[2] : "not found: " + args[2]);
+                        break;
+                    }
+                case "cvdefault":
+                    {
+                        // ticks the first listed custom view's default box: --vs cvdefault toggle|click
+                        var d = VisionSuiteUi.Dialogs().FirstOrDefault();
+                        if (d == null) { Console.WriteLine("no window"); break; }
+                        var cb = d.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.AndCondition(
+                            new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.CheckBox),
+                            new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, "")));
+                        if (cb == null) { Console.WriteLine("no box"); break; }
+                        object tp;
+                        cb.TryGetCurrentPattern(System.Windows.Automation.TogglePattern.Pattern, out tp);
+                        var t = (System.Windows.Automation.TogglePattern)tp;
+                        Console.WriteLine("before: " + t.Current.ToggleState);
+                        if (args[2] == "toggle") t.Toggle();
+                        else VisionSuiteUi.ClickByMessage(d, cb.Current.BoundingRectangle, false);
+                        System.Threading.Thread.Sleep(700);
+                        Console.WriteLine("after: " + t.Current.ToggleState);
+                        break;
+                    }
+                case "togglestates":
+                    {
+                        // every check box of the open windows with its state (read-only): --vs togglestates
+                        foreach (var d in VisionSuiteUi.Dialogs())
+                            foreach (System.Windows.Automation.AutomationElement cb in d.FindAll(System.Windows.Automation.TreeScope.Descendants,
+                                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.CheckBox)))
+                            {
+                                object tp;
+                                var st = cb.TryGetCurrentPattern(System.Windows.Automation.TogglePattern.Pattern, out tp) ? ((System.Windows.Automation.TogglePattern)tp).Current.ToggleState.ToString() : "?";
+                                var parent = System.Windows.Automation.TreeWalker.ControlViewWalker.GetParent(cb);
+                                Console.WriteLine("'" + cb.Current.Name + "' in " + (parent == null ? "" : parent.Current.ClassName + " '" + parent.Current.Name + "'") + ": " + st +
+                                                  " help='" + cb.Current.HelpText + "' tip='" + cb.Current.ItemStatus + "'");
+                            }
+                        break;
+                    }
+                case "customview":
+                    {
+                        // sets a Custom View of the open job (nothing saved): --vs customview B18:J25 "Operator view" [image 1|0] [graphics 1|0]
+                        Console.WriteLine(VisionSuiteImport.SetCustomView(VisionSuiteUi.MainWindow(), args[2], args.Length > 3 ? args[3] : null,
+                                                                          args.Length <= 4 || args[4] != "0", args.Length <= 5 || args[5] != "0"));
                         break;
                     }
                 case "pastecell":

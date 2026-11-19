@@ -52,6 +52,9 @@ namespace IsvsMcp
             /// It is a job setting no paste carries, and a build from a blank job starts without one.</summary>
             public Cell JobStatusCell;
             public List<string> JobStatusFailOn;   // what fails it: err, lt0, eq0, gt0
+            /// <summary>The operator view set in Sensor > Custom View Settings before the save ({range, name, show_image,
+            /// show_graphics}; null: left as it is). Like the Job Pass/Fail cell, a job setting no paste carries.</summary>
+            public JsonObject CustomView;
         }
 
         public sealed class ThenStep
@@ -518,6 +521,11 @@ namespace IsvsMcp
                 try { step(SetJobStatus(main, plan.JobStatusCell.Address, plan.JobStatusCell.Name, plan.JobStatusFailOn)); }
                 catch (ToolException ex) { step("Job Status Settings not set: " + ex.Message); }
             }
+            if (plan.CustomView != null)
+            {
+                try { step(ApplyCustomView(main, plan.CustomView)); }
+                catch (ToolException ex) { step("Custom View Settings not set: " + ex.Message); }
+            }
             if (plan.SaveAs == null && plan.Verify == null) { step("Not saved (save: false)"); return; }
             Thread.Sleep(1500); // let the job run once on the current image so the saved results are fresh
             // One save: the job file itself, checked afterwards. A separate check copy before it cost a second save (each
@@ -658,6 +666,223 @@ namespace IsvsMcp
                 WaitFor(3000, () => JobStatusWindow() == null);
             }
             catch (Exception ex) { Log.Write("Could not cancel Job Status Settings: " + ex.Message); }
+        }
+
+        private static AutomationElement CustomViewWindow()
+        {
+            return VisionSuiteUi.Dialogs().FirstOrDefault(d =>
+            {
+                try { return d.Current.Name == "Custom View Settings" || d.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "CustomViewControl")) != null; }
+                catch (ElementNotAvailableException) { return false; }
+            });
+        }
+
+        private static AutomationElement ById(AutomationElement scope, string id)
+        {
+            return scope.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        }
+
+        /// <summary>The views listed in Custom View Settings: each row and the name its first cell shows.</summary>
+        private static List<KeyValuePair<string, AutomationElement>> CustomViewRows(AutomationElement window)
+        {
+            var list = new List<KeyValuePair<string, AutomationElement>>();
+            var grid = ById(window, "CustomViewListDataGrid");
+            if (grid == null) return list;
+            foreach (AutomationElement row in grid.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "DataGridRow")))
+            {
+                var first = row.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "DataGridCell"));
+                list.Add(new KeyValuePair<string, AutomationElement>(first == null ? "" : first.Current.Name, row));
+            }
+            return list;
+        }
+
+        private static void SetToggle(AutomationElement box, bool on)
+        {
+            object p;
+            if (box == null || !box.TryGetCurrentPattern(TogglePattern.Pattern, out p)) throw new ToolException("a check box was not found.");
+            var t = (TogglePattern)p;
+            if ((t.Current.ToggleState == ToggleState.On) != on) t.Toggle();
+        }
+
+        /// <summary>The name of a listed view: its first cell edits on a double-click (a text box in place, committed when
+        /// the focus moves on), as a person renames it.</summary>
+        private static bool RenameCustomView(AutomationElement window, AutomationElement row, string name)
+        {
+            var cell = row.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "DataGridCell"));
+            if (cell == null) return false;
+            object p;
+            if (cell.TryGetCurrentPattern(ValuePattern.Pattern, out p) && !((ValuePattern)p).Current.IsReadOnly)
+            {
+                ((ValuePattern)p).SetValue(name);
+            }
+            else
+            {
+                if (cell.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+                VisionSuiteUi.DoubleClickByMessage(window, cell.Current.BoundingRectangle);
+                AutomationElement edit = null;
+                WaitFor(2000, () => (edit = cell.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))) != null);
+                if (edit == null || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return false;
+                ((ValuePattern)p).SetValue(name);
+            }
+            // the edit is committed when the focus leaves the row
+            try { ById(window, "SizeToContentsButton").SetFocus(); } catch (Exception) { }
+            Thread.Sleep(300);
+            return WaitFor(1500, () => CustomViewRows(window).Any(kv => kv.Key == name));
+        }
+
+        /// <summary>
+        /// Sets a Custom View (Sensor > Custom View Settings) to a block of cells, as an engineer does: the view of that
+        /// name (or a new one: Add Custom View starts the cell pick at once), Select Cells, a drag over the block with the
+        /// formula bar's green check, then Size To Contents, Show Image and Show Graphics, and OK. The window has to show
+        /// the block afterwards. The block's first cell is selected first, so the grid shows it; its last cell must be on
+        /// the screen too. Whatever goes wrong, the window and the pick are cancelled, so a build can go on. Returns what
+        /// was done.
+        /// </summary>
+        public static string SetCustomView(AutomationElement main, string range, string name, bool showImage, bool showGraphics, bool showByDefault = true)
+        {
+            range = (range ?? "").Replace("$", "").ToUpperInvariant();
+            var parts = range.Split(':');
+            if (parts.Length != 2) throw new ToolException("the cell range '" + range + "' is not a block like B18:J25.");
+            name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+            VisionSuiteUi.ShowGrid(main);
+            VisionSuiteUi.SelectCell(VisionSuiteUi.Display(main), parts[0]);
+            AutomationElement window = null;
+            try
+            {
+                InvokeMenuItem(main, "Sensor", "Menu_CustomView");
+                if (!WaitFor(10000, () => (window = CustomViewWindow()) != null)) throw new ToolException("the window did not open.");
+                Thread.Sleep(300);
+                var rows = CustomViewRows(window);
+                var existing = name == null ? (rows.Count == 1 ? rows[0].Value : null) : rows.Where(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).FirstOrDefault();
+                int before = rows.Count;
+                object p;
+                if (existing != null)
+                {
+                    if (existing.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+                    Thread.Sleep(300);
+                    var select = ById(window, "SelectCellsButton");
+                    if (select == null) throw new ToolException("its Select Cells button was not found.");
+                    VisionSuiteUi.Press(select);
+                }
+                else
+                {
+                    var add = ById(window, "AddCustomViewButton");
+                    if (add == null) throw new ToolException("its Add Custom View button was not found.");
+                    VisionSuiteUi.Press(add);
+                }
+                // the pick: a drag over the block and the green check. A drag straight after another window (Job Status)
+                // once picked B11:M599 for B11:I17, so a wrong range is picked again (Select Cells), up to three times
+                string shown = null;
+                for (int attempt = 1; ; attempt++)
+                {
+                    AutomationElement accept = null;
+                    if (!WaitFor(8000, () =>
+                    {
+                        if (CustomViewWindow() != null) return false;
+                        accept = VisionSuiteUi.Locate(main, "AcceptChanges", required: false, nearOnly: true);
+                        return accept != null && accept.Current.IsEnabled;
+                    })) throw new ToolException("the sheet did not start picking the cells.");
+                    Thread.Sleep(400 * attempt);   // let the grid settle before its cells are measured
+                    if (!VisionSuiteUi.SelectRange(main, range, picking: true)) throw new ToolException("cells " + range + " could not be dragged over (are both corners on the screen?).");
+                    VisionSuiteUi.Press(accept);
+                    window = null;
+                    if (!WaitFor(10000, () => (window = CustomViewWindow()) != null)) throw new ToolException("the window did not come back with the cells.");
+                    Thread.Sleep(300);
+                    var label = ById(window, "CellRangeLabel");
+                    WaitFor(3000, () => label != null && (shown = (label.Current.Name ?? "").Replace("$", "").Trim().ToUpperInvariant()).Length > 0);
+                    if (shown == range) break;
+                    if (attempt == 3) throw new ToolException("the view's range shows '" + shown + "', not " + range + " (picked three times).");
+                    Log.Write("Custom view pick " + attempt + " gave " + shown + ", not " + range + ": picking again");
+                    var again = ById(window, "SelectCellsButton");
+                    if (again == null) throw new ToolException("its Select Cells button was not found.");
+                    VisionSuiteUi.Press(again);
+                }
+                var size = ById(window, "SizeToContentsButton");
+                if (size == null) throw new ToolException("its Size To Contents button was not found.");
+                VisionSuiteUi.Press(size);
+                Thread.Sleep(400);
+                Func<string, AutomationElement> box = caption => window.FindFirst(TreeScope.Descendants, new AndCondition(
+                    new PropertyCondition(AutomationElement.ClassNameProperty, "CheckBox"), new PropertyCondition(AutomationElement.NameProperty, caption)));
+                SetToggle(box("Show Image"), showImage);
+                SetToggle(box("Show Graphics"), showGraphics);
+                // the row's check box ("Displays the custom view on login. Only one custom view can be selected as the
+                // default.") is showByDefault in the saved job. It is ticked before the rename: ticked in a row still being
+                // edited, it did not reach the saved job
+                var listed = CustomViewRows(window);
+                var mine = existing ?? (listed.Count > before ? listed.Last().Value : listed.Count == 1 ? listed[0].Value : null);
+                Func<AutomationElement> defaultBox = () =>
+                {
+                    var rowNow = CustomViewRows(window).Where(kv => mine != null && kv.Value.Equals(mine)).Select(kv => kv.Value).FirstOrDefault() ?? mine;
+                    return rowNow == null ? null : rowNow.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ClassNameProperty, "CheckBox"));
+                };
+                var byDefault = defaultBox();
+                if (byDefault != null) SetToggle(byDefault, showByDefault);
+                string named = null;
+                if (name != null && mine != null && listed.All(kv => !string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    named = RenameCustomView(window, mine, name) ? null : " (its name stayed '" + listed.Last().Key + "': rename it in the window)";
+                    // the rename's edit can take the tick back: set it again on the committed row
+                    var named2 = CustomViewRows(window).Where(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).FirstOrDefault();
+                    if (named2 != null) { mine = named2; byDefault = defaultBox(); if (byDefault != null) SetToggle(byDefault, showByDefault); }
+                }
+                if (!VisionSuiteUi.PressButton(window, "OK")) throw new ToolException("its OK button was not found.");
+                if (!WaitFor(8000, () => CustomViewWindow() == null)) throw new ToolException("the window did not close on OK.");
+                window = null;
+                return "Custom view " + (name != null ? "'" + name + "' " : "") + "set to " + range + " (Size To Contents" +
+                       (showImage ? ", image" : "") + (showGraphics ? ", graphics" : "") + (showByDefault && byDefault != null ? ", shown by default" : "") +
+                       ") in Custom View Settings" + (named ?? "");
+            }
+            catch (ToolException)
+            {
+                CancelCustomView(main);
+                throw;
+            }
+            catch (ElementNotAvailableException)
+            {
+                CancelCustomView(main);
+                throw new ToolException("the window went away while it was being set.");
+            }
+        }
+
+        /// <summary>A design's custom_view ({range, name, show_image, show_graphics}) set in Vision Suite.</summary>
+        public static string ApplyCustomView(AutomationElement main, JsonObject view)
+        {
+            return SetCustomView(main, view.Str("range"), view.Str("name"), !view.Has("show_image") || view.Bool("show_image"),
+                                 !view.Has("show_graphics") || view.Bool("show_graphics"), !view.Has("show_by_default") || view.Bool("show_by_default"));
+        }
+
+        /// <summary>The custom views a saved job holds (its job settings' customViewList, else customView), as
+        /// "name B20:I27" each; rows and columns are stored from 0 (column A = 0, row 0 = row 0).</summary>
+        public static List<string> SavedCustomViews(JsonObject manifest)
+        {
+            var list = new List<string>();
+            var js = manifest == null ? null : manifest.Obj("JobSettings");
+            if (js == null) return list;
+            var views = (js.Arr("customViewList") ?? new List<object>()).OfType<JsonObject>().ToList();
+            if (views.Count == 0 && js.Obj("customView") != null) views.Add(js.Obj("customView"));
+            foreach (var v in views)
+            {
+                int l = Json.AsInt(v["left"] ?? 0, 0), t = Json.AsInt(v["top"] ?? 0, 0), r = Json.AsInt(v["right"] ?? 0, 0), b = Json.AsInt(v["bottom"] ?? 0, 0);
+                if (l < 0 || r < 0 || l > 25 || r > 25) continue;
+                list.Add((v.Str("name") ?? "") + " " + (char)('A' + l) + t + ":" + (char)('A' + r) + b + (v.Bool("showByDefault") ? " (shown by default)" : ""));
+            }
+            return list;
+        }
+
+        /// <summary>Leaves Custom View Settings as it was found: its window cancelled, a pick still going cancelled with the
+        /// formula bar's red X.</summary>
+        private static void CancelCustomView(AutomationElement main)
+        {
+            try
+            {
+                var open = CustomViewWindow();
+                if (open != null) VisionSuiteUi.PressButton(open, "Cancel");
+                else VisionSuiteUi.CancelStrayEdit(main);
+                WaitFor(3000, () => CustomViewWindow() == null);
+                var back = CustomViewWindow();
+                if (back != null) VisionSuiteUi.PressButton(back, "Cancel");
+            }
+            catch (Exception ex) { Log.Write("Could not cancel Custom View Settings: " + ex.Message); }
         }
 
         /// <summary>A build that stopped (a refused paste can be half-applied) or failed its checks is never left in Vision Suite:

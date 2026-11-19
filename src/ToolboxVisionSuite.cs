@@ -78,6 +78,9 @@ namespace IsvsMcp
                     "job_status", S.FreeObject("The job's Pass/Fail cell (Sensor > Job Status Settings), set before the save: {cell:'T5' or a cell's name or '{Pass}', fail_on:['err','lt0','eq0','gt0']}. " +
                                                "Default: a blank build sets the design's pass result (a cell named Result_Pass or Job.Pass) with err, lt0, eq0; a job that has one keeps it. {leave:true} = leave it as it is. " +
                                                "With save_as and no cells it is set on the open job (cell: an address) before it is saved."),
+                    "custom_view", S.FreeObject("The operator view on the HMI (Sensor > Custom View Settings), set before the save: {range:'B20:I27', name:'Operator view', show_image:true, show_graphics:true, show_by_default:true}. " +
+                                                "A layout's custom_view block (a table of values with Lowest / Highest boxes and OK / OUT lights) sets it by itself. " +
+                                                "With save_as and no cells it is set on the open job before it is saved; the cells must be on the screen."),
                     "on_camera", S.Bool("Build on the camera Vision Suite is connected to (replaces the job open on it; default false: builds go to the emulator). Only when the user asked to load the job onto that camera."),
                     "save", S.Bool("start_from 'open' only. false = change the open job in Vision Suite without saving it: quick edits while training (a Collect Samples switch, a threshold); " +
                                    "save once at the end (an edit with save_as and no cells only saves, and needs no base_job: e.g. a build whose save timed out). " +
@@ -446,7 +449,9 @@ namespace IsvsMcp
                               Setup.IsInside(jobFile, Cfg.JobFolder);
             // a job that logs a CSV line per image on the emulator's storage is run the engineer's way: show each image,
             // read its line; nothing is saved and the job is never re-opened
-            var log = string.Equals(jobName.Trim(), Path.GetFileNameWithoutExtension(jobFile), StringComparison.OrdinalIgnoreCase) ? FindJobLog(jobFile, title) : null;
+            // read='grid' given by name reads the grid, log or not
+            bool gridAsked = string.Equals(args.Str("read"), "grid", StringComparison.OrdinalIgnoreCase);
+            var log = !gridAsked && string.Equals(jobName.Trim(), Path.GetFileNameWithoutExtension(jobFile), StringComparison.OrdinalIgnoreCase) ? FindJobLog(jobFile, title) : null;
             // a camera verifies: its results are read from the grid as it runs; a recording (a saved copy per image) is made
             // on the emulator, where Save As writes to this PC
             if ((args.Bool("record") || string.Equals(args.Str("read"), "copy", StringComparison.OrdinalIgnoreCase)) && !OnEmulator(title))
@@ -607,6 +612,15 @@ namespace IsvsMcp
                     {
                         // WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, Format, Append)
                         if (!string.Equals(call.Key, "WriteData", StringComparison.OrdinalIgnoreCase) || call.Value.Count != 10 || call.Value[2].Trim() != "0") continue;
+                        // a log switched off in the job (its 'Log a line' box unticked for delivery: the cell that enables
+                        // WriteData saved as 0) writes no line: the run reads the grid instead
+                        if (c.Enable is JsonNumber && ((JsonNumber)c.Enable).Value == 0) return null;
+                        var gate = c.Enable as string;
+                        if (gate != null)
+                        {
+                            var on = CellAt(sh, gate);
+                            if (on != null && on.Result is JsonNumber && ((JsonNumber)on.Result).Value == 0) return null;
+                        }
                         var file = TextValue(sh, call.Value[7]);
                         if (string.IsNullOrEmpty(file)) continue;
                         var folder = (TextValue(sh, call.Value[6]) ?? "").Replace('/', '\\').Trim('\\');
@@ -1836,6 +1850,9 @@ namespace IsvsMcp
             List<string> failOn;
             var statusCell = JobStatusCell(args, designArgs, sheet, baseSheet, noSave, out failOn);
             if (statusCell != null) sb.AppendLine("Job Pass/Fail cell: " + statusCell.Address + (statusCell.Name.Length > 0 ? " (" + statusCell.Name + ")" : "") + ", failing on " + string.Join(", ", failOn.ToArray()) + " (Sensor > Job Status Settings, before the save).");
+            var customView = CustomViewOf(args);
+            if (customView != null) sb.AppendLine("Custom view: '" + customView.Str("name") + "' " + customView.Str("range") + (customView.Bool("show_image") ? ", over the image" : "") +
+                                                  " (Sensor > Custom View Settings, before the save; the operator view on the HMI).");
             sb.AppendLine(noSave ? "Not saved: the change stays in the job open in Vision Suite (save: false)." : "Save as: " + Cfg.Display(output) + (newJobFolder != null ? "  (new job folder, created on the real build)" : ""));
             sb.AppendLine("Validation" + (string.IsNullOrEmpty(Cfg.DefaultModel) ? "" : " for an " + Cfg.DefaultModel) + ": " + errors.Count + " error(s), " + warnings.Count + " warning(s)");
             foreach (var i in errors.Concat(warnings).Take(60)) sb.AppendLine("  " + i);
@@ -1887,7 +1904,8 @@ namespace IsvsMcp
                 EditorDir = editorDir,
                 BlockCells = block.Concat(extras).ToList(),
                 JobStatusCell = statusCell,
-                JobStatusFailOn = failOn
+                JobStatusFailOn = failOn,
+                CustomView = customView
             };
             plan.Chunks.AddRange(chunks);
             if (editBlocks.Count > 0)
@@ -1965,8 +1983,10 @@ namespace IsvsMcp
             int col, row;
             if (status != null && !CellAddr.TryParse(status.Str("cell"), out col, out row))
                 throw new ToolException("job_status.cell must be a cell address here (the open job's names are not known without its file): '" + status.Str("cell") + "'.");
+            var view = CustomViewOf(args);
             if (args.Bool("dry_run"))
-                return new ToolResult().Text("Save only: the job open in Vision Suite would be saved to " + Cfg.Display(output) + " (nothing pasted" + (status != null ? ", Job Pass/Fail cell " + status.Str("cell") : "") + ").\nDRY RUN — Vision Suite was not touched.");
+                return new ToolResult().Text("Save only: the job open in Vision Suite would be saved to " + Cfg.Display(output) + " (nothing pasted" + (status != null ? ", Job Pass/Fail cell " + status.Str("cell") : "") +
+                                             (view != null ? ", custom view '" + view.Str("name") + "' " + view.Str("range") : "") + ").\nDRY RUN — Vision Suite was not touched.");
             return Tasks.Run("import_to_vision_suite", say =>
             {
                 var main = VisionSuiteUi.MainWindow();
@@ -1975,8 +1995,11 @@ namespace IsvsMcp
                 if (notOffline != null) throw new ToolException(notOffline);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 if (status != null) say(VisionSuiteImport.SetJobStatus(main, CellAddr.Normalize(status.Str("cell")), null, FailOnOf(status)));
+                if (view != null) say(VisionSuiteImport.ApplyCustomView(main, view));
                 VisionSuiteImport.SaveJobAs(main, output, true, say);
-                return new ToolResult().Text("Saved the open job (" + VisionSuiteImport.CurrentJobTitle(main) + ") to " + Cfg.Display(output) + " in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s. Nothing was pasted.");
+                var savedViews = view == null ? null : SavedViewsLine(output);
+                return new ToolResult().Text("Saved the open job (" + VisionSuiteImport.CurrentJobTitle(main) + ") to " + Cfg.Display(output) + " in " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s. Nothing was pasted." +
+                                             (savedViews != null ? "\n" + savedViews : ""));
             });
         }
 
@@ -1999,6 +2022,15 @@ namespace IsvsMcp
             var saved = JobArchive.Load(output);
             Sheet savedSheet;
             if (!saved.Sheets.TryGetValue(sheetName, out savedSheet)) throw new ToolException("Saved job has no sheet '" + sheetName + "'.");
+            if (plan.CustomView != null)
+            {
+                var views = VisionSuiteImport.SavedCustomViews(saved.Manifest);
+                var want = plan.CustomView.Str("range");
+                sb.AppendLine(views.Any(v => v.IndexOf(" " + want, StringComparison.OrdinalIgnoreCase) >= 0)
+                    ? "Custom view in the saved job: " + string.Join(", ", views.ToArray()) + "."
+                    : "The saved job has no custom view on " + want + (views.Count > 0 ? " (it has " + string.Join(", ", views.ToArray()) + ")" : "") +
+                      ": set it in Sensor > Custom View Settings (Add Custom View, pick the cells, Size To Contents, OK) and save.");
+            }
             int ok = 0;
             var problems = new List<string>();
             var finalCells = FinalCells(sheet, range, extraAddrs, thenSteps);
@@ -2095,6 +2127,37 @@ namespace IsvsMcp
         /// address or name), {leave: true} leaves it; without it the job's pass cell is set when the job has none: a blank build
         /// starts without one, and an edit keeps the one the user chose. An unsaved edit sets only what the design names.
         /// </summary>
+        /// <summary>What custom views a saved job holds, as one line (null when it cannot be read).</summary>
+        internal static string SavedViewsLine(string jobPath)
+        {
+            try
+            {
+                var views = VisionSuiteImport.SavedCustomViews(JobArchive.Load(jobPath).Manifest);
+                return views.Count == 0 ? "The saved job has no custom view." : "Custom view in the saved job: " + string.Join(", ", views.ToArray()) + ".";
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>The design's custom_view, checked: {range (a block like B20:I27), name, show_image, show_graphics}, or
+        /// null when it has none.</summary>
+        internal static JsonObject CustomViewOf(JsonObject args)
+        {
+            if (!args.Has("custom_view")) return null;
+            var cv = args.Obj("custom_view");
+            if (cv == null) throw new ToolException("custom_view must be an object: {range:'B20:I27', name:'Operator view', show_image:true, show_graphics:true}.");
+            var range = (cv.Str("range") ?? "").Replace("$", "").Trim().ToUpperInvariant();
+            var p = range.Split(':');
+            int c0, r0, c1, r1;
+            if (p.Length != 2 || !CellAddr.TryParse(p[0], out c0, out r0) || !CellAddr.TryParse(p[1], out c1, out r1) || c1 < c0 || r1 < r0)
+                throw new ToolException("custom_view.range must be a block of cells like 'B20:I27', not '" + cv.Str("range") + "'.");
+            var name = (cv.Str("name") ?? "Operator view").Trim();
+            if (name.Length == 0 || name.Length > 60) throw new ToolException("custom_view.name must be 1 to 60 characters.");
+            return Json.Obj("range", range, "name", name,
+                            "show_image", !cv.Has("show_image") || cv.Bool("show_image"),
+                            "show_graphics", !cv.Has("show_graphics") || cv.Bool("show_graphics"),
+                            "show_by_default", !cv.Has("show_by_default") || cv.Bool("show_by_default"));
+        }
+
         internal static Cell JobStatusCell(JsonObject args, JsonObject design, Sheet sheet, Sheet baseSheet, bool noSave, out List<string> failOn)
         {
             var status = args.Obj("job_status");

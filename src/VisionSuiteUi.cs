@@ -568,6 +568,58 @@ namespace IsvsMcp
         }
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
 
+        /// <summary>A drag from one point to another of the same window, sent as mouse messages (button down, moves with
+        /// the button held, button up): the pointer does not move. The grid selects the cells between, as a person's drag
+        /// does. Returns false when the host has no window of its own.</summary>
+        public static bool DragByMessage(AutomationElement host, System.Windows.Point from, System.Windows.Point to)
+        {
+            var root = new IntPtr(host.Current.NativeWindowHandle);
+            if (root == IntPtr.Zero) return false;
+            var a = new POINT { X = (int)from.X, Y = (int)from.Y };
+            var b = new POINT { X = (int)to.X, Y = (int)to.Y };
+            var target = root;
+            for (int depth = 0; depth < 8; depth++)
+            {
+                var c = a;
+                ScreenToClient(target, ref c);
+                var child = ChildWindowFromPointEx(target, c, 0x0001 | 0x0004);
+                if (child == IntPtr.Zero || child == target) break;
+                target = child;
+            }
+            Func<POINT, IntPtr> lp = p => { var q = p; ScreenToClient(target, ref q); return new IntPtr((q.Y << 16) | (q.X & 0xFFFF)); };
+            PostMsg(target, 0x0201, new IntPtr(1), lp(a));   // WM_LBUTTONDOWN
+            Thread.Sleep(60);
+            const int steps = 6;
+            for (int k = 1; k <= steps; k++)
+            {
+                var m = new POINT { X = a.X + (b.X - a.X) * k / steps, Y = a.Y + (b.Y - a.Y) * k / steps };
+                PostMsg(target, 0x0200, new IntPtr(1), lp(m));   // WM_MOUSEMOVE, left button held
+                Thread.Sleep(40);
+            }
+            PostMsg(target, 0x0202, IntPtr.Zero, lp(b));      // WM_LBUTTONUP
+            Thread.Sleep(200);
+            return true;
+        }
+
+        /// <summary>Selects a block of cells (e.g. "B18:J25") the way a person drags over it: from the middle of its first
+        /// cell to the inside of the bottom-right corner of its last one. A cell pick (Custom View Settings > Select
+        /// Cells) ends the range at the grid line nearest the pointer: a drag that ended in the middle of J9 picked
+        /// B4:I8, one that ended at its corner B4:J9 (measured on 26.2). The first cell is selected first so the grid
+        /// scrolls to it; both corner cells must then be on the screen. False when they are not.</summary>
+        public static bool SelectRange(AutomationElement main, string range, bool picking = false)
+        {
+            var parts = (range ?? "").Split(':');
+            if (parts.Length != 2) return false;
+            var display = Display(main);
+            if (!picking) SelectCell(display, parts[0]);
+            Thread.Sleep(250);
+            var r0 = Cell(display, parts[0]).Current.BoundingRectangle;
+            var r1 = Cell(display, parts[1]).Current.BoundingRectangle;
+            if (r0.IsEmpty || r1.IsEmpty || r0.Width < 4 || r1.Width < 4) return false;
+            return DragByMessage(display, new System.Windows.Point(r0.Left + r0.Width / 2, r0.Top + r0.Height / 2),
+                                 new System.Windows.Point(r1.Right - 3, r1.Bottom - 3));
+        }
+
         /// <summary>
         /// Double-clicks the middle of an element, as a person does, for the few Vision Suite actions that have no UI
         /// Automation pattern (opening a cell's property sheet). The mouse pointer goes back where it was.

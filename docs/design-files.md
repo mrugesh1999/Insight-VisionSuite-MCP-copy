@@ -326,8 +326,8 @@ Save the FAIL images and, for `fail`, a failed or #ERR result).
 
 **CSV log** (`data`): `storage`, `server`, `user` and `password_setting` as for images (one file server for both),
 `path` (the folder, as for images), `file` (default `inspection-log`; WriteData adds `.csv`), `when` (`all`, the
-default, or `fail`) and `values` (default: every result and `Speed_TotalMs`; step rows such as `{Code}` can be listed
-too). Each line starts with the time stamp; numbers keep the decimals of their result or step row, text results are
+default, or `fail`), `values` (default: every result and `Speed_TotalMs`; step rows such as `{Code}` can be listed
+too) and `log` (default `true`; `false` builds the **Log a line** box unticked, as a delivered job has it). Each line starts with the time stamp; numbers keep the decimals of their result or step row, text results are
 written in double quotes (`Concatenate(Stringf("%c",34),<text>,Stringf("%c",34))`: Stringf has no escape for a quote), so a comma inside one stays in its column. The line is a
 `Stringf` ending in `\r\n`: WriteData appends the text exactly as given, with no line break of its own. `Output_WriteData` uses the 10-argument form the user's jobs store:
 `WriteData(Data, Event, Storage, Server, User, Password, File Path, File Name, 3, 1)` (Format 3 = CSV before Append 1).
@@ -338,7 +338,8 @@ WriteData writes Offline too.
 as it steps through the Record/Playback filmstrip: no job copy per image, nothing saved, the job stays open as it is.
 The columns are named by the job's own `Stringf` (or by a header line the log starts with). For a job built before
 text results were quoted, the commas of its one text result are put back into that text.
-A log for testing can be left out of the delivered job (build it once more without `data`).
+A job whose **Log a line** box is unticked (saved so) writes no line: its runs read the result cells from the grid, as
+does `read: "grid"` given by name. A log for testing can stay in the delivered job with `"log": false`.
 
 - On the PC there are no output lines, PLC or file partner, so these cells can show #ERR; `verify.max_errors` does
   not count communications cells or the cells that only depend on them. Test the outputs on the camera.
@@ -349,6 +350,43 @@ A log for testing can be left out of the delivered job (build it once more witho
   discrete input with `Event` (for example a different focus per image), and `ShiftRegister` to compare the previous
   result with the current one. The camera keeps no run-time history: what must be kept goes by FTP or SFTP to the
   customer's own server (images, a log).
+
+### Operator view on the HMI (`custom_view`)
+
+An In-Sight **Custom View** is a block of cells the HMI shows over (or instead of) the image; the controls in it work
+there, so the operator changes values without the spreadsheet (10 of the user's jobs have one, the "limits table":
+name, actual, limit 1, limit 2, result light). The layout's `custom_view` block builds that table under STEP 1
+(columns B to I) and the build sets Sensor > Custom View Settings to it:
+
+```json
+"custom_view": {
+  "name": "Panel Gauge", "title": "PANEL GAUGE", "result_label": "PANEL",
+  "rows": [
+    { "label": "Width", "value": "{Width}", "min": "WidthMin", "max": "WidthMax", "unit": "mm" },
+    { "label": "Height", "value": "{Height}", "min": "HeightMin", "max": "HeightMax", "unit": "mm" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `rows` | one per measurement: `label`, `value` (a result or step row, `{Width}` or `Width`), `min` / `max` (the names of number settings of the layout), `unit`, `decimals` |
+| `name` | the view's name in Vision Suite (default `Operator view`) |
+| `title` | the view's title bar (default: the layout title up to its first vertical bar) |
+| `result`, `result_label`, `pass_text`, `fail_text` | the last row: the pass result (default the layout's `"pass": true` result) as `GOOD` / `NOT GOOD` with a light; `"result_row": false` leaves it out |
+| `show_image`, `show_graphics`, `show_by_default` | the view's Display Elements and whether the HMI opens on it (all default `true`) |
+
+- The settings a row names are **the view's Lowest and Highest boxes**: they move out of STEP 1 into the view (same
+  `Setting_*` names), so there is one control per limit and the HMI changes the one the job uses. Each row gets an
+  OK / OUT light, `Status(InRange(value, lowest, highest), "OK", "OUT", ...)`.
+- The build sets the view after the paste and the Job Pass/Fail cell, before its one save, as an engineer does: Sensor
+  > Custom View Settings > Add Custom View (or the view of that name), a drag over the block with the formula bar's
+  green check, **Size To Contents**, Show Image / Show Graphics, the default box, the name, OK. The pick ends the block
+  at the grid line nearest the pointer, so the drag ends at the last cell's bottom-right corner; a wrong block is picked
+  again (up to three times). The build reads the view back from the saved job and says so.
+- A top-level `custom_view: {range: "B20:I27", name, show_image, show_graphics, show_by_default}` sets a view on any
+  block (a hand-made table, a job built before), also with `start_from: "open"`, `save_as` and no cells (a save only).
+  The block must be on the screen of the sheet.
 
 ### The application (for the report)
 

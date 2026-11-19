@@ -110,6 +110,8 @@ namespace IsvsMcp
                 js2["cell"] = JobLayout.ResolveText(js.Str("cell"), lay).Replace("$", "");
                 copy["job_status"] = js2;
             }
+            // the layout's operator view is set in Sensor > Custom View Settings by the build (a top-level custom_view wins)
+            if (lay.CustomView != null && !copy.Has("custom_view")) copy["custom_view"] = lay.CustomView;
             notes.Add("Layout template: " + string.Join("; ", lay.Map.ToArray()) + "." + (replaced > 0 ? " " + replaced + " layout cell(s) replaced by hand-placed cells." : ""));
             notes.Add("Named cells: " + string.Join(", ", lay.Names.Where(kv => kv.Key.Contains("_") || !lay.Names.ContainsKey("Setting_" + kv.Key) && !lay.Names.ContainsKey("Result_" + kv.Key))
                                                                     .Select(kv => kv.Key + "=" + kv.Value.Replace("$", "")).Take(80).ToArray()));
@@ -185,6 +187,9 @@ namespace IsvsMcp
             public readonly List<string> EnableHelpers = new List<string>(); // helper cells made for 'enable' expressions, e.g. E17
             public int LastRow;
             internal readonly List<Table> Tables = new List<Table>();
+            /// <summary>The operator view the build sets in Sensor > Custom View Settings: {range, name, show_image,
+            /// show_graphics}, or null.</summary>
+            public JsonObject CustomView;
         }
 
         internal sealed class Table
@@ -313,9 +318,14 @@ namespace IsvsMcp
             var thenCells = new List<object>();
             var plots = new List<string[]>();   // { formula, label } drawn in the "show on the image" step
             var pendingRegions = new List<JsonObject>();
+            // the operator view's range settings are its own controls: they are placed in the view, not in STEP 1
+            var view = layout.Obj("custom_view");
+            if (layout.Has("custom_view") && view == null) throw new ToolException("'custom_view' must be an object: {\"name\": \"Operator view\", \"rows\": [{\"label\", \"value\", \"min\", \"max\", \"unit\"}]}.");
+            var viewSettings = ViewSettingNames(view, settings);
             foreach (var s in settings)
             {
                 var name = CheckName(s.Str("name"), "A setting");
+                if (viewSettings.Contains(name)) continue;
                 var type = (s.Str("type") ?? (s.Bool("float") ? "float" : "number")).ToLowerInvariant();
                 if (type != "number" && type != "int" && type != "float")
                 {
@@ -405,6 +415,10 @@ namespace IsvsMcp
             int resultsEnd = row - 1;
             res.Map.Add("RESULT panel L" + top + ":U" + resultsEnd + " (values in column T)");
 
+            // ---- the operator view: an In-Sight Custom View for the HMI under STEP 1 (columns B..I)
+            int viewEnd = settingsEnd;
+            if (view != null) viewEnd = PlaceCustomView(res, cells, pending, view, settings, decimalsOf, passName, settingsEnd + 2, layout.Str("title"));
+
             // ---- steps: placed after the panels; rows are numbered now so names resolve everywhere
             var steps = (layout.Arr("steps") ?? new List<object>()).OfType<JsonObject>().ToList();
             var timed = new List<string[]>();   // { label, cell to wait for, or null + helper formula }
@@ -415,7 +429,7 @@ namespace IsvsMcp
                              (layout.Arr("tables") ?? new List<object>()).OfType<JsonObject>().Count(t => t.Bool("timed"));
             if (speedOn) speedRows += timedCount + (timedCount > 0 ? 1 : 0);
             int speedTop = resultsEnd + 2;
-            int stepsTop = Math.Max(settingsEnd, speedOn ? speedTop + speedRows - 1 : resultsEnd) + 2;
+            int stepsTop = Math.Max(viewEnd, speedOn ? speedTop + speedRows - 1 : resultsEnd) + 2;
             row = stepsTop;
             int stepNo = 2;
             var stepMap = new List<string>();
@@ -737,6 +751,142 @@ namespace IsvsMcp
             }
         }
 
+        // ------------------------------------------------------------------ operator view (Custom View)
+
+        /// <summary>A setting named by a custom_view row: "WidthMin", "{WidthMin}" or "Setting_WidthMin" all name WidthMin.</summary>
+        static string SettingRef(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return null;
+            s = s.Trim().Trim('{', '}').Trim();
+            if (s.StartsWith("Setting_", StringComparison.OrdinalIgnoreCase)) s = s.Substring(8);
+            return s.Length == 0 ? null : s;
+        }
+
+        static JsonObject SettingNamed(List<JsonObject> settings, string name)
+        {
+            return name == null ? null : settings.FirstOrDefault(x => string.Equals(x.Str("name"), name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The number settings a custom_view's rows use as their Lowest / Highest boxes (checked here: each a
+        /// number setting of the layout, used once).</summary>
+        static HashSet<string> ViewSettingNames(JsonObject view, List<JsonObject> settings)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (view == null) return set;
+            var rows = (view.Arr("rows") ?? new List<object>()).OfType<JsonObject>().ToList();
+            if (rows.Count == 0)
+                throw new ToolException("custom_view needs 'rows', one per measurement: {\"label\": \"Width\", \"value\": \"{Width}\", \"min\": \"WidthMin\", \"max\": \"WidthMax\", \"unit\": \"mm\"}.");
+            if (rows.Count > 30) throw new ToolException("custom_view has " + rows.Count + " rows: an operator view keeps to 30 at most.");
+            foreach (var r in rows)
+            {
+                if (string.IsNullOrWhiteSpace(r.Str("value"))) throw new ToolException("custom_view row '" + (r.Str("label") ?? "") + "' needs a 'value' (a result or step row, e.g. \"{Width}\").");
+                foreach (var k in new[] { "min", "max" })
+                {
+                    var n = SettingRef(r.Str(k));
+                    if (n == null) continue;
+                    var s = SettingNamed(settings, n);
+                    if (s == null) throw new ToolException("custom_view row '" + (r.Str("label") ?? "") + "': its " + k + " '" + r.Str(k) + "' is not a setting of the layout (name a number setting, e.g. 'WidthMin').");
+                    var type = (s.Str("type") ?? "number").ToLowerInvariant();
+                    if (type != "number" && type != "int" && type != "float") throw new ToolException("custom_view row '" + (r.Str("label") ?? "") + "': its " + k + " '" + n + "' is a " + type + " setting; a range box is a number setting.");
+                    if (s.Has("after_build")) throw new ToolException("custom_view: the setting '" + n + "' has after_build; a range box keeps the value the operator sets.");
+                    if (!set.Add(n)) throw new ToolException("custom_view: the setting '" + n + "' is used twice.");
+                }
+            }
+            return set;
+        }
+
+        /// <summary>A number setting as an EditInt / EditFloat control at a given cell (as STEP 1 places it).</summary>
+        static void PlaceNumberSetting(Result res, List<object> cells, JsonObject s, string name, int col, int row, Dictionary<string, int> decimalsOf)
+        {
+            var type = (s.Str("type") ?? (s.Bool("float") ? "float" : "number")).ToLowerInvariant();
+            double lo = s.Num("min", 0), hi = s.Num("max", 100), val = s.Num("value", lo);
+            int dec = Decimals(s, val);
+            bool isFloat = dec > 0 || s.Bool("float") || type == "float";
+            if (isFloat && dec == 0 && type == "float") dec = 1;
+            Func<double, JsonNumber> num = x => isFloat ? JsonNumber.From(x) : JsonNumber.From((long)Math.Round(x));
+            var ctl = Formula(Rel(col, row), (isFloat ? "EditFloat(" : "EditInt(") + Num(lo, isFloat) + "," + Num(hi, isFloat) + ")", EditStyle(dec), "Setting_" + name);
+            ctl["state"] = Json.Obj("max", num(hi), "min", num(lo), "value", num(val));
+            cells.Add(ctl);
+            res.Names[name] = Abs(col, row);
+            res.Names["Setting_" + name] = Abs(col, row);
+            decimalsOf[name] = decimalsOf["Setting_" + name] = isFloat ? Math.Max(dec, 1) : 0;
+        }
+
+        static readonly string ViewStatusStyle = Css(White, Charcoal, bold: true, align: "center");
+
+        /// <summary>
+        /// The operator view: a compact table under STEP 1 that an In-Sight Custom View shows on the HMI, as the user's
+        /// "limits table" jobs have it. A title row, then per measurement its live value, its Lowest and Highest good values
+        /// (the setting controls themselves, so the operator changes them on the HMI) and an OK / OUT light, and a last row
+        /// with the job's result. The build sets Sensor > Custom View Settings to this block. Returns its last row.
+        /// </summary>
+        static int PlaceCustomView(Result res, List<object> cells, List<KeyValuePair<JsonObject, string>> pending, JsonObject view,
+                                   List<JsonObject> settings, Dictionary<string, int> decimalsOf, string passName, int top, string layoutTitle)
+        {
+            const int B = 1, C = 2, D = 3, E = 4, F = 5, G = 6, H = 7, I = 8;
+            var rows = view.Arr("rows").OfType<JsonObject>().ToList();
+            var title = view.Str("title") ?? (layoutTitle ?? "INSPECTION").Split('|')[0].Trim();
+            int row = top;
+            cells.Add(Text(Rel(B, row), title, TitleStyle));
+            Band(cells, row, C, I, TitleStyle);
+            row++;
+            var heads = new[] { "Measurement", "", "", "Value", "Lowest", "Highest", "Unit", "Result" };
+            // the first heading runs left into the empty heading cells beside it (centred, it was cut to "easuremen")
+            for (int k = 0; k < heads.Length; k++) cells.Add(Text(Rel(B + k, row), heads[k], k == 0 ? Css(DarkGrey, White, bold: true) : ColHeadStyle));
+            row++;
+            foreach (var r in rows)
+            {
+                cells.Add(Text(Rel(B, row), r.Str("label") ?? "", LabelStyle));
+                Band(cells, row, C, D, LabelStyle);
+                var value = r.Str("value").Trim();
+                if (Regex.IsMatch(value, "^[A-Za-z_][A-Za-z0-9_]*$")) value = "{" + value + "}";
+                string minName = SettingRef(r.Str("min")), maxName = SettingRef(r.Str("max"));
+                JsonObject minS = SettingNamed(settings, minName), maxS = SettingNamed(settings, maxName);
+                int dec = r.Has("decimals") ? Json.AsInt(r["decimals"], 0) : minS != null ? Decimals(minS, minS.Num("value", 0)) : maxS != null ? Decimals(maxS, maxS.Num("value", 0)) : 2;
+                var v = Formula(Rel(E, row), value, ValueStyle(dec));
+                pending.Add(new KeyValuePair<JsonObject, string>(v, "custom view row " + (r.Str("label") ?? "")));
+                cells.Add(v);
+                if (minS != null) PlaceNumberSetting(res, cells, minS, minS.Str("name"), F, row, decimalsOf);
+                else cells.Add(Json.Obj("cell", Rel(F, row), "style", LabelStyle));
+                if (maxS != null) PlaceNumberSetting(res, cells, maxS, maxS.Str("name"), G, row, decimalsOf);
+                else cells.Add(Json.Obj("cell", Rel(G, row), "style", LabelStyle));
+                cells.Add(Text(Rel(H, row), r.Str("unit") ?? (minS ?? maxS ?? new JsonObject()).Str("unit") ?? "", UnitStyle));
+                if (minS != null || maxS != null)
+                {
+                    var cond = minS != null && maxS != null ? "InRange(" + Rel(E, row) + "," + Rel(F, row) + "," + Rel(G, row) + ")"
+                             : minS != null ? "(" + Rel(E, row) + ">=" + Rel(F, row) + ")" : "(" + Rel(E, row) + "<=" + Rel(G, row) + ")";
+                    cells.Add(Formula(Rel(I, row), "Status(" + cond + ",\"OK\",\"OUT\",\"\",65280,16711680,16776960)", ViewStatusStyle));
+                }
+                else cells.Add(Json.Obj("cell", Rel(I, row), "style", LabelStyle));
+                row++;
+            }
+            var result = view.Str("result") ?? (passName == null ? null : "{" + passName + "}");
+            if (result != null && !(view.Has("result_row") && !view.Bool("result_row")))
+            {
+                cells.Add(Text(Rel(B, row), view.Str("result_label") ?? "RESULT", ToolStyle));
+                Band(cells, row, C, D, ToolStyle);
+                var good = (view.Str("pass_text") ?? "GOOD").Replace("\"", "'");
+                var bad = (view.Str("fail_text") ?? "NOT GOOD").Replace("\"", "'");
+                var text = Formula(Rel(E, row), "If(" + result + ",\"" + good + "\",\"" + bad + "\")", BigStyle);
+                pending.Add(new KeyValuePair<JsonObject, string>(text, "custom view result"));
+                cells.Add(text);
+                Band(cells, row, F, H, Css(White, Charcoal));
+                var led = Formula(Rel(I, row), "Status(" + result + ",\"\",\"\",\"\",65280,16711680,16776960)", ViewStatusStyle);
+                pending.Add(new KeyValuePair<JsonObject, string>(led, "custom view result light"));
+                cells.Add(led);
+                row++;
+            }
+            int end = row - 1;
+            var name = (view.Str("name") ?? "Operator view").Trim();
+            var range = Rel(B, top) + ":" + Rel(I, end);
+            res.CustomView = Json.Obj("range", range, "name", name,
+                                      "show_image", !view.Has("show_image") || view.Bool("show_image"),
+                                      "show_graphics", !view.Has("show_graphics") || view.Bool("show_graphics"),
+                                      "show_by_default", !view.Has("show_by_default") || view.Bool("show_by_default"));
+            res.Map.Add("custom view '" + name + "' " + range + " (the operator's ranges; the build sets Sensor > Custom View Settings to it)");
+            return end;
+        }
+
         // ------------------------------------------------------------------ interactive controls
 
         static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "'") + "\""; }
@@ -981,7 +1131,8 @@ namespace IsvsMcp
             if (img != null)
                 add(Json.Obj("name", "SaveImages", "type", "checkbox", "label", When(img, "images", "fail") == "fail" ? "Save the FAIL images" : "Save every image", "caption", "Save", "checked", true));
             if (data != null)
-                add(Json.Obj("name", "LogData", "type", "checkbox", "label", "Log a line for every " + (When(data, "data", "all") == "fail" ? "FAIL" : "image"), "caption", "Log", "checked", true));
+                add(Json.Obj("name", "LogData", "type", "checkbox", "label", "Log a line for every " + (When(data, "data", "all") == "fail" ? "FAIL" : "image"), "caption", "Log",
+                             "checked", !data.Has("log") || data.Bool("log")));
             if ((img != null && StorageCode(img, "images") > 0) || (data != null && StorageCode(data, "data") > 0))
             {
                 // one file server for images and log
